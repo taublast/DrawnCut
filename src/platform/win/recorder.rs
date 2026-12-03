@@ -7,6 +7,10 @@
 //! The video is a constant 60 fps: every frame is stamped by its compositor time on the 1/60 s
 //! grid, a tick with no new frame repeats the last picture, a second frame in the same tick only
 //! replaces what the next tick shows. Sound (`audio`) is stamped on the same clock.
+//!
+//! Capture starts the moment the recording is asked for; the hardware encoder takes about half a
+//! second to start, so frames made meanwhile wait in extra NV12 textures (up to `HOLD_BYTES`),
+//! which are freed again once the encoder has caught up.
 
 use super::super::{Monitor, RecordOptions};
 use super::audio;
@@ -35,8 +39,11 @@ use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemIntero
 use windows::core::{HSTRING, Interface, Result, implement};
 
 const FPS: i64 = 60;
-/// NV12 textures the encoder can hold at once; with none free a tick is dropped, never waited for.
+/// NV12 textures the encoder can hold at once once it runs; with none free a tick waits.
 const POOL: usize = 8;
+/// Most GPU memory the frames waiting for the encoder's start may take, and at most a second of them.
+// ponytail: past the budget (a 4K area) the start shows a short still picture; raise it if that matters.
+const HOLD_BYTES: u64 = 256 << 20;
 
 /// Now on the QPC clock in 100 ns units, the clock of capture and sound timestamps.
 pub fn qpc_100ns() -> i64 {
@@ -53,7 +60,7 @@ fn tick_time(tick: i64) -> i64 {
 }
 
 pub enum Msg {
-    Video { index: usize, tick: i64 },
+    Video { index: usize, tick: i64, texture: ID3D11Texture2D },
     Audio { samples: Vec<i16>, time: i64 },
 }
 
@@ -184,12 +191,11 @@ unsafe fn record_mf(monitor: isize, area: RectI, options: RecordOptions, clock: 
         let (w, h) = (area.w as u32, area.h as u32);
         let free = Arc::new(Mutex::new((0..POOL).rev().collect::<Vec<_>>()));
         let (tx, rx) = channel::<Msg>();
-        // Set again when capture starts: the encoder's start-up is not part of the video.
+        // Set again when capture starts.
         let mut origin = qpc_100ns();
-        let pipe = Arc::new(Mutex::new(VideoPipe::new(&device, &context, area, origin, free.clone(), tx.clone())?));
-        let mut encoder = Encoder::new(&device, path, w, h, options.sound)?;
-        let releases: Vec<IMFAsyncCallback> = (0..POOL).map(|index| Release { index, free: free.clone() }.into()).collect();
-        let textures: Vec<ID3D11Texture2D> = pipe.lock().unwrap().outputs.iter().map(|o| o.0.clone()).collect();
+        let hold = ((HOLD_BYTES / (w as u64 * h as u64 * 3 / 2)) as usize).clamp(POOL, FPS as usize);
+        let pipe = Arc::new(Mutex::new(VideoPipe::new(&device, &context, area, origin, hold, free.clone(), tx.clone())?));
+        let releases: Vec<IMFAsyncCallback> = (0..hold).map(|index| Release { index, free: free.clone() }.into()).collect();
 
         // Capture of the whole monitor; frames arrive on a thread pool thread.
         let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
@@ -210,12 +216,17 @@ unsafe fn record_mf(monitor: isize, area: RectI, options: RecordOptions, clock: 
         let _ = session.SetIsBorderRequired(false);
         let _ = session.SetIsCursorCaptureEnabled(options.cursor);
         let _ = session.SetMinUpdateInterval(windows::Foundation::TimeSpan { Duration: 10_000 });
-        // Ready: an armed recording waits here (the countdown) with the encoder running.
-        while !clock.go.load(Relaxed) {
-            if stop.load(Relaxed) {
-                return Ok(());
+        // An armed recording gets its encoder ready and waits here (the countdown).
+        let mut encoder = None;
+        if !clock.go.load(Relaxed) {
+            encoder = Some(Encoder::new(&device, path, w, h, options.sound)?);
+            pipe.lock().unwrap().encoding = true;
+            while !clock.go.load(Relaxed) {
+                if stop.load(Relaxed) {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(2));
             }
-            std::thread::sleep(Duration::from_millis(2));
         }
         origin = qpc_100ns();
         pipe.lock().unwrap().origin = origin;
@@ -231,16 +242,29 @@ unsafe fn record_mf(monitor: isize, area: RectI, options: RecordOptions, clock: 
             })
             .flatten();
         drop(tx);
+        // Otherwise the encoder starts now, while the first frames wait for it.
+        let mut encoder = match encoder {
+            Some(e) => e,
+            None => Encoder::new(&device, path, w, h, options.sound)?,
+        };
+        {
+            let mut pipe = pipe.lock().unwrap();
+            pipe.encoding = true;
+            eprintln!("encoder ready: {} of {} textures in use", pipe.outputs.len(), pipe.hold);
+        }
 
         // Writes what arrives; between frames, repeats the last picture for ticks long past, so a
         // still screen still gives 60 fps and the encoder never waits for a burst.
         let mut failure = None;
         while !stop.load(Relaxed) {
-            if let Err(e) = drain(&rx, &mut encoder, &textures, &releases, Duration::from_millis(16)) {
+            if let Err(e) = drain(&rx, &mut encoder, &releases, Duration::from_millis(16)) {
                 failure = Some(e);
                 break;
             }
             pipe.lock().unwrap().fill_until(qpc_100ns() - tick_time(3));
+        }
+        {
+            let p = pipe.lock().unwrap();
         }
         let _ = session.Close();
         let _ = frames.Close();
@@ -254,7 +278,7 @@ unsafe fn record_mf(monitor: isize, area: RectI, options: RecordOptions, clock: 
         drop(pipe);
         if failure.is_none() {
             while let Ok(msg) = rx.recv_timeout(Duration::from_millis(200)) {
-                if let Err(e) = encoder.write(msg, &textures, &releases) {
+                if let Err(e) = encoder.write(msg, &releases) {
                     failure = Some(e);
                     break;
                 }
@@ -268,11 +292,11 @@ unsafe fn record_mf(monitor: isize, area: RectI, options: RecordOptions, clock: 
     }
 }
 
-fn drain(rx: &Receiver<Msg>, encoder: &mut Encoder, textures: &[ID3D11Texture2D], releases: &[IMFAsyncCallback], wait: Duration) -> Result<()> {
+fn drain(rx: &Receiver<Msg>, encoder: &mut Encoder, releases: &[IMFAsyncCallback], wait: Duration) -> Result<()> {
     let Ok(first) = rx.recv_timeout(wait) else { return Ok(()) };
-    encoder.write(first, textures, releases)?;
+    encoder.write(first, releases)?;
     while let Ok(msg) = rx.try_recv() {
-        encoder.write(msg, textures, releases)?;
+        encoder.write(msg, releases)?;
     }
     Ok(())
 }
@@ -303,7 +327,14 @@ struct VideoPipe {
     /// The latest picture of the area, BGRA.
     latest: ID3D11Texture2D,
     latest_view: ID3D11VideoProcessorInputView,
-    outputs: Vec<(ID3D11Texture2D, ID3D11VideoProcessorOutputView)>,
+    /// NV12 textures: `POOL` for good, more (up to `hold`) only until the encoder runs.
+    outputs: Vec<Option<(ID3D11Texture2D, ID3D11VideoProcessorOutputView)>>,
+    hold: usize,
+    /// The encoder runs: no more textures are added, the extra ones go once free.
+    encoding: bool,
+    device: ID3D11Device,
+    video_device: ID3D11VideoDevice,
+    kinds: ID3D11VideoProcessorEnumerator,
     free: Arc<Mutex<Vec<usize>>>,
     tx: Option<Sender<Msg>>,
     area: RectI,
@@ -319,6 +350,7 @@ impl VideoPipe {
         context: &ID3D11DeviceContext,
         area: RectI,
         origin: i64,
+        hold: usize,
         free: Arc<Mutex<Vec<usize>>>,
         tx: Sender<Msg>,
     ) -> Result<Self> {
@@ -379,26 +411,18 @@ impl VideoPipe {
             };
             let mut latest_view = None;
             video_device.CreateVideoProcessorInputView(&latest, &kinds, &input, Some(&mut latest_view))?;
-            let output = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
-                ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
-                Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
-                    Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 },
-                },
-            };
-            let mut outputs = Vec::with_capacity(POOL);
-            for _ in 0..POOL {
-                let nv12 = texture(DXGI_FORMAT_NV12, D3D11_BIND_RENDER_TARGET)?;
-                let mut view = None;
-                video_device.CreateVideoProcessorOutputView(&nv12, &kinds, &output, Some(&mut view))?;
-                outputs.push((nv12, view.unwrap()));
-            }
-            Ok(Self {
+            let mut pipe = Self {
                 context: context.clone(),
                 video,
                 processor,
                 latest,
                 latest_view: latest_view.unwrap(),
-                outputs,
+                outputs: Vec::with_capacity(hold),
+                hold,
+                encoding: false,
+                device: device.clone(),
+                video_device,
+                kinds,
                 free,
                 tx: Some(tx),
                 area,
@@ -406,8 +430,69 @@ impl VideoPipe {
                 next_tick: 0,
                 has_frame: false,
                 dropped: 0,
-            })
+            };
+            for _ in 0..POOL {
+                let index = pipe.add_output()?;
+                pipe.free.lock().unwrap().push(index);
+            }
+            Ok(pipe)
         }
+    }
+
+    /// One more NV12 texture; its index.
+    fn add_output(&mut self) -> Result<usize> {
+        unsafe {
+            let a = self.area;
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: a.w as u32,
+                Height: a.h as u32,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_NV12,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+                ..Default::default()
+            };
+            let mut nv12 = None;
+            self.device.CreateTexture2D(&desc, None, Some(&mut nv12))?;
+            let nv12 = nv12.unwrap();
+            let output = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
+                ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
+                Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
+                    Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 },
+                },
+            };
+            let mut view = None;
+            self.video_device.CreateVideoProcessorOutputView(&nv12, &self.kinds, &output, Some(&mut view))?;
+            self.outputs.push(Some((nv12, view.unwrap())));
+            Ok(self.outputs.len() - 1)
+        }
+    }
+
+    /// A free NV12 texture. Once the encoder runs, the extra ones made while it started are
+    /// dropped as soon as they are free; before that, when all are busy, one more is made while
+    /// the budget allows.
+    fn take_output(&mut self) -> Option<usize> {
+        let free = self.free.clone();
+        let mut free = free.lock().unwrap();
+        if self.encoding {
+            let outputs = &mut self.outputs;
+            free.retain(|&index| {
+                if index >= POOL {
+                    outputs[index] = None;
+                }
+                index < POOL
+            });
+        }
+        if let Some(index) = free.pop() {
+            return Some(index);
+        }
+        drop(free);
+        if self.encoding || self.outputs.len() >= self.hold {
+            return None;
+        }
+        self.add_output().map_err(|e| eprintln!("no texture for a waiting frame: {e}")).ok()
     }
 
     /// A captured frame of the whole monitor, at `time` on the QPC clock.
@@ -456,20 +541,25 @@ impl VideoPipe {
     /// Converts the latest picture into a free NV12 texture and sends it for `tick`; false when
     /// no texture is free.
     fn emit(&mut self, tick: i64) -> bool {
-        let Some(tx) = &self.tx else { return true };
-        let Some(index) = self.free.lock().unwrap().pop() else { return false };
+        if self.tx.is_none() {
+            return true;
+        }
+        let Some(index) = self.take_output() else { return false };
+        let (texture, view) = self.outputs[index].clone().expect("a free texture exists");
         let stream = D3D11_VIDEO_PROCESSOR_STREAM {
             Enable: true.into(),
             pInputSurface: ManuallyDrop::new(Some(self.latest_view.clone())),
             ..Default::default()
         };
         let streams = [stream];
-        let blitted = unsafe { self.video.VideoProcessorBlt(&self.processor, &self.outputs[index].1, 0, &streams) };
+        let blitted = unsafe { self.video.VideoProcessorBlt(&self.processor, &view, 0, &streams) };
         let [stream] = streams;
         drop(ManuallyDrop::into_inner(stream.pInputSurface));
         match blitted {
             Ok(()) => {
-                let _ = tx.send(Msg::Video { index, tick });
+                if let Some(tx) = &self.tx {
+                    let _ = tx.send(Msg::Video { index, tick, texture });
+                }
             }
             Err(e) => {
                 eprintln!("color conversion failed: {e}");
@@ -611,11 +701,11 @@ unsafe fn transforms(writer: &IMFSinkWriter, stream: u32) -> Vec<String> {
 }
 
 impl Encoder {
-    fn write(&mut self, msg: Msg, textures: &[ID3D11Texture2D], releases: &[IMFAsyncCallback]) -> Result<()> {
+    fn write(&mut self, msg: Msg, releases: &[IMFAsyncCallback]) -> Result<()> {
         unsafe {
             match msg {
-                Msg::Video { index, tick } => {
-                    let buffer = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, &textures[index], 0, false)?;
+                Msg::Video { index, tick, texture } => {
+                    let buffer = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, &texture, 0, false)?;
                     buffer.SetCurrentLength(buffer.cast::<IMF2DBuffer>()?.GetContiguousLength()?)?;
                     let tracked = MFCreateTrackedSample()?;
                     let sample: IMFSample = tracked.cast()?;
