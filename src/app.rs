@@ -32,7 +32,7 @@ const FRAME_WAITING: (u8, u8, u8) = (140, 146, 158);
 /// Recording bar and About panel sizes, points.
 const BAR: (f32, f32) = (340.0, 44.0);
 const PANEL: (f32, f32) = (420.0, 300.0);
-const SETTINGS_PANEL: (f32, f32) = (540.0, 550.0);
+const SETTINGS_PANEL: (f32, f32) = (540.0, 505.0);
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Mode {
@@ -666,7 +666,7 @@ fn settings_face() -> Build<SkiaLayout> {
                         });
                     })
                     .children(
-                        setting_text("Record hotkey", "Starts a recording; pressed again, stops it").children(
+                        setting_text("Record hotkey", "Press once to start, again to stop").children(
                             SkiaShape::new()
                                 .corner_radius(6)
                                 .background_color(CHIP)
@@ -685,22 +685,17 @@ fn settings_face() -> Build<SkiaLayout> {
                 shape_row(),
                 check_row(
                     "3-2-1 countdown",
-                    "Time to get ready before the first frame",
+                    "",
                     |a| a.settings.countdown,
                     |a| a.settings.countdown = !a.settings.countdown,
                 ),
                 check_row(
                     "Record sound",
-                    "What your speakers play",
+                    "Include what your speakers play",
                     |a| a.settings.sound,
                     |a| a.settings.sound = !a.settings.sound,
                 ),
-                check_row(
-                    "Show mouse cursor",
-                    "The cursor is drawn into the video",
-                    |a| a.settings.cursor,
-                    |a| a.settings.cursor = !a.settings.cursor,
-                ),
+                check_row("Show mouse cursor", "", |a| a.settings.cursor, |a| a.settings.cursor = !a.settings.cursor),
                 setting_row()
                     .accessibility_role(Aria::BUTTON)
                     .accessibility_label("Save recordings to")
@@ -728,13 +723,13 @@ fn settings_face() -> Build<SkiaLayout> {
                     ),
                 check_row(
                     "Keep the bar after recording",
-                    "Record the same area again, take after take",
+                    "Record the same area again right away",
                     |a| a.settings.keep_bar,
                     |a| a.settings.keep_bar = !a.settings.keep_bar,
                 ),
                 check_row(
                     "Start with Windows",
-                    "The tray icon is there after you sign in",
+                    "",
                     |a| a.starts_with_os,
                     |a| match platform::set_starts_with_os(!a.starts_with_os) {
                         Ok(()) => a.starts_with_os = !a.starts_with_os,
@@ -768,27 +763,31 @@ fn setting_row() -> Build<SkiaShape> {
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { ROW_HOVER } else { ROW }))
 }
 
-/// The title and hint on the left of a row; the row's control goes on the right.
+/// The title, and the grey line under it when there is one, on the left of a row; the row's
+/// control goes on the right.
 fn setting_text(title: &'static str, hint: &'static str) -> Build<SkiaLayout> {
-    SkiaRow::new()
-        .fill_x()
-        .spacing(12)
-        .children(SkiaStack::new().fill_x().spacing(2).vertical_options(LayoutOptions::Center).children((
+    let text = SkiaStack::new().fill_x().spacing(2).vertical_options(LayoutOptions::Center);
+    let text = if hint.is_empty() {
+        text.children(SkiaLabel::new(title).font_size(14).text_color(TEXT))
+    } else {
+        text.children((
             SkiaLabel::new(title).font_size(14).text_color(TEXT),
             SkiaLabel::new(hint).font_size(12).text_color(MUTED),
-        )))
+        ))
+    };
+    SkiaRow::new().fill_x().spacing(12).children(text)
 }
 
-/// The video shape: one chip per shape, the chosen one lit; picked areas are held to it.
+/// The aspect ratio: one chip per ratio, the chosen one lit; picked areas are held to it.
 fn shape_row() -> Build<SkiaShape> {
     // Only the chips are clickable: the row itself does not light up.
     SkiaShape::new().corner_radius(8).background_color(ROW).fill_x().padding((12, 8)).children(
-        setting_text("Video shape", "Areas you pick keep this shape").children(
+        setting_text("Aspect ratio", "").children(
             SkiaRow::new()
                 .spacing(4)
                 .vertical_options(LayoutOptions::Center)
                 .accessibility_role(Aria::RADIO_GROUP)
-                .accessibility_label("Video shape")
+                .accessibility_label("Aspect ratio")
                 .children(selection::RATIOS.iter().map(|&ratio| shape_chip(ratio)).collect::<Vec<_>>()),
         ),
     )
@@ -1014,10 +1013,10 @@ mod tests {
         let mut h = host(Mode::Settings, SETTINGS_PANEL, 1.25);
         assert!(h.ui.state.settings.sound);
         // "Record sound": its box at the right, its title at the left (pixels at 125 %).
-        h.tap(617.0, 280.0);
+        h.tap(617.0, 242.0);
         h.settle();
         assert!(!h.ui.state.settings.sound, "box");
-        h.tap(375.0, 280.0);
+        h.tap(375.0, 242.0);
         h.settle();
         assert!(h.ui.state.settings.sound, "row");
     }

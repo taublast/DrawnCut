@@ -93,7 +93,7 @@ pub fn snapped_drag(windows: &[RectI], monitor: RectI, start: (i32, i32), now: (
     RectI::new(left, top, right - left, bottom - top)
 }
 
-/// A video shape, width : height.
+/// A video aspect ratio, width : height.
 pub type Ratio = (u32, u32);
 
 /// The shapes offered, most used first: free, YouTube, Shorts / Reels / TikTok, square,
