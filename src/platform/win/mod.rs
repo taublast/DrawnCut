@@ -161,7 +161,10 @@ pub fn open_path(path: &Path) {
 
 /// Opens Explorer with the file selected.
 pub fn reveal(path: &Path) {
-    let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn();
+    // Raw: Rust would quote the whole `/select,...` argument (the name has spaces), and Explorer
+    // reads a quoted switch as nothing and opens Documents.
+    use std::os::windows::process::CommandExt;
+    let _ = std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn();
 }
 
 /// The window in front now, to give the keyboard back to it after the picker.
