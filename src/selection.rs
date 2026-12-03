@@ -59,26 +59,37 @@ pub fn window_at(windows: &[RectI], monitor: RectI, x: i32, y: i32) -> RectI {
         .unwrap_or(monitor)
 }
 
-/// The drag from `start` to `now`, each of its edges moved onto the nearest window or monitor
-/// edge within `SNAP_PX`.
-pub fn snapped_drag(windows: &[RectI], monitor: RectI, start: (i32, i32), now: (i32, i32)) -> RectI {
+/// The vertical (x) and horizontal (y) edges of the monitor and of every window on it.
+fn edges(windows: &[RectI], monitor: RectI) -> (Vec<i32>, Vec<i32>) {
     let mut xs = vec![monitor.x, monitor.right()];
     let mut ys = vec![monitor.y, monitor.bottom()];
     for w in windows.iter().map(|w| w.intersect(&monitor)).filter(|w| w.w > 0 && w.h > 0) {
         xs.extend([w.x, w.right()]);
         ys.extend([w.y, w.bottom()]);
     }
-    let snap = |v: i32, edges: &[i32]| {
-        edges
-            .iter()
-            .copied()
-            .filter(|e| (e - v).abs() <= SNAP_PX)
-            .min_by_key(|e| (e - v).abs())
-            .unwrap_or(v)
-    };
+    (xs, ys)
+}
+
+/// The edge nearest to `v` within `SNAP_PX`.
+fn snap(v: i32, edges: &[i32]) -> Option<i32> {
+    edges.iter().copied().filter(|e| (e - v).abs() <= SNAP_PX).min_by_key(|e| (e - v).abs())
+}
+
+/// The point a press would start from: each coordinate moved onto the nearest edge within
+/// `SNAP_PX`, `None` where no edge is that close (the picker draws snapped guides in red).
+pub fn snapped_point(windows: &[RectI], monitor: RectI, (x, y): (i32, i32)) -> (Option<i32>, Option<i32>) {
+    let (xs, ys) = edges(windows, monitor);
+    (snap(x, &xs), snap(y, &ys))
+}
+
+/// The drag from `start` to `now`, each of its edges moved onto the nearest window or monitor
+/// edge within `SNAP_PX`.
+pub fn snapped_drag(windows: &[RectI], monitor: RectI, start: (i32, i32), now: (i32, i32)) -> RectI {
+    let (xs, ys) = edges(windows, monitor);
     let r = RectI::from_corners(start, now);
-    let (left, top) = (snap(r.x, &xs), snap(r.y, &ys));
-    let (right, bottom) = (snap(r.right(), &xs), snap(r.bottom(), &ys));
+    let along = |v: i32, edges: &[i32]| snap(v, edges).unwrap_or(v);
+    let (left, top) = (along(r.x, &xs), along(r.y, &ys));
+    let (right, bottom) = (along(r.right(), &xs), along(r.bottom(), &ys));
     RectI::new(left, top, right - left, bottom - top)
 }
 
@@ -142,6 +153,15 @@ mod tests {
         assert_eq!(snapped_drag(&windows, MON, (700, 600), (900, 750)), RectI::new(700, 600, 200, 150));
         // Monitor edges snap too.
         assert_eq!(snapped_drag(&[], MON, (5, 3), (1915, 1077)), MON);
+    }
+
+    #[test]
+    fn hover_point_sticks_to_nearby_edges() {
+        let windows = [RectI::new(100, 100, 400, 300)];
+        assert_eq!(snapped_point(&windows, MON, (106, 250)), (Some(100), None));
+        assert_eq!(snapped_point(&windows, MON, (300, 395)), (None, Some(400)));
+        assert_eq!(snapped_point(&windows, MON, (497, 104)), (Some(500), Some(100)));
+        assert_eq!(snapped_point(&windows, MON, (300, 250)), (None, None));
     }
 
     #[test]

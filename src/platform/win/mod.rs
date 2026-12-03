@@ -43,6 +43,15 @@ pub fn monitor_at_cursor() -> Monitor {
     }
 }
 
+/// Where the mouse is, desktop pixels.
+pub fn cursor_position() -> (i32, i32) {
+    let mut p = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut p);
+    }
+    (p.x, p.y)
+}
+
 /// A picture of the monitor as it is now (GDI; one frame, for the picker's frozen background).
 pub fn screenshot(monitor: &Monitor) -> Option<Shot> {
     let RectI { x, y, w: width, h: height } = monitor.rect;

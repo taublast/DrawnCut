@@ -104,7 +104,10 @@ fn begin_pick(app: &mut App, cx: &mut Cx) {
         app.previous = platform::foreground();
     }
     if let Some(mut picker) = cx.get_mut(app.picker) {
-        picker.control_mut().start(shot, platform::window_rects(&monitor));
+        let (x, y) = platform::cursor_position();
+        picker
+            .control_mut()
+            .start(shot, platform::window_rects(&monitor), (x - monitor.rect.x, y - monitor.rect.y));
         picker.mark(Dirty::DRAW);
     }
     app.monitor = Some(monitor);

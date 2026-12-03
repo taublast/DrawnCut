@@ -26,14 +26,15 @@ impl Picker {
         Build::new(Picker::default())
     }
 
-    /// A new picking round over `shot` with `windows` to snap to.
-    pub fn start(&mut self, shot: Shot, windows: Vec<RectI>) {
+    /// A new picking round over `shot` with `windows` to snap to; `pointer` = where the mouse is
+    /// now (monitor pixels), so the window under it lights up before the first move.
+    pub fn start(&mut self, shot: Shot, windows: Vec<RectI>, pointer: (i32, i32)) {
         let info = skia::ImageInfo::new((shot.width, shot.height), skia::ColorType::BGRA8888, skia::AlphaType::Opaque, None);
         let row = shot.width as usize * 4;
         self.image = skia::images::raster_from_data(&info, skia::Data::new_copy(&shot.bgra), row);
         self.monitor = RectI::new(0, 0, shot.width, shot.height);
         self.windows = windows;
-        self.pointer = None;
+        self.pointer = Some(pointer);
         self.press = None;
         self.drag = None;
     }
@@ -42,6 +43,12 @@ impl Picker {
     pub fn clear(&mut self) {
         self.image = None;
         self.windows.clear();
+    }
+
+    /// The pointer moved onto window edges near it: where a press starts the drag.
+    fn snapped(&self, p: (i32, i32)) -> ((i32, bool), (i32, bool)) {
+        let (x, y) = selection::snapped_point(&self.windows, self.monitor, p);
+        ((x.unwrap_or(p.0), x.is_some()), (y.unwrap_or(p.1), y.is_some()))
     }
 
     /// What a release now would record: the drawn area, else the window under the mouse.
@@ -91,14 +98,19 @@ impl Control for Picker {
         line.set_stroke_width(2.0 * cx.scale);
         line.set_color(ACCENT);
         canvas.draw_rect(area, &line);
-        // Guides through the mouse while nothing is pressed: line up with what is on screen.
-        if let (Some((x, y)), None) = (self.pointer, self.press) {
-            let mut guide = skia::Paint::default();
-            guide.set_color(skia::Color::from_argb(110, 255, 255, 255));
-            guide.set_stroke_width(1.0);
+        // Guides through the mouse while nothing is pressed; one that sits on a window edge (where
+        // a press would start, snapped) turns red.
+        if let (Some(p), None) = (self.pointer, self.press) {
+            let ((x, on_x), (y, on_y)) = self.snapped(p);
+            let guide = |snapped: bool| {
+                let mut paint = skia::Paint::default();
+                paint.set_color(if snapped { ACCENT } else { skia::Color::from_argb(110, 255, 255, 255) });
+                paint.set_stroke_width(if snapped { 2.0 * cx.scale } else { 1.0 });
+                paint
+            };
             let (x, y) = (full.left + x as f32 + 0.5, full.top + y as f32 + 0.5);
-            canvas.draw_line((full.left, y), (full.right, y), &guide);
-            canvas.draw_line((x, full.top), (x, full.bottom), &guide);
+            canvas.draw_line((full.left, y), (full.right, y), &guide(on_y));
+            canvas.draw_line((x, full.top), (x, full.bottom), &guide(on_x));
         }
     }
 
@@ -111,8 +123,9 @@ impl Control for Picker {
                 return Handled::Yes;
             }
             GestureKind::Down => {
+                let ((x, _), (y, _)) = self.snapped(p);
                 self.pointer = Some(p);
-                self.press = Some(p);
+                self.press = Some((x, y));
                 self.drag = None;
             }
             GestureKind::Panning => {
