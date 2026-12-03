@@ -135,16 +135,18 @@ pub fn show_window(rect: RectI, mode: WindowMode) {
     *PLACED.lock().unwrap() = None;
 }
 
-/// Windows 11: a dark title bar in the panels' own surface color (older Windows ignore it).
+/// Windows 11: a dark title bar a step darker than the panel, so the header reads as its own
+/// strip, and a thin light edge around the window (older Windows ignore these).
 unsafe fn dark_title_bar(hwnd: HWND) {
-    // DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR.
+    // DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR.
     let set = |attribute: i32, value: u32| unsafe {
         let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(attribute), &value as *const u32 as _, 4);
     };
     set(20, 1);
-    // RGB(28, 31, 38), the app's SURFACE, as 0x00BBGGRR.
-    set(35, 0x0026_1F1C);
-    set(36, 0x00F2_EEEC);
+    // Colors as 0x00BBGGRR. Panel surface is RGB(28, 31, 38).
+    set(34, 0x004A_4440); // RGB(64, 68, 74)
+    set(35, 0x0018_1411); // RGB(17, 20, 24)
+    set(36, 0x00F2_EEEC); // RGB(236, 238, 242)
 }
 
 /// Back off screen; the window keeps its size and draws nothing new until asked.
