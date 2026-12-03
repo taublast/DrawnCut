@@ -3,10 +3,12 @@
 mod audio;
 mod frame;
 mod recorder;
+mod system;
 mod window;
 
 pub use frame::{hide_area_frame, show_area_frame};
 pub use recorder::Recorder;
+pub use system::{pick_folder, set_starts_with_os, settings_file, starts_with_os};
 pub use window::{after_frame, install_create_hook, park_window, show_window};
 
 use super::{Monitor, Shot};
@@ -164,7 +166,9 @@ pub fn reveal(path: &Path) {
     // Raw: Rust would quote the whole `/select,...` argument (the name has spaces), and Explorer
     // reads a quoted switch as nothing and opens Documents.
     use std::os::windows::process::CommandExt;
-    let _ = std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn();
+    let _ = std::process::Command::new("explorer")
+        .raw_arg(format!("/select,\"{}\"", path.display()))
+        .spawn();
 }
 
 /// The window in front now, to give the keyboard back to it after the picker.

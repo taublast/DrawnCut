@@ -20,6 +20,15 @@ pub struct Monitor {
     pub scale: f32,
 }
 
+/// What goes into a recording besides the picture.
+#[derive(Clone, Copy, Debug)]
+pub struct RecordOptions {
+    /// What the speakers play.
+    pub sound: bool,
+    /// The mouse cursor.
+    pub cursor: bool,
+}
+
 /// A picture of a monitor: BGRA pixels, top row first.
 pub struct Shot {
     pub width: i32,

@@ -50,7 +50,7 @@ unsafe extern "system" fn on_create(code: i32, w: WPARAM, l: LPARAM) -> LRESULT 
     }
 }
 
-fn main_window() -> Option<HWND> {
+pub(super) fn main_window() -> Option<HWND> {
     let h = MAIN.load(Relaxed);
     if h != 0 {
         return Some(HWND(h as _));

@@ -1,10 +1,12 @@
-//! The app: its state, what each event does, and the three faces of its one window: the picker
-//! over a monitor, the recording bar beside the area, and the About panel. Platform-neutral; the
+//! The app: its state, what each event does, and the faces of its one window: the picker over a
+//! monitor, the recording bar beside the area, the Settings and About panels. Platform-neutral; the
 //! OS work goes through `platform`.
 
 use crate::picker::Picker;
-use crate::platform::{self, Monitor, Recorder, WindowMode};
+use crate::platform::{self, Monitor, RecordOptions, Recorder, WindowMode};
 use crate::selection::{self, RectI};
+use crate::settings::{self, Settings};
+use crate::tray;
 use drawnui::prelude::*;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -18,20 +20,27 @@ const MUTED: Color = Color::from_rgb(154, 161, 173);
 const RED: Color = Color::from_rgb(229, 72, 77);
 const CHIP: Color = Color::from_argb(20, 255, 255, 255);
 const CHIP_HOVER: Color = Color::from_argb(46, 255, 255, 255);
+const ROW: Color = Color::from_argb(0, 255, 255, 255);
+const ROW_HOVER: Color = Color::from_argb(14, 255, 255, 255);
+const LINK: Color = Color::from_rgb(120, 170, 255);
 
 /// Recording bar and About panel sizes, points.
 const BAR: (f32, f32) = (300.0, 44.0);
 const PANEL: (f32, f32) = (420.0, 260.0);
+const SETTINGS_PANEL: (f32, f32) = (480.0, 500.0);
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Mode {
     #[default]
     Idle,
     Picking,
+    /// 3, 2, 1 before the recording starts (Settings: countdown).
+    Countdown,
     Recording,
     Saving,
     Saved,
     Failed,
+    Settings,
     About,
 }
 
@@ -39,6 +48,9 @@ pub enum Mode {
 pub enum Event {
     Record,
     OpenFolder,
+    Settings,
+    /// The folder picker closed: the folder chosen, None when cancelled.
+    Folder(Option<PathBuf>),
     About,
     Exit,
     Finished(Result<PathBuf, String>),
@@ -72,20 +84,45 @@ pub struct App {
     pub size_info: String,
     elapsed: String,
     message: String,
+    pub settings: Settings,
+    starts_with_os: bool,
+    /// Settings is waiting for the new hotkey to be pressed.
+    capturing: bool,
+    /// Why the last change in Settings did not take.
+    settings_error: String,
+    /// The area picked, kept through the countdown.
+    area: Option<RectI>,
+    /// Seconds left in the countdown.
+    count: u32,
     /// Bumps with every recording, so an old timer never acts on a newer one.
     round: u32,
 }
 
 fn handle(app: &mut App, cx: &mut Cx, event: Event) {
     match event {
+        // The current hotkey pressed while Settings waits for a new one: nothing changes.
+        Event::Record if app.capturing => {
+            app.capturing = false;
+            app.settings_error.clear();
+        }
         Event::Record => match app.mode {
             Mode::Picking => cancel_pick(app, cx),
+            Mode::Countdown => cancel(app),
             Mode::Recording => stop(app),
             Mode::Saving => {}
             _ => begin_pick(app, cx),
         },
-        Event::OpenFolder => platform::open_path(&platform::videos_folder()),
-        Event::About => show_about(app, cx),
+        Event::OpenFolder => {
+            let _ = std::fs::create_dir_all(&app.settings.folder);
+            platform::open_path(&app.settings.folder);
+        }
+        Event::Settings => show_panel(app, cx, Mode::Settings, SETTINGS_PANEL),
+        Event::Folder(Some(folder)) => {
+            app.settings.folder = folder;
+            app.settings.save();
+        }
+        Event::Folder(None) => {}
+        Event::About => show_panel(app, cx, Mode::About, PANEL),
         Event::Exit => {
             platform::hide_area_frame();
             if let Some(recorder) = app.recorder.take() {
@@ -100,9 +137,10 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
 fn begin_pick(app: &mut App, cx: &mut Cx) {
     let monitor = platform::monitor_at_cursor();
     let Some(shot) = platform::screenshot(&monitor) else { return };
-    if app.mode != Mode::About {
+    if !matches!(app.mode, Mode::About | Mode::Settings) {
         app.previous = platform::foreground();
     }
+    app.capturing = false;
     if let Some(mut picker) = cx.get_mut(app.picker) {
         let (x, y) = platform::cursor_position();
         picker
@@ -132,7 +170,9 @@ fn end_pick(app: &mut App, cx: &mut Cx) {
 
 /// The picker let go over `area` (monitor pixels): record it, or say why not.
 pub fn picked(app: &mut App, cx: &mut Cx, area: RectI, monitor_area: RectI) {
-    let Some(monitor) = app.monitor else { return };
+    if app.monitor.is_none() {
+        return;
+    }
     let Some(area) = selection::finish(area, monitor_area) else {
         app.size_info = format!("Too small: at least {0} × {0} pixels", selection::MIN_SIDE);
         return;
@@ -140,13 +180,46 @@ pub fn picked(app: &mut App, cx: &mut Cx, area: RectI, monitor_area: RectI) {
     end_pick(app, cx);
     platform::park_window();
     platform::set_foreground(app.previous);
-    let folder = platform::videos_folder();
-    let path = folder.join(format!("{TITLE} {}.mp4", platform::file_stamp()));
-    app.recorder = Some(Recorder::start(&monitor, area, path, |result| post(Event::Finished(result))));
+    app.area = Some(area);
     app.round += 1;
+    show_bar(app, cx, area);
+    if app.settings.countdown {
+        app.count = 3;
+        app.mode = Mode::Countdown;
+        count_down(app, cx, app.round);
+    } else {
+        start_recording(app, cx);
+    }
+}
+
+/// One second per number, then the recording starts.
+fn count_down(app: &mut App, cx: &mut Cx, round: u32) {
+    cx.after(app.mailbox, 1000.0, move |app: &mut App, cx| {
+        if app.mode != Mode::Countdown || app.round != round {
+            return;
+        }
+        app.count -= 1;
+        if app.count == 0 {
+            start_recording(app, cx);
+        } else {
+            count_down(app, cx, round);
+        }
+    });
+}
+
+fn start_recording(app: &mut App, cx: &mut Cx) {
+    let (Some(monitor), Some(area)) = (app.monitor, app.area) else { return };
+    let folder = app.settings.folder.clone();
+    let _ = std::fs::create_dir_all(&folder);
+    let path = folder.join(format!("{TITLE} {}.mp4", platform::file_stamp()));
+    let options = RecordOptions {
+        sound: app.settings.sound,
+        cursor: app.settings.cursor,
+    };
+    app.recorder = Some(Recorder::start(&monitor, area, options, path, |result| post(Event::Finished(result))));
     app.elapsed = "00:00".into();
     app.mode = Mode::Recording;
-    show_bar(app, cx, area);
+    pulse(app, cx);
     tick(app, cx, app.round);
 }
 
@@ -161,7 +234,6 @@ fn show_bar(app: &App, cx: &mut Cx, area: RectI) {
     let work = RectI::new(m.work.x - m.rect.x, m.work.y - m.rect.y, m.work.w, m.work.h);
     let (x, y) = selection::bar_position(area, size, work, (8.0 * m.scale) as i32 + line);
     show(app, cx, RectI::new(m.rect.x + x, m.rect.y + y, size.0, size.1), WindowMode::Bar);
-    pulse(app, cx);
 }
 
 /// Three ripples out of the record dot as the bar appears, so the eye finds it; then still.
@@ -240,18 +312,26 @@ fn finished(app: &mut App, cx: &mut Cx, result: Result<PathBuf, String>) {
 }
 
 fn dismiss(app: &mut App) {
+    app.capturing = false;
+    app.settings_error.clear();
     app.mode = Mode::Idle;
     platform::park_window();
 }
 
-fn show_about(app: &mut App, cx: &mut Cx) {
-    if matches!(app.mode, Mode::Picking | Mode::Recording | Mode::Saving) {
+/// Settings or About, centered on the monitor under the mouse; never over a recording.
+fn show_panel(app: &mut App, cx: &mut Cx, mode: Mode, size: (f32, f32)) {
+    if matches!(app.mode, Mode::Picking | Mode::Countdown | Mode::Recording | Mode::Saving) {
         return;
     }
     let m = platform::monitor_at_cursor();
-    let (w, h) = ((PANEL.0 * m.scale).round() as i32, (PANEL.1 * m.scale).round() as i32);
+    let (w, h) = ((size.0 * m.scale).round() as i32, (size.1 * m.scale).round() as i32);
     app.monitor = Some(m);
-    app.mode = Mode::About;
+    app.capturing = false;
+    app.settings_error.clear();
+    if mode == Mode::Settings {
+        app.starts_with_os = platform::starts_with_os();
+    }
+    app.mode = mode;
     show(
         app,
         cx,
@@ -267,6 +347,7 @@ fn build(app: &mut App) -> Build<SkiaLayout> {
         Build::new(Mailbox).assign(&mut app.mailbox),
         picker_face(app),
         bar_face(app),
+        settings_face(),
         about_face(),
         Build::new(Placer).fill().assign(&mut app.placer),
     ))
@@ -308,7 +389,7 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
     SkiaLayer::new()
         .fill()
         .background_color(SURFACE)
-        .observe(shown_in(&[Mode::Recording, Mode::Saving, Mode::Saved, Mode::Failed]))
+        .observe(shown_in(&[Mode::Countdown, Mode::Recording, Mode::Saving, Mode::Saved, Mode::Failed]))
         .accessibility_role(Aria::TOOLBAR)
         .accessibility_label("Recording")
         .children((
@@ -351,6 +432,17 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                     "Stop and save",
                     |app| stop(app),
                 ),
+                icon_button(cross(), "Cancel recording", |app| cancel(app)),
+            )),
+            // Countdown: the seconds left, cancel.
+            bar_row(&[Mode::Countdown]).children((
+                SkiaLabel::new("")
+                    .font_size(15)
+                    .text_color(TEXT)
+                    .fill_x()
+                    .vertical_options(LayoutOptions::Center)
+                    .accessibility_live(Aria::LIVE_POLITE)
+                    .observe(|me, app: &App| me.set_text(format!("Recording in {}…", app.count))),
                 icon_button(cross(), "Cancel recording", |app| cancel(app)),
             )),
             bar_row(&[Mode::Saving]).children(
@@ -445,23 +537,186 @@ fn about_face() -> Build<SkiaLayout> {
                     .font_size(15)
                     .text_color(TEXT)
                     .fill_x(),
-                SkiaLabel::new("Alt+4 starts a recording, Alt+4 again stops it. Recordings go to your Videos folder.")
-                    .font_size(13)
-                    .text_color(MUTED)
-                    .fill_x(),
+                SkiaLabel::new("").font_size(13).text_color(MUTED).fill_x().observe(|me, app: &App| {
+                    let key = settings::shown(&app.settings.hotkey);
+                    me.set_text(format!("{key} starts a recording, {key} again stops it. Settings in the tray menu."))
+                }),
                 SkiaLabel::new("github.com/taublast/DrawnRecorder")
                     .font_size(13)
-                    .text_color(Color::from_rgb(120, 170, 255))
+                    .text_color(LINK)
                     .accessibility_role(Aria::LINK)
-                    .on_hovered(|me, _app: &mut App, _cx, on| {
-                        me.set_text_color(if on { Color::from_rgb(160, 195, 255) } else { Color::from_rgb(120, 170, 255) })
-                    })
+                    .on_hovered(|me, _app: &mut App, _cx, on| me.set_text_color(if on { Color::from_rgb(160, 195, 255) } else { LINK }))
                     .on_tapped(|_me, _app: &mut App, cx| cx.open_url("https://github.com/taublast/DrawnRecorder")),
-                text_button("Close", "Close", dismiss)
-                    .horizontal_options(LayoutOptions::End)
-                    .vertical_options(LayoutOptions::End)
-                    .fill_y(),
+                // The rest of the panel's height, the button in its bottom right corner.
+                SkiaLayer::new().fill_x().fill_y().children(
+                    text_button("Close", "Close", dismiss)
+                        .horizontal_options(LayoutOptions::End)
+                        .vertical_options(LayoutOptions::End),
+                ),
             )),
+        )
+}
+
+/// Settings, in the order they come into play: how a recording starts, what goes into it, where
+/// it goes, then the app itself.
+fn settings_face() -> Build<SkiaLayout> {
+    SkiaLayer::new()
+        .fill()
+        .background_color(SURFACE)
+        .observe(shown_in(&[Mode::Settings]))
+        .accessibility_modal(true)
+        .accessibility_label("Settings")
+        .children(
+            SkiaStack::new().fill().spacing(4).padding(24).children((
+                SkiaLabel::new("Settings")
+                    .font_size(22)
+                    .text_color(TEXT)
+                    .margin((4, 0, 0, 10))
+                    .accessibility_role(Aria::HEADING),
+                setting_row()
+                    .accessibility_role(Aria::BUTTON)
+                    .accessibility_label("Record hotkey")
+                    .on_tapped(|_me, app: &mut App, _cx| {
+                        app.capturing = !app.capturing;
+                        app.settings_error.clear();
+                    })
+                    .observe(|me, app: &App| {
+                        let key = settings::shown(&app.settings.hotkey);
+                        me.set_accessibility_hint(if app.capturing {
+                            "Press the new key combination, Esc to keep the current one".into()
+                        } else {
+                            format!("{key}. Press to change it")
+                        });
+                    })
+                    .children(
+                        setting_text("Record hotkey", "Starts a recording; pressed again, stops it").children(
+                            SkiaShape::new()
+                                .corner_radius(6)
+                                .background_color(CHIP)
+                                .padding((10, 6))
+                                .vertical_options(LayoutOptions::Center)
+                                .accessibility_role(Aria::PRESENTATION)
+                                .children(SkiaLabel::new("").font_size(13).text_color(TEXT).observe(|me, app: &App| {
+                                    me.set_text(if app.capturing {
+                                        "Press keys…".to_string()
+                                    } else {
+                                        settings::shown(&app.settings.hotkey)
+                                    })
+                                })),
+                        ),
+                    ),
+                check_row(
+                    "3-2-1 countdown",
+                    "Time to get ready before the first frame",
+                    |a| a.settings.countdown,
+                    |a| a.settings.countdown = !a.settings.countdown,
+                ),
+                check_row(
+                    "Record sound",
+                    "What your speakers play",
+                    |a| a.settings.sound,
+                    |a| a.settings.sound = !a.settings.sound,
+                ),
+                check_row(
+                    "Show mouse cursor",
+                    "The cursor is drawn into the video",
+                    |a| a.settings.cursor,
+                    |a| a.settings.cursor = !a.settings.cursor,
+                ),
+                setting_row()
+                    .accessibility_role(Aria::BUTTON)
+                    .accessibility_label("Save recordings to")
+                    .observe(|me, app: &App| me.set_accessibility_hint(format!("{}. Press to choose another folder", app.settings.folder.display())))
+                    .on_tapped(|_me, app: &mut App, _cx| platform::pick_folder(&app.settings.folder, |f| post(Event::Folder(f))))
+                    .children(
+                        SkiaRow::new().fill_x().spacing(12).children((
+                            SkiaStack::new().fill_x().spacing(2).vertical_options(LayoutOptions::Center).children((
+                                SkiaLabel::new("Save recordings to").font_size(14).text_color(TEXT),
+                                SkiaLabel::new("")
+                                    .font_size(12)
+                                    .text_color(MUTED)
+                                    .max_lines(1)
+                                    .line_break_mode(LineBreakMode::MiddleTruncation)
+                                    .observe(|me, app: &App| me.set_text(app.settings.folder.display().to_string())),
+                            )),
+                            SkiaShape::new()
+                                .corner_radius(6)
+                                .background_color(CHIP)
+                                .padding((10, 6))
+                                .vertical_options(LayoutOptions::Center)
+                                .accessibility_role(Aria::PRESENTATION)
+                                .children(SkiaLabel::new("Change…").font_size(13).text_color(TEXT)),
+                        )),
+                    ),
+                check_row(
+                    "Start with Windows",
+                    "The tray icon is there after you sign in",
+                    |a| a.starts_with_os,
+                    |a| match platform::set_starts_with_os(!a.starts_with_os) {
+                        Ok(()) => a.starts_with_os = !a.starts_with_os,
+                        Err(e) => a.settings_error = format!("Start with Windows not changed: {e}"),
+                    },
+                ),
+                SkiaLabel::new("")
+                    .font_size(13)
+                    .text_color(RED)
+                    .fill_x()
+                    .margin((12, 6, 12, 0))
+                    .accessibility_live(Aria::LIVE_POLITE)
+                    .observe(|me, app: &App| me.set_text(app.settings_error.clone())),
+                // The rest of the panel's height, the button in its bottom right corner.
+                SkiaLayer::new().fill_x().fill_y().children(
+                    text_button("Close", "Close", dismiss)
+                        .horizontal_options(LayoutOptions::End)
+                        .vertical_options(LayoutOptions::End),
+                ),
+            )),
+        )
+}
+
+/// A setting's row: lit under the mouse, the whole row is the control.
+fn setting_row() -> Build<SkiaShape> {
+    SkiaShape::new()
+        .corner_radius(8)
+        .background_color(ROW)
+        .fill_x()
+        .padding((12, 8))
+        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { ROW_HOVER } else { ROW }))
+}
+
+/// The title and hint on the left of a row; the row's control goes on the right.
+fn setting_text(title: &'static str, hint: &'static str) -> Build<SkiaLayout> {
+    SkiaRow::new()
+        .fill_x()
+        .spacing(12)
+        .children(SkiaStack::new().fill_x().spacing(2).vertical_options(LayoutOptions::Center).children((
+            SkiaLabel::new(title).font_size(14).text_color(TEXT),
+            SkiaLabel::new(hint).font_size(12).text_color(MUTED),
+        )))
+}
+
+/// An on / off setting: a click anywhere on the row flips it and saves.
+fn check_row(title: &'static str, hint: &'static str, get: fn(&App) -> bool, flip: fn(&mut App)) -> Build<SkiaShape> {
+    setting_row()
+        .accessibility_role(Aria::CHECKBOX)
+        .accessibility_label(title)
+        .accessibility_hint(hint)
+        .on_tapped(move |_me, app: &mut App, _cx| {
+            app.settings_error.clear();
+            flip(app);
+            app.settings.save();
+        })
+        .observe(move |me, app: &App| me.set_accessibility_is_pressed(Some(get(app))))
+        .children(
+            setting_text(title, hint).children(
+                SkiaCheckbox::new()
+                    .responds_to_gestures(false)
+                    .control_style(PrebuiltControlStyle::Windows)
+                    .color_frame_on(Color::from_rgb(64, 120, 230))
+                    .vertical_options(LayoutOptions::Center)
+                    .accessibility_role(Aria::PRESENTATION)
+                    .observe(move |me, app: &App| me.set_default_value(get(app))),
+            ),
         )
 }
 
@@ -502,11 +757,58 @@ impl Control for Mailbox {
     }
 }
 
+/// Settings waits for a key combination: Esc keeps the current one, a key needs Ctrl, Alt,
+/// Shift or Win with it (F1 to F24 may go alone).
+fn capture_hotkey(app: &mut App, e: &KeyEvent) {
+    let key = e.key;
+    if e.repeat
+        || matches!(
+            key,
+            "ShiftLeft" | "ShiftRight" | "ControlLeft" | "ControlRight" | "AltLeft" | "AltRight" | "MetaLeft" | "MetaRight"
+        )
+    {
+        return;
+    }
+    if key == "Escape" {
+        app.capturing = false;
+        app.settings_error.clear();
+        return;
+    }
+    let m = e.keyboard.modifiers;
+    let function_key = key.len() > 1 && key.starts_with('F') && key[1..].chars().all(|c| c.is_ascii_digit());
+    if !(m.ctrl || m.alt || m.shift || m.meta) && !function_key {
+        app.settings_error = "Hold Ctrl, Alt, Shift or Win with the key".into();
+        return;
+    }
+    let name = key.strip_prefix("Key").or_else(|| key.strip_prefix("Digit")).unwrap_or(key);
+    let held = [(m.ctrl, "Ctrl"), (m.alt, "Alt"), (m.shift, "Shift"), (m.meta, "Super")];
+    let text = held.iter().filter(|(on, _)| *on).map(|(_, n)| *n).chain([name]).collect::<Vec<_>>().join("+");
+    match tray::set_hotkey(&text) {
+        Ok(()) => {
+            app.settings.hotkey = text;
+            app.settings.save();
+            app.capturing = false;
+            app.settings_error.clear();
+        }
+        Err(e) => app.settings_error = settings::shown(&e),
+    }
+}
+
 pub fn run() {
     platform::install_create_hook(TITLE);
     drawnui::run_sized(TITLE, BAR.0 as f64, BAR.1 as f64, || {
         let mut mailbox = None;
-        let ui = Ui::new(App::default(), |app| {
+        let settings = Settings::load();
+        tray::install(&settings.hotkey);
+        let mut app = App {
+            starts_with_os: platform::starts_with_os(),
+            ..App::default()
+        };
+        if tray::hotkey().is_none() {
+            app.settings_error = format!("{} is used by another app: choose another hotkey", settings::shown(&settings.hotkey));
+        }
+        app.settings = settings;
+        let ui = Ui::new(app, |app| {
             let root = build(app);
             mailbox = Some(ControlId::from(app.mailbox));
             root
@@ -514,23 +816,52 @@ pub fn run() {
         .font("Default", "assets/OpenSans-Regular.ttf")
         .background(SURFACE)
         .on_key_down(|app: &mut App, e, cx| {
+            if app.capturing {
+                capture_hotkey(app, e);
+                return true;
+            }
             if e.key != "Escape" {
                 return false;
             }
             match app.mode {
                 Mode::Picking => cancel_pick(app, cx),
-                Mode::About => dismiss(app),
+                Mode::About | Mode::Settings => dismiss(app),
                 _ => return false,
             }
             true
         });
         let mailbox = mailbox.expect("built");
         let _ = WAKE.set((ui.waker(), mailbox));
-        crate::tray::install();
         // Events that came before the mailbox existed.
         if !INBOX.lock().unwrap().is_empty() {
             ui.waker().invalidate(mailbox, Dirty::APPLY);
         }
         Box::new(ui)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Draws the Settings panel at 125 % into DRAWNRECORDER_TEST_PNG, the mouse over its second
+    /// row, to look at it: `cargo test settings_panel_picture -- --ignored`.
+    #[test]
+    #[ignore]
+    fn settings_panel_picture() {
+        let out = std::env::var("DRAWNRECORDER_TEST_PNG").unwrap_or_else(|_| "settings.png".into());
+        let app = App {
+            mode: Mode::Settings,
+            ..App::default()
+        };
+        let font = std::fs::read("assets/OpenSans-Regular.ttf").expect("font");
+        let ui = Ui::new(app, build).font_bytes("Default", &font).background(SURFACE);
+        let scale = 1.25;
+        let mut host = drawnui::testing::Headless::new(ui, (SETTINGS_PANEL.0 * scale) as i32, (SETTINGS_PANEL.1 * scale) as i32, scale);
+        host.frame();
+        host.settle();
+        host.hover(200.0, 150.0);
+        host.settle();
+        host.save_png(&out);
+    }
 }

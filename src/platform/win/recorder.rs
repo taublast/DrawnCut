@@ -8,7 +8,7 @@
 //! grid, a tick with no new frame repeats the last picture, a second frame in the same tick only
 //! replaces what the next tick shows. Sound (`audio`) is stamped on the same clock.
 
-use super::super::Monitor;
+use super::super::{Monitor, RecordOptions};
 use super::audio;
 use crate::selection::RectI;
 use std::mem::ManuallyDrop;
@@ -67,7 +67,13 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    pub fn start(monitor: &Monitor, area: RectI, path: PathBuf, done: impl FnOnce(std::result::Result<PathBuf, String>) + Send + 'static) -> Recorder {
+    pub fn start(
+        monitor: &Monitor,
+        area: RectI,
+        options: RecordOptions,
+        path: PathBuf,
+        done: impl FnOnce(std::result::Result<PathBuf, String>) + Send + 'static,
+    ) -> Recorder {
         let (stop, cancel) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let (s, c, handle) = (stop.clone(), cancel.clone(), monitor.handle);
         let thread = std::thread::Builder::new()
@@ -75,7 +81,7 @@ impl Recorder {
             .spawn(move || {
                 let result = unsafe {
                     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-                    let result = record(handle, area, &path, &s).map_err(|e| e.message().to_string());
+                    let result = record(handle, area, options, &path, &s).map_err(|e| e.message().to_string());
                     CoUninitialize();
                     result
                 };
@@ -123,16 +129,16 @@ impl Recorder {
     }
 }
 
-unsafe fn record(monitor: isize, area: RectI, path: &std::path::Path, stop: &AtomicBool) -> Result<()> {
+unsafe fn record(monitor: isize, area: RectI, options: RecordOptions, path: &std::path::Path, stop: &AtomicBool) -> Result<()> {
     unsafe {
         MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
-        let result = record_mf(monitor, area, path, stop);
+        let result = record_mf(monitor, area, options, path, stop);
         let _ = MFShutdown();
         result
     }
 }
 
-unsafe fn record_mf(monitor: isize, area: RectI, path: &std::path::Path, stop: &AtomicBool) -> Result<()> {
+unsafe fn record_mf(monitor: isize, area: RectI, options: RecordOptions, path: &std::path::Path, stop: &AtomicBool) -> Result<()> {
     unsafe {
         let (device, context) = create_device()?;
         let _ = device.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
@@ -142,7 +148,7 @@ unsafe fn record_mf(monitor: isize, area: RectI, path: &std::path::Path, stop: &
         // Set again when capture starts: the encoder's start-up is not part of the video.
         let mut origin = qpc_100ns();
         let pipe = Arc::new(Mutex::new(VideoPipe::new(&device, &context, area, origin, free.clone(), tx.clone())?));
-        let mut encoder = Encoder::new(&device, path, w, h)?;
+        let mut encoder = Encoder::new(&device, path, w, h, options.sound)?;
         let releases: Vec<IMFAsyncCallback> = (0..POOL).map(|index| Release { index, free: free.clone() }.into()).collect();
         let textures: Vec<ID3D11Texture2D> = pipe.lock().unwrap().outputs.iter().map(|o| o.0.clone()).collect();
 
@@ -163,16 +169,20 @@ unsafe fn record_mf(monitor: isize, area: RectI, path: &std::path::Path, stop: &
         let session: GraphicsCaptureSession = frames.CreateCaptureSession(&item)?;
         // Windows 11: no yellow frame around the captured monitor; no cap below the refresh rate.
         let _ = session.SetIsBorderRequired(false);
+        let _ = session.SetIsCursorCaptureEnabled(options.cursor);
         let _ = session.SetMinUpdateInterval(windows::Foundation::TimeSpan { Duration: 10_000 });
         origin = qpc_100ns();
         pipe.lock().unwrap().origin = origin;
         session.StartCapture()?;
 
         let audio_stop = Arc::new(AtomicBool::new(false));
-        let audio = {
-            let (s, t) = (audio_stop.clone(), tx.clone());
-            std::thread::Builder::new().name("sound".into()).spawn(move || audio::run(origin, s, t)).ok()
-        };
+        let audio = options
+            .sound
+            .then(|| {
+                let (s, t) = (audio_stop.clone(), tx.clone());
+                std::thread::Builder::new().name("sound".into()).spawn(move || audio::run(origin, s, t)).ok()
+            })
+            .flatten();
         drop(tx);
 
         // Writes what arrives; between frames, repeats the last picture for ticks long past, so a
@@ -445,12 +455,13 @@ impl IMFAsyncCallback_Impl for Release_Impl {
 struct Encoder {
     writer: IMFSinkWriter,
     video: u32,
-    audio: u32,
+    /// None when the recording has no sound.
+    audio: Option<u32>,
     _manager: IMFDXGIDeviceManager,
 }
 
 impl Encoder {
-    unsafe fn new(device: &ID3D11Device, path: &std::path::Path, w: u32, h: u32) -> Result<Self> {
+    unsafe fn new(device: &ID3D11Device, path: &std::path::Path, w: u32, h: u32, sound: bool) -> Result<Self> {
         unsafe {
             let (mut token, mut manager) = (0u32, None);
             MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
@@ -488,22 +499,27 @@ impl Encoder {
             let video = writer.AddStream(&out)?;
             writer.SetInputMediaType(video, &video_type(&MFVideoFormat_NV12)?, None)?;
 
-            let audio_type = |subtype: &windows::core::GUID| -> Result<IMFMediaType> {
-                let t = MFCreateMediaType()?;
-                t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
-                t.SetGUID(&MF_MT_SUBTYPE, subtype)?;
-                t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
-                t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, audio::RATE)?;
-                t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, audio::CHANNELS)?;
-                Ok(t)
+            let audio = if sound {
+                let audio_type = |subtype: &windows::core::GUID| -> Result<IMFMediaType> {
+                    let t = MFCreateMediaType()?;
+                    t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+                    t.SetGUID(&MF_MT_SUBTYPE, subtype)?;
+                    t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+                    t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, audio::RATE)?;
+                    t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, audio::CHANNELS)?;
+                    Ok(t)
+                };
+                let out = audio_type(&MFAudioFormat_AAC)?;
+                out.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24_000)?; // 192 kbps
+                let audio = writer.AddStream(&out)?;
+                let input = audio_type(&MFAudioFormat_PCM)?;
+                input.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, audio::CHANNELS * 2)?;
+                input.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, audio::RATE * audio::CHANNELS * 2)?;
+                writer.SetInputMediaType(audio, &input, None)?;
+                Some(audio)
+            } else {
+                None
             };
-            let out = audio_type(&MFAudioFormat_AAC)?;
-            out.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24_000)?; // 192 kbps
-            let audio = writer.AddStream(&out)?;
-            let input = audio_type(&MFAudioFormat_PCM)?;
-            input.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, audio::CHANNELS * 2)?;
-            input.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, audio::RATE * audio::CHANNELS * 2)?;
-            writer.SetInputMediaType(audio, &input, None)?;
 
             writer.BeginWriting()?;
             eprintln!("video chain: {}", transforms(&writer, video).join(" -> "));
@@ -563,6 +579,7 @@ impl Encoder {
                     self.writer.WriteSample(self.video, &sample)
                 }
                 Msg::Audio { samples, time } => {
+                    let Some(stream) = self.audio else { return Ok(()) };
                     let bytes = samples.len() * 2;
                     let buffer = MFCreateMemoryBuffer(bytes as u32)?;
                     let mut data = std::ptr::null_mut();
@@ -575,7 +592,7 @@ impl Encoder {
                     sample.SetSampleTime(time)?;
                     let frames = (samples.len() / audio::CHANNELS as usize) as i64;
                     sample.SetSampleDuration(frames * 10_000_000 / audio::RATE as i64)?;
-                    self.writer.WriteSample(self.audio, &sample)
+                    self.writer.WriteSample(stream, &sample)
                 }
             }
         }
@@ -602,7 +619,9 @@ mod tests {
         } else {
             RectI::new(0, 0, 640, 360)
         };
-        let recorder = Recorder::start(&monitor, area, out.clone(), move |r| tx.send(r).unwrap());
+        let recorder = Recorder::start(&monitor, area, RecordOptions { sound: true, cursor: true }, out.clone(), move |r| {
+            tx.send(r).unwrap()
+        });
         std::thread::sleep(Duration::from_secs(3));
         recorder.stop();
         let result = rx.recv_timeout(Duration::from_secs(20)).expect("no answer");

@@ -5,6 +5,7 @@ mod app;
 mod picker;
 mod platform;
 mod selection;
+mod settings;
 mod tray;
 
 fn main() {

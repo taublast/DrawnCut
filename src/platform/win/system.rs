@@ -1,0 +1,74 @@
+//! The settings file's place, the folder picker and Start with Windows.
+
+use std::path::{Path, PathBuf};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW};
+use windows::Win32::UI::Shell::{
+    FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+};
+use windows::core::{HSTRING, w};
+
+/// `%APPDATA%\DrawnRecorder\settings.txt`.
+pub fn settings_file() -> PathBuf {
+    PathBuf::from(std::env::var("APPDATA").unwrap_or_default())
+        .join("DrawnRecorder")
+        .join("settings.txt")
+}
+
+/// The system folder picker, opened at `start`, on its own thread so the app keeps drawing.
+/// `done` gets the chosen folder, or None when the user cancelled.
+pub fn pick_folder(start: &Path, done: impl FnOnce(Option<PathBuf>) + Send + 'static) {
+    let start = start.to_path_buf();
+    let owner = super::window::main_window().map(|h| h.0 as isize);
+    let _ = std::thread::Builder::new().name("folder picker".into()).spawn(move || {
+        let chosen = unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let chosen = (|| -> windows::core::Result<PathBuf> {
+                let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+                dialog.SetOptions(dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+                dialog.SetTitle(w!("Save recordings to"))?;
+                if let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(start.as_path()), None) {
+                    let _ = dialog.SetFolder(&folder);
+                }
+                dialog.Show(owner.map(|h| windows::Win32::Foundation::HWND(h as _)))?;
+                let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+                let text = path.to_string()?;
+                windows::Win32::System::Com::CoTaskMemFree(Some(path.0 as _));
+                Ok(PathBuf::from(text))
+            })()
+            .ok();
+            CoUninitialize();
+            chosen
+        };
+        done(chosen);
+    });
+}
+
+const RUN_KEY: windows::core::PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+const RUN_NAME: windows::core::PCWSTR = w!("DrawnRecorder");
+
+/// This exe is in the user's startup list.
+pub fn starts_with_os() -> bool {
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_NAME, RRF_RT_REG_SZ, None, None, None).is_ok() }
+}
+
+/// Adds this exe to the user's startup list, or takes it off.
+pub fn set_starts_with_os(on: bool) -> Result<(), String> {
+    unsafe {
+        let result = if on {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let value: Vec<u16> = format!("\"{}\"", exe.display()).encode_utf16().chain([0]).collect();
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                RUN_KEY,
+                RUN_NAME,
+                REG_SZ.0,
+                Some(value.as_ptr() as _),
+                (value.len() * 2) as u32,
+            )
+        } else {
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_NAME)
+        };
+        result.ok().map_err(|e| e.message().to_string())
+    }
+}
