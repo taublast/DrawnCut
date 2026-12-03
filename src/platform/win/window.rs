@@ -24,6 +24,14 @@ static CROSSHAIR: AtomicBool = AtomicBool::new(false);
 static NO_ACTIVATE: AtomicBool = AtomicBool::new(true);
 static PENDING: Mutex<Option<(RectI, WindowMode)>> = Mutex::new(None);
 static PLACED: Mutex<Option<RectI>> = Mutex::new(None);
+/// A panel (Settings, About) is up: it closes when another window takes the keyboard.
+static PANEL: AtomicBool = AtomicBool::new(false);
+static ON_PANEL_LOST: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// `f` runs when a panel loses the keyboard to another app (not to a dialog of its own).
+pub fn on_panel_lost(f: fn()) {
+    let _ = ON_PANEL_LOST.set(f);
+}
 
 /// Call before `drawnui::run`: the window with this title is created off screen, so its first
 /// frames never show.
@@ -55,7 +63,12 @@ pub(super) fn main_window() -> Option<HWND> {
     if h != 0 {
         return Some(HWND(h as _));
     }
-    let title = TITLE.lock().unwrap().iter().copied().chain([0]).collect::<Vec<_>>();
+    let title = TITLE.lock().unwrap().clone();
+    // No title yet (tests, before `install_create_hook`): never match another app's untitled window.
+    if title.is_empty() {
+        return None;
+    }
+    let title = title.into_iter().chain([0]).collect::<Vec<_>>();
     let found = unsafe { FindWindowW(None, PCWSTR(title.as_ptr())) }.ok()?;
     MAIN.store(found.0 as isize, Relaxed);
     Some(found)
@@ -66,6 +79,7 @@ pub fn show_window(rect: RectI, mode: WindowMode) {
     let Some(hwnd) = main_window() else { return };
     CROSSHAIR.store(mode == WindowMode::Picker, Relaxed);
     NO_ACTIVATE.store(mode == WindowMode::Bar, Relaxed);
+    PANEL.store(mode == WindowMode::Panel, Relaxed);
     unsafe {
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         let ex = if mode == WindowMode::Bar {
@@ -90,6 +104,7 @@ pub fn park_window() {
     *PLACED.lock().unwrap() = None;
     CROSSHAIR.store(false, Relaxed);
     NO_ACTIVATE.store(true, Relaxed);
+    PANEL.store(false, Relaxed);
     unsafe {
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), PARKED, PARKED, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
     }
@@ -165,6 +180,15 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
                 LRESULT(1)
             }
             WM_MOUSEACTIVATE if NO_ACTIVATE.load(Relaxed) => LRESULT(MA_NOACTIVATE as isize),
+            WM_ACTIVATE if PANEL.load(Relaxed) && (w.0 & 0xFFFF) as u32 == WA_INACTIVE => {
+                // The folder picker is owned by the panel: the panel stays while it is open.
+                let other = HWND(l.0 as _);
+                let own_dialog = !other.is_invalid() && GetWindow(other, GW_OWNER).is_ok_and(|owner| owner == hwnd);
+                if !own_dialog && let Some(f) = ON_PANEL_LOST.get() {
+                    f();
+                }
+                DefSubclassProc(hwnd, msg, w, l)
+            }
             _ => DefSubclassProc(hwnd, msg, w, l),
         }
     }

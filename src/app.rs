@@ -26,7 +26,7 @@ const LINK: Color = Color::from_rgb(120, 170, 255);
 
 /// Recording bar and About panel sizes, points.
 const BAR: (f32, f32) = (300.0, 44.0);
-const PANEL: (f32, f32) = (420.0, 260.0);
+const PANEL: (f32, f32) = (420.0, 300.0);
 const SETTINGS_PANEL: (f32, f32) = (480.0, 500.0);
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -51,6 +51,8 @@ pub enum Event {
     Settings,
     /// The folder picker closed: the folder chosen, None when cancelled.
     Folder(Option<PathBuf>),
+    /// Another app took the keyboard from Settings or About: they close.
+    PanelLost,
     About,
     Exit,
     Finished(Result<PathBuf, String>),
@@ -122,6 +124,11 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
             app.settings.save();
         }
         Event::Folder(None) => {}
+        Event::PanelLost => {
+            if matches!(app.mode, Mode::About | Mode::Settings) {
+                dismiss(app);
+            }
+        }
         Event::About => show_panel(app, cx, Mode::About, PANEL),
         Event::Exit => {
             platform::hide_area_frame();
@@ -794,10 +801,32 @@ fn capture_hotkey(app: &mut App, e: &KeyEvent) {
     }
 }
 
+/// The UI with its keys; `font` = the font's bytes (tests), else the host loads the file.
+fn make_ui(app: App, font: Option<&[u8]>) -> Ui<App> {
+    let ui = Ui::new(app, build).background(SURFACE).on_key_down(|app: &mut App, e, cx| {
+        if app.capturing {
+            capture_hotkey(app, e);
+            return true;
+        }
+        if e.key != "Escape" {
+            return false;
+        }
+        match app.mode {
+            Mode::Picking => cancel_pick(app, cx),
+            Mode::About | Mode::Settings => dismiss(app),
+            _ => return false,
+        }
+        true
+    });
+    match font {
+        Some(bytes) => ui.font_bytes("Default", bytes),
+        None => ui.font("Default", "assets/OpenSans-Regular.ttf"),
+    }
+}
+
 pub fn run() {
     platform::install_create_hook(TITLE);
     drawnui::run_sized(TITLE, BAR.0 as f64, BAR.1 as f64, || {
-        let mut mailbox = None;
         let settings = Settings::load();
         tray::install(&settings.hotkey);
         let mut app = App {
@@ -808,30 +837,10 @@ pub fn run() {
             app.settings_error = format!("{} is used by another app: choose another hotkey", settings::shown(&settings.hotkey));
         }
         app.settings = settings;
-        let ui = Ui::new(app, |app| {
-            let root = build(app);
-            mailbox = Some(ControlId::from(app.mailbox));
-            root
-        })
-        .font("Default", "assets/OpenSans-Regular.ttf")
-        .background(SURFACE)
-        .on_key_down(|app: &mut App, e, cx| {
-            if app.capturing {
-                capture_hotkey(app, e);
-                return true;
-            }
-            if e.key != "Escape" {
-                return false;
-            }
-            match app.mode {
-                Mode::Picking => cancel_pick(app, cx),
-                Mode::About | Mode::Settings => dismiss(app),
-                _ => return false,
-            }
-            true
-        });
-        let mailbox = mailbox.expect("built");
+        let ui = make_ui(app, None);
+        let mailbox = ControlId::from(ui.state.mailbox);
         let _ = WAKE.set((ui.waker(), mailbox));
+        platform::on_panel_lost(|| post(Event::PanelLost));
         // Events that came before the mailbox existed.
         if !INBOX.lock().unwrap().is_empty() {
             ui.waker().invalidate(mailbox, Dirty::APPLY);
@@ -843,25 +852,43 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use drawnui::testing::Headless;
 
-    /// Draws the Settings panel at 125 % into DRAWNRECORDER_TEST_PNG, the mouse over its second
-    /// row, to look at it: `cargo test settings_panel_picture -- --ignored`.
+    fn host(mode: Mode, size: (f32, f32), scale: f32) -> Headless<App> {
+        let font = std::fs::read("assets/OpenSans-Regular.ttf").expect("font");
+        let app = App { mode, ..App::default() };
+        let mut host = Headless::new(make_ui(app, Some(&font)), (size.0 * scale) as i32, (size.1 * scale) as i32, scale);
+        host.settle();
+        host
+    }
+
+    /// Close sits whole in the bottom right corner of each panel, and it and Esc close the panel.
+    #[test]
+    fn panels_close_by_button_and_escape() {
+        for (mode, size) in [(Mode::About, PANEL), (Mode::Settings, SETTINGS_PANEL)] {
+            let mut h = host(mode, size, 1.0);
+            // 24-28 pt padding, a ~30 pt button: its middle is about 45 pt from the corner.
+            h.tap(size.0 - 55.0, size.1 - 45.0);
+            h.settle();
+            assert_eq!(h.ui.state.mode, Mode::Idle, "{mode:?}: Close");
+            let mut h = host(mode, size, 1.0);
+            h.press_key("Escape");
+            h.settle();
+            assert_eq!(h.ui.state.mode, Mode::Idle, "{mode:?}: Esc");
+        }
+    }
+
+    /// Draws Settings and About at 125 % into the folder DRAWNRECORDER_TEST_PNG, to look at them:
+    /// `cargo test panel_pictures -- --ignored`.
     #[test]
     #[ignore]
-    fn settings_panel_picture() {
-        let out = std::env::var("DRAWNRECORDER_TEST_PNG").unwrap_or_else(|_| "settings.png".into());
-        let app = App {
-            mode: Mode::Settings,
-            ..App::default()
-        };
-        let font = std::fs::read("assets/OpenSans-Regular.ttf").expect("font");
-        let ui = Ui::new(app, build).font_bytes("Default", &font).background(SURFACE);
-        let scale = 1.25;
-        let mut host = drawnui::testing::Headless::new(ui, (SETTINGS_PANEL.0 * scale) as i32, (SETTINGS_PANEL.1 * scale) as i32, scale);
-        host.frame();
-        host.settle();
-        host.hover(200.0, 150.0);
-        host.settle();
-        host.save_png(&out);
+    fn panel_pictures() {
+        let dir = std::env::var("DRAWNRECORDER_TEST_PNG").unwrap_or_else(|_| ".".into());
+        for (mode, size, name) in [(Mode::Settings, SETTINGS_PANEL, "settings"), (Mode::About, PANEL, "about")] {
+            let mut h = host(mode, size, 1.25);
+            h.hover(200.0, 150.0);
+            h.settle();
+            h.save_png(&format!("{dir}/{name}.png"));
+        }
     }
 }
