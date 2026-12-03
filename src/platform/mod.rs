@@ -10,11 +10,13 @@ pub use win::*;
 
 use crate::selection::RectI;
 
-/// A monitor: its rectangle on the desktop in physical pixels and its scale (1.0 = 96 dpi).
+/// A monitor: its rectangle on the desktop in physical pixels, the part of it without taskbar and
+/// docked bars (`work`), and its scale (1.0 = 96 dpi).
 #[derive(Clone, Copy, Debug)]
 pub struct Monitor {
     pub handle: isize,
     pub rect: RectI,
+    pub work: RectI,
     pub scale: f32,
 }
 

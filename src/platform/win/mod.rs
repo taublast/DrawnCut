@@ -1,9 +1,11 @@
 //! Windows: monitors, the frozen screen, windows to snap to, the app window, folders.
 
 mod audio;
+mod frame;
 mod recorder;
 mod window;
 
+pub use frame::{hide_area_frame, show_area_frame};
 pub use recorder::Recorder;
 pub use window::{after_frame, install_create_hook, park_window, show_window};
 
@@ -29,12 +31,13 @@ pub fn monitor_at_cursor() -> Monitor {
             ..Default::default()
         };
         let _ = GetMonitorInfoW(handle, &mut info);
-        let r = info.rcMonitor;
+        let (r, w) = (info.rcMonitor, info.rcWork);
         let (mut dx, mut dy) = (96u32, 96u32);
         let _ = GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
         Monitor {
             handle: handle.0 as isize,
             rect: RectI::new(r.left, r.top, r.right - r.left, r.bottom - r.top),
+            work: RectI::new(w.left, w.top, w.right - w.left, w.bottom - w.top),
             scale: dx as f32 / 96.0,
         }
     }

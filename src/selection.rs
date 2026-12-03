@@ -90,18 +90,29 @@ pub fn finish(area: RectI, monitor: RectI) -> Option<RectI> {
     (r.w >= MIN_SIDE && r.h >= MIN_SIDE).then_some(r)
 }
 
-/// Where the recording bar of `bar` size goes: under the area, right edges lined up; above it
-/// when there is no room below; inside its top right corner when there is no room either way.
-/// The bar is left out of the recording, so inside costs only the view of that corner.
-pub fn bar_position(area: RectI, bar: (i32, i32), monitor: RectI, gap: i32) -> (i32, i32) {
-    let x = (area.right() - bar.0).clamp(monitor.x, (monitor.right() - bar.0).max(monitor.x));
-    if area.bottom() + gap + bar.1 <= monitor.bottom() {
-        (x, area.bottom() + gap)
-    } else if area.y - gap - bar.1 >= monitor.y {
-        (x, area.y - gap - bar.1)
-    } else {
-        (x, area.y + gap)
-    }
+/// Where the recording bar of `bar` size goes, in the pixels of `work` (the monitor without its
+/// taskbar): on the first side of the area with room for it, below, above, right, left, centered
+/// on that side. With no room outside (an area as big as the screen), inside along the area's top
+/// edge: there it covers only the user's view, the bar is left out of the recording.
+pub fn bar_position(area: RectI, bar: (i32, i32), work: RectI, gap: i32) -> (i32, i32) {
+    let x = (area.x + area.w / 2 - bar.0 / 2).clamp(work.x, (work.right() - bar.0).max(work.x));
+    let y = (area.y + area.h / 2 - bar.1 / 2).clamp(work.y, (work.bottom() - bar.1).max(work.y));
+    let fits = |&(left, top): &(i32, i32)| left >= work.x && top >= work.y && left + bar.0 <= work.right() && top + bar.1 <= work.bottom();
+    [
+        (x, area.bottom() + gap),
+        (x, area.y - gap - bar.1),
+        (area.right() + gap, y),
+        (area.x - gap - bar.0, y),
+    ]
+    .into_iter()
+    .find(fits)
+    .unwrap_or((x, area.y.max(work.y) + gap))
+}
+
+/// The outer edge of a frame `thickness` wide around the area: just outside it, and inside it
+/// where the monitor ends (an area touching the screen's edge keeps a visible line there).
+pub fn frame_outer(area: RectI, monitor: RectI, thickness: i32) -> RectI {
+    RectI::new(area.x - thickness, area.y - thickness, area.w + 2 * thickness, area.h + 2 * thickness).intersect(&monitor)
 }
 
 #[cfg(test)]
@@ -141,12 +152,25 @@ mod tests {
     }
 
     #[test]
-    fn bar_goes_below_then_above_then_inside() {
+    fn frame_goes_outside_except_at_the_screen_edge() {
+        assert_eq!(frame_outer(RectI::new(100, 100, 400, 300), MON, 2), RectI::new(98, 98, 404, 304));
+        assert_eq!(frame_outer(MON, MON, 2), MON);
+    }
+
+    #[test]
+    fn bar_takes_the_first_side_with_room() {
+        // A 40 px taskbar at the bottom.
+        let work = RectI::new(0, 0, 1920, 1040);
         let bar = (200, 40);
-        assert_eq!(bar_position(RectI::new(100, 100, 800, 600), bar, MON, 8), (700, 708));
-        assert_eq!(bar_position(RectI::new(100, 400, 800, 660), bar, MON, 8), (700, 352));
-        assert_eq!(bar_position(MON, bar, MON, 8), (1720, 8));
-        // Never past the monitor's left edge.
-        assert_eq!(bar_position(RectI::new(0, 100, 100, 100), bar, MON, 8), (0, 208));
+        // Room below: centered under the area.
+        assert_eq!(bar_position(RectI::new(100, 100, 800, 600), bar, work, 8), (400, 708));
+        // Area ending just above the taskbar: above it.
+        assert_eq!(bar_position(RectI::new(100, 300, 800, 720), bar, work, 8), (400, 252));
+        // Almost the screen's height: beside it, centered on its height.
+        assert_eq!(bar_position(RectI::new(100, 20, 800, 1000), bar, work, 8), (908, 500));
+        // Tall and against the right edge: on its left.
+        assert_eq!(bar_position(RectI::new(1100, 0, 820, 1040), bar, work, 8), (892, 500));
+        // The whole screen: inside, along the top.
+        assert_eq!(bar_position(MON, bar, work, 8), (860, 8));
     }
 }

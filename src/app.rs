@@ -60,6 +60,8 @@ pub struct App {
     pub mode: Mode,
     mailbox: Handle<Mailbox>,
     placer: Handle<Placer>,
+    /// The ring that ripples out of the record dot when the bar appears.
+    halo: Handle<SkiaShape>,
     picker: Handle<Picker>,
     monitor: Option<Monitor>,
     /// The window that had the keyboard before the picker took it.
@@ -85,6 +87,7 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
         Event::OpenFolder => platform::open_path(&platform::videos_folder()),
         Event::About => show_about(app, cx),
         Event::Exit => {
+            platform::hide_area_frame();
             if let Some(recorder) = app.recorder.take() {
                 recorder.finish();
             }
@@ -144,13 +147,35 @@ pub fn picked(app: &mut App, cx: &mut Cx, area: RectI, monitor_area: RectI) {
     tick(app, cx, app.round);
 }
 
-/// The bar under the area (or above it, or inside its corner), in desktop pixels.
+/// The red frame around the area, and the bar on the side of it with room (`selection::bar_position`).
 fn show_bar(app: &App, cx: &mut Cx, area: RectI) {
     let Some(m) = app.monitor else { return };
-    let size = ((BAR.0 * m.scale).round() as i32, (BAR.1 * m.scale).round() as i32);
     let local = RectI::new(0, 0, m.rect.w, m.rect.h);
-    let (x, y) = selection::bar_position(area, size, local, (8.0 * m.scale) as i32);
+    let line = ((2.0 * m.scale).round() as i32).max(2);
+    let outer = selection::frame_outer(area, local, line);
+    platform::show_area_frame(RectI::new(m.rect.x + outer.x, m.rect.y + outer.y, outer.w, outer.h), line);
+    let size = ((BAR.0 * m.scale).round() as i32, (BAR.1 * m.scale).round() as i32);
+    let work = RectI::new(m.work.x - m.rect.x, m.work.y - m.rect.y, m.work.w, m.work.h);
+    let (x, y) = selection::bar_position(area, size, work, (8.0 * m.scale) as i32 + line);
     show(app, cx, RectI::new(m.rect.x + x, m.rect.y + y, size.0, size.1), WindowMode::Bar);
+    pulse(app, cx);
+}
+
+/// Three ripples out of the record dot as the bar appears, so the eye finds it; then still.
+fn pulse(app: &App, cx: &mut Cx) {
+    let halo = app.halo;
+    cx.animate(halo, 2400.0, easing::linear, move |t, cx| {
+        let phase = (t * 3.0).fract();
+        let (scale, opacity) = if t >= 1.0 {
+            (1.0, 0.0)
+        } else {
+            (1.0 + 1.6 * (1.0 - (1.0 - phase) * (1.0 - phase)), 0.75 * (1.0 - phase))
+        };
+        if let Some(mut ring) = cx.get_mut(halo) {
+            ring.set_scale(scale);
+            ring.set_opacity(opacity);
+        }
+    });
 }
 
 /// The recording clock, twice a second while recording.
@@ -170,6 +195,7 @@ fn tick(app: &mut App, cx: &mut Cx, round: u32) {
 }
 
 fn stop(app: &mut App) {
+    platform::hide_area_frame();
     if let Some(recorder) = &app.recorder {
         recorder.stop();
         app.mode = Mode::Saving;
@@ -177,6 +203,7 @@ fn stop(app: &mut App) {
 }
 
 fn cancel(app: &mut App) {
+    platform::hide_area_frame();
     if let Some(recorder) = &app.recorder {
         recorder.cancel();
     }
@@ -186,6 +213,7 @@ fn cancel(app: &mut App) {
 
 fn finished(app: &mut App, cx: &mut Cx, result: Result<PathBuf, String>) {
     app.recorder = None;
+    platform::hide_area_frame();
     // Cancelled from the bar: already gone.
     if app.mode == Mode::Idle || app.mode == Mode::Picking {
         return;
@@ -235,7 +263,7 @@ fn build(app: &mut App) -> Build<SkiaLayout> {
     SkiaLayer::new().fill().children((
         Build::new(Mailbox).assign(&mut app.mailbox),
         picker_face(app),
-        bar_face(),
+        bar_face(app),
         about_face(),
         Build::new(Placer).fill().assign(&mut app.placer),
     ))
@@ -273,7 +301,7 @@ fn picker_face(app: &mut App) -> Build<SkiaLayout> {
     ))
 }
 
-fn bar_face() -> Build<SkiaLayout> {
+fn bar_face(app: &mut App) -> Build<SkiaLayout> {
     SkiaLayer::new()
         .fill()
         .background_color(SURFACE)
@@ -283,12 +311,27 @@ fn bar_face() -> Build<SkiaLayout> {
         .children((
             // Recording: red dot, clock, stop, cancel.
             bar_row(&[Mode::Recording]).children((
-                SkiaShape::new()
-                    .shape_type(ShapeType::Circle)
-                    .width_request(10)
-                    .height_request(10)
-                    .background_color(RED)
-                    .vertical_options(LayoutOptions::Center),
+                SkiaLayer::new()
+                    .width_request(14)
+                    .height_request(30)
+                    .vertical_options(LayoutOptions::Center)
+                    .accessibility_label("Recording")
+                    .children((
+                        SkiaShape::new()
+                            .shape_type(ShapeType::Circle)
+                            .width_request(10)
+                            .height_request(10)
+                            .background_color(RED)
+                            .opacity(0.0)
+                            .center()
+                            .assign(&mut app.halo),
+                        SkiaShape::new()
+                            .shape_type(ShapeType::Circle)
+                            .width_request(10)
+                            .height_request(10)
+                            .background_color(RED)
+                            .center(),
+                    )),
                 SkiaLabel::new("00:00")
                     .font_size(15)
                     .text_color(TEXT)
