@@ -153,16 +153,13 @@ impl Recorder {
 }
 
 impl Recorder {
-    /// Makes and drops a small encoder once, in the background: the first one of an app run
-    /// loads the hardware encoder (about a second), so every recording starts at once.
+    /// In the background, starts the GPU device and Media Foundation for good and makes and drops
+    /// a small encoder: the first one of an app run loads the hardware encoder (about a second).
     pub fn warm_up() {
         let _ = std::thread::Builder::new().name("encoder warm-up".into()).spawn(|| unsafe {
             let path = std::env::temp_dir().join(format!("DrawnRecorder warm-up {}.mp4", std::process::id()));
-            if MFStartup(MF_VERSION, MFSTARTUP_FULL).is_ok() {
-                if let Ok((device, _context)) = create_device() {
-                    drop(Encoder::new(&device, &path, 640, 360, true));
-                }
-                let _ = MFShutdown();
+            if let Ok((device, _context)) = shared_device() {
+                drop(Encoder::new(&device, &path, 640, 360, true));
             }
             let _ = std::fs::remove_file(&path);
         });
@@ -177,17 +174,7 @@ struct Clock {
 
 unsafe fn record(monitor: isize, area: RectI, options: RecordOptions, clock: &Clock, path: &std::path::Path, stop: &AtomicBool) -> Result<()> {
     unsafe {
-        MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
-        let result = record_mf(monitor, area, options, clock, path, stop);
-        let _ = MFShutdown();
-        result
-    }
-}
-
-unsafe fn record_mf(monitor: isize, area: RectI, options: RecordOptions, clock: &Clock, path: &std::path::Path, stop: &AtomicBool) -> Result<()> {
-    unsafe {
-        let (device, context) = create_device()?;
-        let _ = device.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
+        let (device, context) = shared_device()?;
         let (w, h) = (area.w as u32, area.h as u32);
         let free = Arc::new(Mutex::new((0..POOL).rev().collect::<Vec<_>>()));
         let (tx, rx) = channel::<Msg>();
@@ -296,6 +283,28 @@ fn drain(rx: &Receiver<Msg>, encoder: &mut Encoder, releases: &[IMFAsyncCallback
         encoder.write(msg, releases)?;
     }
     Ok(())
+}
+
+/// The GPU device, with Media Foundation started, made once and kept while the app runs, so a take
+/// skips their start-up (about 0.1 s). A device lost to a driver reset or a GPU change is made again.
+fn shared_device() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
+    static MF: std::sync::Once = std::sync::Once::new();
+    static DEVICE: Mutex<Option<(ID3D11Device, ID3D11DeviceContext)>> = Mutex::new(None);
+    // Never shut down: the app's whole run uses it.
+    MF.call_once(|| unsafe {
+        let _ = MFStartup(MF_VERSION, MFSTARTUP_FULL);
+    });
+    let mut kept = DEVICE.lock().unwrap();
+    if kept.as_ref().is_some_and(|(device, _)| unsafe { device.GetDeviceRemovedReason() }.is_err()) {
+        *kept = None;
+    }
+    if kept.is_none() {
+        let (device, context) = unsafe { create_device()? };
+        // Recordings and the warm-up may use it from their own threads.
+        let _ = unsafe { device.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true) };
+        *kept = Some((device, context));
+    }
+    Ok(kept.clone().unwrap())
 }
 
 unsafe fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
