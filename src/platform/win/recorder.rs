@@ -139,7 +139,8 @@ unsafe fn record_mf(monitor: isize, area: RectI, path: &std::path::Path, stop: &
         let (w, h) = (area.w as u32, area.h as u32);
         let free = Arc::new(Mutex::new((0..POOL).rev().collect::<Vec<_>>()));
         let (tx, rx) = channel::<Msg>();
-        let origin = qpc_100ns();
+        // Set again when capture starts: the encoder's start-up is not part of the video.
+        let mut origin = qpc_100ns();
         let pipe = Arc::new(Mutex::new(VideoPipe::new(&device, &context, area, origin, free.clone(), tx.clone())?));
         let mut encoder = Encoder::new(&device, path, w, h)?;
         let releases: Vec<IMFAsyncCallback> = (0..POOL).map(|index| Release { index, free: free.clone() }.into()).collect();
@@ -163,6 +164,8 @@ unsafe fn record_mf(monitor: isize, area: RectI, path: &std::path::Path, stop: &
         // Windows 11: no yellow frame around the captured monitor; no cap below the refresh rate.
         let _ = session.SetIsBorderRequired(false);
         let _ = session.SetMinUpdateInterval(windows::Foundation::TimeSpan { Duration: 10_000 });
+        origin = qpc_100ns();
+        pipe.lock().unwrap().origin = origin;
         session.StartCapture()?;
 
         let audio_stop = Arc::new(AtomicBool::new(false));
