@@ -145,6 +145,23 @@ impl Recorder {
     }
 }
 
+impl Recorder {
+    /// Makes and drops a small encoder once, in the background: the first one of an app run
+    /// loads the hardware encoder (about a second), so every recording starts at once.
+    pub fn warm_up() {
+        let _ = std::thread::Builder::new().name("encoder warm-up".into()).spawn(|| unsafe {
+            let path = std::env::temp_dir().join(format!("DrawnRecorder warm-up {}.mp4", std::process::id()));
+            if MFStartup(MF_VERSION, MFSTARTUP_FULL).is_ok() {
+                if let Ok((device, _context)) = create_device() {
+                    drop(Encoder::new(&device, &path, 640, 360, true));
+                }
+                let _ = MFShutdown();
+            }
+            let _ = std::fs::remove_file(&path);
+        });
+    }
+}
+
 /// The recording's start: the go signal it waits for, and when capture began.
 struct Clock {
     go: Arc<AtomicBool>,
@@ -649,9 +666,19 @@ mod tests {
         } else {
             RectI::new(0, 0, 640, 360)
         };
+        // DRAWNRECORDER_TEST_WARM: as the app does, warm the encoder up first.
+        if std::env::var_os("DRAWNRECORDER_TEST_WARM").is_some() {
+            Recorder::warm_up();
+            std::thread::sleep(Duration::from_secs(3));
+        }
+        let asked = Instant::now();
         let recorder = Recorder::start(&monitor, area, RecordOptions { sound: true, cursor: true }, false, out.clone(), move |r| {
             tx.send(r).unwrap()
         });
+        while recorder.elapsed().is_zero() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        println!("capture began {} ms after start", asked.elapsed().as_millis());
         std::thread::sleep(Duration::from_secs(3));
         recorder.stop();
         let result = rx.recv_timeout(Duration::from_secs(20)).expect("no answer");

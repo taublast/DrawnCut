@@ -948,6 +948,7 @@ pub fn run() {
     drawnui::run_sized(TITLE, BAR.0 as f64, BAR.1 as f64, || {
         let settings = Settings::load();
         tray::install(&settings.hotkey);
+        platform::Recorder::warm_up();
         let mut app = App {
             starts_with_os: platform::starts_with_os(),
             ..App::default()
