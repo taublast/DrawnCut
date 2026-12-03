@@ -1,0 +1,67 @@
+[package]
+name = "drawnrecorder"
+version = "0.1.0"
+edition = "2024"
+description = "Records a part of the screen at 60 fps with sound, as a smooth MP4 ready to share."
+license = "MIT"
+repository = "https://github.com/taublast/DrawnRecorder"
+publish = false
+
+[[bin]]
+name = "DrawnRecorder"
+path = "src/main.rs"
+
+[dependencies]
+# The UI engine; Skia comes with it (drawnui::skia). Never add skia-safe next to it.
+drawnui = "1.4"
+# Tray icon with its menu and the system-wide hotkey: both crates work on Windows and macOS.
+tray-icon = "0.28"
+global-hotkey = "0.11"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Foundation",
+    "Graphics",
+    "Graphics_Capture",
+    "Graphics_DirectX",
+    "Graphics_DirectX_Direct3D11",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_MediaFoundation",
+    "Win32_Media_Multimedia",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Performance",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(windows)'.dependencies.windows-core]
+version = "0.62"
+
+[build-dependencies]
+embed-resource = "3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+panic = "abort"
+
+# Its own workspace: builds the same inside or outside another one.
+[workspace]

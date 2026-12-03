@@ -1,0 +1,37 @@
+//! Everything that differs per operating system, behind one set of functions and types:
+//! monitors, the frozen picture of the screen, the windows to snap to, the app window's modes,
+//! folders, and the `Recorder` (capture + encode + sound). Windows lives in `win`; a macOS port
+//! adds a `mac` module with the same names (ScreenCaptureKit + AVAssetWriter for the recorder).
+
+#[cfg(windows)]
+mod win;
+#[cfg(windows)]
+pub use win::*;
+
+use crate::selection::RectI;
+
+/// A monitor: its rectangle on the desktop in physical pixels and its scale (1.0 = 96 dpi).
+#[derive(Clone, Copy, Debug)]
+pub struct Monitor {
+    pub handle: isize,
+    pub rect: RectI,
+    pub scale: f32,
+}
+
+/// A picture of a monitor: BGRA pixels, top row first.
+pub struct Shot {
+    pub width: i32,
+    pub height: i32,
+    pub bgra: Vec<u8>,
+}
+
+/// How the app window shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowMode {
+    /// Covers a monitor, takes the keyboard, crosshair cursor: picking the area.
+    Picker,
+    /// A small bar that never takes the keyboard away from the app being recorded.
+    Bar,
+    /// A small panel that takes the keyboard (About).
+    Panel,
+}

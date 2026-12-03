@@ -1,0 +1,171 @@
+//! The app's one window, switched between the picker, the recording bar and the About panel.
+//!
+//! DrawnUI's desktop host opens a normal window; this module makes it a borderless, topmost tool
+//! window (no taskbar button, never in Alt+Tab), keeps it out of screen captures, and parks it
+//! off screen while idle so it keeps drawing frames. A move to its place on screen waits for the
+//! frame drawn at its new size, so the picker never flashes the previous content.
+
+use super::super::WindowMode;
+use crate::selection::RectI;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::PCWSTR;
+
+const PARKED: i32 = -32000;
+
+static MAIN: AtomicIsize = AtomicIsize::new(0);
+static TITLE: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+static STYLED: AtomicBool = AtomicBool::new(false);
+static CROSSHAIR: AtomicBool = AtomicBool::new(false);
+static NO_ACTIVATE: AtomicBool = AtomicBool::new(true);
+static PENDING: Mutex<Option<(RectI, WindowMode)>> = Mutex::new(None);
+static PLACED: Mutex<Option<RectI>> = Mutex::new(None);
+
+/// Call before `drawnui::run`: the window with this title is created off screen, so its first
+/// frames never show.
+pub fn install_create_hook(title: &str) {
+    *TITLE.lock().unwrap() = title.encode_utf16().collect();
+    unsafe {
+        let _ = SetWindowsHookExW(WH_CBT, Some(on_create), None, GetCurrentThreadId());
+    }
+}
+
+unsafe extern "system" fn on_create(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if code == HCBT_CREATEWND as i32 && MAIN.load(Relaxed) == 0 {
+            let create = &*(l.0 as *const CBT_CREATEWNDW);
+            let cs = &mut *create.lpcs;
+            // A name below 0x10000 is an atom, not a string.
+            if cs.lpszName.0 as usize > 0xFFFF && cs.lpszName.as_wide() == TITLE.lock().unwrap().as_slice() {
+                cs.x = PARKED;
+                cs.y = PARKED;
+                MAIN.store(w.0 as isize, Relaxed);
+            }
+        }
+        CallNextHookEx(None, code, w, l)
+    }
+}
+
+fn main_window() -> Option<HWND> {
+    let h = MAIN.load(Relaxed);
+    if h != 0 {
+        return Some(HWND(h as _));
+    }
+    let title = TITLE.lock().unwrap().iter().copied().chain([0]).collect::<Vec<_>>();
+    let found = unsafe { FindWindowW(None, PCWSTR(title.as_ptr())) }.ok()?;
+    MAIN.store(found.0 as isize, Relaxed);
+    Some(found)
+}
+
+/// Shows the window over `rect` (desktop pixels) in `mode`, once a frame at that size is drawn.
+pub fn show_window(rect: RectI, mode: WindowMode) {
+    let Some(hwnd) = main_window() else { return };
+    CROSSHAIR.store(mode == WindowMode::Picker, Relaxed);
+    NO_ACTIVATE.store(mode == WindowMode::Bar, Relaxed);
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let ex = if mode == WindowMode::Bar {
+            ex | WS_EX_NOACTIVATE.0 as isize
+        } else {
+            ex & !(WS_EX_NOACTIVATE.0 as isize)
+        };
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+        let (w, h) = client_size(hwnd);
+        if (w, h) != (rect.w, rect.h) {
+            let _ = SetWindowPos(hwnd, None, 0, 0, rect.w, rect.h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+    *PENDING.lock().unwrap() = Some((rect, mode));
+    *PLACED.lock().unwrap() = None;
+}
+
+/// Back off screen; the window keeps its size and draws nothing new until asked.
+pub fn park_window() {
+    let Some(hwnd) = main_window() else { return };
+    *PENDING.lock().unwrap() = None;
+    *PLACED.lock().unwrap() = None;
+    CROSSHAIR.store(false, Relaxed);
+    NO_ACTIVATE.store(true, Relaxed);
+    unsafe {
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), PARKED, PARKED, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+/// While a frame is drawn: the first one styles the window; a pending show moves the window to
+/// its place once a frame is drawn at the new size (`drawn` = that frame's size in pixels).
+pub fn after_frame(drawn: (i32, i32)) {
+    let Some(hwnd) = main_window() else { return };
+    if !STYLED.swap(true, Relaxed) {
+        style(hwnd);
+    }
+    let pending = *PENDING.lock().unwrap();
+    if let Some((rect, mode)) = pending {
+        let size = unsafe { client_size(hwnd) };
+        if size == (rect.w, rect.h) && (drawn.0 - rect.w).abs() <= 1 && (drawn.1 - rect.h).abs() <= 1 {
+            place(hwnd, rect, mode);
+            *PENDING.lock().unwrap() = None;
+            *PLACED.lock().unwrap() = Some(rect);
+        }
+    } else if let Some(rect) = *PLACED.lock().unwrap() {
+        // A move onto a monitor of another scale makes Windows resize the window: put it back.
+        let mut r = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(hwnd, &mut r);
+            if (r.left, r.top, r.right - r.left, r.bottom - r.top) != (rect.x, rect.y, rect.w, rect.h) {
+                let _ = SetWindowPos(hwnd, None, rect.x, rect.y, rect.w, rect.h, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
+    }
+}
+
+fn place(hwnd: HWND, rect: RectI, mode: WindowMode) {
+    let activate = mode != WindowMode::Bar;
+    let flags = if activate { SWP_SHOWWINDOW } else { SWP_SHOWWINDOW | SWP_NOACTIVATE };
+    unsafe {
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), rect.x, rect.y, rect.w, rect.h, flags);
+        if activate {
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }
+}
+
+unsafe fn client_size(hwnd: HWND) -> (i32, i32) {
+    let mut r = RECT::default();
+    unsafe {
+        let _ = GetClientRect(hwnd, &mut r);
+    }
+    (r.right - r.left, r.bottom - r.top)
+}
+
+/// Borderless, topmost, no taskbar button, left out of every screen capture (our own recording
+/// included), parked off screen.
+fn style(hwnd: HWND) {
+    unsafe {
+        // Hidden while the styles change: the taskbar drops the button only on the next show.
+        let _ = ShowWindow(hwnd, SW_HIDE);
+        SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN).0 as isize);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE).0 as isize);
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), PARKED, PARKED, 0, 0, SWP_NOSIZE | SWP_FRAMECHANGED | SWP_NOACTIVATE);
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        let _ = SetWindowSubclass(hwnd, Some(subclass), 0x5245, 0);
+    }
+}
+
+/// The crosshair over the picker; the bar takes clicks without taking the keyboard.
+unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _id: usize, _data: usize) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_SETCURSOR if CROSSHAIR.load(Relaxed) && (l.0 & 0xFFFF) as u32 == HTCLIENT => {
+                SetCursor(LoadCursorW(None, IDC_CROSS).ok());
+                LRESULT(1)
+            }
+            WM_MOUSEACTIVATE if NO_ACTIVATE.load(Relaxed) => LRESULT(MA_NOACTIVATE as isize),
+            _ => DefSubclassProc(hwnd, msg, w, l),
+        }
+    }
+}

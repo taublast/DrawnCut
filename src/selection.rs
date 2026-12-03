@@ -1,0 +1,152 @@
+//! Picking the area to record, the same on every platform: snapping to the windows on screen, the
+//! checks before recording starts, and where the recording bar goes. Pixels of one monitor, from
+//! its top left corner.
+
+/// A rectangle in whole pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RectI {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+impl RectI {
+    pub const fn new(x: i32, y: i32, w: i32, h: i32) -> Self {
+        Self { x, y, w, h }
+    }
+
+    pub fn right(&self) -> i32 {
+        self.x + self.w
+    }
+
+    pub fn bottom(&self) -> i32 {
+        self.y + self.h
+    }
+
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
+    }
+
+    /// The part inside `other`; empty (w or h 0) when they do not meet.
+    pub fn intersect(&self, other: &RectI) -> RectI {
+        let (x, y) = (self.x.max(other.x), self.y.max(other.y));
+        let (r, b) = (self.right().min(other.right()), self.bottom().min(other.bottom()));
+        RectI::new(x, y, (r - x).max(0), (b - y).max(0))
+    }
+
+    /// The rectangle with corners `a` and `b`, whichever way the drag went.
+    pub fn from_corners(a: (i32, i32), b: (i32, i32)) -> RectI {
+        let (x, y) = (a.0.min(b.0), a.1.min(b.1));
+        RectI::new(x, y, (a.0 - b.0).abs(), (a.1 - b.1).abs())
+    }
+}
+
+/// Smallest area worth recording, each side.
+pub const MIN_SIDE: i32 = 32;
+/// How close an edge of the drag has to come to a window's edge to stick to it.
+pub const SNAP_PX: i32 = 10;
+/// A press that moved less than this is a click: it takes the window under it.
+pub const CLICK_PX: i32 = 4;
+
+/// The window under the point (`windows` topmost first), cut to the monitor; the whole monitor
+/// when no window is there.
+pub fn window_at(windows: &[RectI], monitor: RectI, x: i32, y: i32) -> RectI {
+    windows
+        .iter()
+        .map(|w| w.intersect(&monitor))
+        .find(|w| w.w > 0 && w.h > 0 && w.contains(x, y))
+        .unwrap_or(monitor)
+}
+
+/// The drag from `start` to `now`, each of its edges moved onto the nearest window or monitor
+/// edge within `SNAP_PX`.
+pub fn snapped_drag(windows: &[RectI], monitor: RectI, start: (i32, i32), now: (i32, i32)) -> RectI {
+    let mut xs = vec![monitor.x, monitor.right()];
+    let mut ys = vec![monitor.y, monitor.bottom()];
+    for w in windows.iter().map(|w| w.intersect(&monitor)).filter(|w| w.w > 0 && w.h > 0) {
+        xs.extend([w.x, w.right()]);
+        ys.extend([w.y, w.bottom()]);
+    }
+    let snap = |v: i32, edges: &[i32]| {
+        edges
+            .iter()
+            .copied()
+            .filter(|e| (e - v).abs() <= SNAP_PX)
+            .min_by_key(|e| (e - v).abs())
+            .unwrap_or(v)
+    };
+    let r = RectI::from_corners(start, now);
+    let (left, top) = (snap(r.x, &xs), snap(r.y, &ys));
+    let (right, bottom) = (snap(r.right(), &xs), snap(r.bottom(), &ys));
+    RectI::new(left, top, right - left, bottom - top)
+}
+
+/// The area to record, or None when it is too small. Cut to the monitor, sides made even (video
+/// encoders work on pairs of pixels).
+pub fn finish(area: RectI, monitor: RectI) -> Option<RectI> {
+    let r = area.intersect(&monitor);
+    let r = RectI::new(r.x, r.y, r.w & !1, r.h & !1);
+    (r.w >= MIN_SIDE && r.h >= MIN_SIDE).then_some(r)
+}
+
+/// Where the recording bar of `bar` size goes: under the area, right edges lined up; above it
+/// when there is no room below; inside its top right corner when there is no room either way.
+/// The bar is left out of the recording, so inside costs only the view of that corner.
+pub fn bar_position(area: RectI, bar: (i32, i32), monitor: RectI, gap: i32) -> (i32, i32) {
+    let x = (area.right() - bar.0).clamp(monitor.x, (monitor.right() - bar.0).max(monitor.x));
+    if area.bottom() + gap + bar.1 <= monitor.bottom() {
+        (x, area.bottom() + gap)
+    } else if area.y - gap - bar.1 >= monitor.y {
+        (x, area.y - gap - bar.1)
+    } else {
+        (x, area.y + gap)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MON: RectI = RectI::new(0, 0, 1920, 1080);
+
+    #[test]
+    fn click_takes_the_topmost_window_or_the_monitor() {
+        let windows = [RectI::new(100, 100, 400, 300), RectI::new(0, 0, 1000, 800)];
+        assert_eq!(window_at(&windows, MON, 150, 150), windows[0]);
+        assert_eq!(window_at(&windows, MON, 900, 700), windows[1]);
+        assert_eq!(window_at(&windows, MON, 1500, 1000), MON);
+        // A window hanging off the monitor is cut to it.
+        assert_eq!(window_at(&[RectI::new(1800, -20, 400, 300)], MON, 1850, 10), RectI::new(1800, 0, 120, 280));
+    }
+
+    #[test]
+    fn drag_edges_stick_to_window_edges() {
+        let windows = [RectI::new(100, 100, 400, 300)];
+        // Started 6 px left and 8 px above the window, ended 3 px short of its far corner.
+        assert_eq!(snapped_drag(&windows, MON, (94, 92), (497, 397)), windows[0]);
+        // Dragged backwards: same rectangle.
+        assert_eq!(snapped_drag(&windows, MON, (497, 397), (94, 92)), windows[0]);
+        // Far from every edge: as dragged.
+        assert_eq!(snapped_drag(&windows, MON, (700, 600), (900, 750)), RectI::new(700, 600, 200, 150));
+        // Monitor edges snap too.
+        assert_eq!(snapped_drag(&[], MON, (5, 3), (1915, 1077)), MON);
+    }
+
+    #[test]
+    fn finish_makes_sides_even_and_refuses_tiny_areas() {
+        assert_eq!(finish(RectI::new(10, 10, 641, 361), MON), Some(RectI::new(10, 10, 640, 360)));
+        assert_eq!(finish(RectI::new(10, 10, 20, 400), MON), None);
+        assert_eq!(finish(RectI::new(1900, 1000, 200, 200), MON), None);
+    }
+
+    #[test]
+    fn bar_goes_below_then_above_then_inside() {
+        let bar = (200, 40);
+        assert_eq!(bar_position(RectI::new(100, 100, 800, 600), bar, MON, 8), (700, 708));
+        assert_eq!(bar_position(RectI::new(100, 400, 800, 660), bar, MON, 8), (700, 352));
+        assert_eq!(bar_position(MON, bar, MON, 8), (1720, 8));
+        // Never past the monitor's left edge.
+        assert_eq!(bar_position(RectI::new(0, 100, 100, 100), bar, MON, 8), (0, 208));
+    }
+}

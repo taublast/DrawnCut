@@ -1,0 +1,610 @@
+//! Recording on Windows, all on the GPU:
+//!
+//! Windows.Graphics.Capture gives every frame the compositor shows as a D3D11 texture; the area is
+//! copied out of it, the D3D11 video processor turns it into NV12, and Media Foundation's hardware
+//! H.264 encoder (NVENC, Quick Sync, AMF) reads that texture directly. No frame visits the CPU.
+//!
+//! The video is a constant 60 fps: every frame is stamped by its compositor time on the 1/60 s
+//! grid, a tick with no new frame repeats the last picture, a second frame in the same tick only
+//! replaces what the next tick shows. Sound (`audio`) is stamped on the same clock.
+
+use super::super::Monitor;
+use super::audio;
+use crate::selection::RectI;
+use std::mem::ManuallyDrop;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use windows::Foundation::TypedEventHandler;
+use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
+use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
+use windows::Graphics::DirectX::DirectXPixelFormat;
+use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Graphics::Direct3D::*;
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::Graphics::Gdi::HMONITOR;
+use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
+use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
+use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
+use windows::core::{HSTRING, Interface, Result, implement};
+
+const FPS: i64 = 60;
+/// NV12 textures the encoder can hold at once; with none free a tick is dropped, never waited for.
+const POOL: usize = 8;
+
+/// Now on the QPC clock in 100 ns units, the clock of capture and sound timestamps.
+pub fn qpc_100ns() -> i64 {
+    let (mut count, mut freq) = (0i64, 1i64);
+    unsafe {
+        let _ = QueryPerformanceCounter(&mut count);
+        let _ = QueryPerformanceFrequency(&mut freq);
+    }
+    (count as i128 * 10_000_000 / freq as i128) as i64
+}
+
+fn tick_time(tick: i64) -> i64 {
+    tick * 10_000_000 / FPS
+}
+
+pub enum Msg {
+    Video { index: usize, tick: i64 },
+    Audio { samples: Vec<i16>, time: i64 },
+}
+
+/// A recording in progress. `stop` ends it and writes the file; `cancel` ends it and deletes it.
+/// `done` is called once, from the recording's thread, with the file or what went wrong.
+pub struct Recorder {
+    stop: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
+    started: Instant,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Recorder {
+    pub fn start(monitor: &Monitor, area: RectI, path: PathBuf, done: impl FnOnce(std::result::Result<PathBuf, String>) + Send + 'static) -> Recorder {
+        let (stop, cancel) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (s, c, handle) = (stop.clone(), cancel.clone(), monitor.handle);
+        let thread = std::thread::Builder::new()
+            .name("recording".into())
+            .spawn(move || {
+                let result = unsafe {
+                    let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                    let result = record(handle, area, &path, &s).map_err(|e| e.message().to_string());
+                    CoUninitialize();
+                    result
+                };
+                let result = match result {
+                    Ok(()) if c.load(Relaxed) => {
+                        let _ = std::fs::remove_file(&path);
+                        Err("cancelled".to_string())
+                    }
+                    Ok(()) => Ok(path),
+                    Err(e) => {
+                        let _ = std::fs::remove_file(&path);
+                        Err(e)
+                    }
+                };
+                done(result);
+            })
+            .expect("no thread");
+        Recorder {
+            stop,
+            cancel,
+            started: Instant::now(),
+            thread: Some(thread),
+        }
+    }
+
+    pub fn elapsed(&self) -> Duration {
+        self.started.elapsed()
+    }
+
+    pub fn stop(&self) {
+        self.stop.store(true, Relaxed);
+    }
+
+    pub fn cancel(&self) {
+        self.cancel.store(true, Relaxed);
+        self.stop.store(true, Relaxed);
+    }
+
+    /// Stops and waits until the file is written (app exit).
+    pub fn finish(mut self) {
+        self.stop();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+unsafe fn record(monitor: isize, area: RectI, path: &std::path::Path, stop: &AtomicBool) -> Result<()> {
+    unsafe {
+        MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
+        let result = record_mf(monitor, area, path, stop);
+        let _ = MFShutdown();
+        result
+    }
+}
+
+unsafe fn record_mf(monitor: isize, area: RectI, path: &std::path::Path, stop: &AtomicBool) -> Result<()> {
+    unsafe {
+        let (device, context) = create_device()?;
+        let _ = device.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
+        let (w, h) = (area.w as u32, area.h as u32);
+        let free = Arc::new(Mutex::new((0..POOL).rev().collect::<Vec<_>>()));
+        let (tx, rx) = channel::<Msg>();
+        let origin = qpc_100ns();
+        let pipe = Arc::new(Mutex::new(VideoPipe::new(&device, &context, area, origin, free.clone(), tx.clone())?));
+        let mut encoder = Encoder::new(&device, path, w, h)?;
+        let releases: Vec<IMFAsyncCallback> = (0..POOL).map(|index| Release { index, free: free.clone() }.into()).collect();
+        let textures: Vec<ID3D11Texture2D> = pipe.lock().unwrap().outputs.iter().map(|o| o.0.clone()).collect();
+
+        // Capture of the whole monitor; frames arrive on a thread pool thread.
+        let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+        let item: GraphicsCaptureItem = interop.CreateForMonitor(HMONITOR(monitor as _))?;
+        let winrt_device: IDirect3DDevice = CreateDirect3D11DeviceFromDXGIDevice(&device.cast::<IDXGIDevice>()?)?.cast()?;
+        let frames = Direct3D11CaptureFramePool::CreateFreeThreaded(&winrt_device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, item.Size()?)?;
+        let frame_pipe = pipe.clone();
+        frames.FrameArrived(&TypedEventHandler::new(move |pool: windows::core::Ref<Direct3D11CaptureFramePool>, _| {
+            let Some(pool) = pool.as_ref() else { return Ok(()) };
+            let frame = pool.TryGetNextFrame()?;
+            let time = frame.SystemRelativeTime()?.Duration;
+            let texture: ID3D11Texture2D = frame.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface()?;
+            frame_pipe.lock().unwrap().on_frame(&texture, time);
+            Ok(())
+        }))?;
+        let session: GraphicsCaptureSession = frames.CreateCaptureSession(&item)?;
+        // Windows 11: no yellow frame around the captured monitor; no cap below the refresh rate.
+        let _ = session.SetIsBorderRequired(false);
+        let _ = session.SetMinUpdateInterval(windows::Foundation::TimeSpan { Duration: 10_000 });
+        session.StartCapture()?;
+
+        let audio_stop = Arc::new(AtomicBool::new(false));
+        let audio = {
+            let (s, t) = (audio_stop.clone(), tx.clone());
+            std::thread::Builder::new().name("sound".into()).spawn(move || audio::run(origin, s, t)).ok()
+        };
+        drop(tx);
+
+        // Writes what arrives; between frames, repeats the last picture for ticks long past, so a
+        // still screen still gives 60 fps and the encoder never waits for a burst.
+        let mut failure = None;
+        while !stop.load(Relaxed) {
+            if let Err(e) = drain(&rx, &mut encoder, &textures, &releases, Duration::from_millis(16)) {
+                failure = Some(e);
+                break;
+            }
+            pipe.lock().unwrap().fill_until(qpc_100ns() - tick_time(3));
+        }
+        let _ = session.Close();
+        let _ = frames.Close();
+        pipe.lock().unwrap().fill_until(qpc_100ns());
+        audio_stop.store(true, Relaxed);
+        if let Some(audio) = audio {
+            let _ = audio.join();
+        }
+        // The capture callback holds the last sender: drop it so the channel ends.
+        pipe.lock().unwrap().tx = None;
+        drop(pipe);
+        if failure.is_none() {
+            while let Ok(msg) = rx.recv_timeout(Duration::from_millis(200)) {
+                if let Err(e) = encoder.write(msg, &textures, &releases) {
+                    failure = Some(e);
+                    break;
+                }
+            }
+        }
+        let finished = encoder.writer.Finalize();
+        match failure {
+            Some(e) => Err(e),
+            None => finished,
+        }
+    }
+}
+
+fn drain(rx: &Receiver<Msg>, encoder: &mut Encoder, textures: &[ID3D11Texture2D], releases: &[IMFAsyncCallback], wait: Duration) -> Result<()> {
+    let Ok(first) = rx.recv_timeout(wait) else { return Ok(()) };
+    encoder.write(first, textures, releases)?;
+    while let Ok(msg) = rx.try_recv() {
+        encoder.write(msg, textures, releases)?;
+    }
+    Ok(())
+}
+
+unsafe fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
+    let (mut device, mut context) = (None, None);
+    unsafe {
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+            Some(&[D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0]),
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut context),
+        )?;
+    }
+    Ok((device.unwrap(), context.unwrap()))
+}
+
+/// Area copy, BGRA to NV12 conversion and the 60 fps grid.
+struct VideoPipe {
+    context: ID3D11DeviceContext,
+    video: ID3D11VideoContext,
+    processor: ID3D11VideoProcessor,
+    /// The latest picture of the area, BGRA.
+    latest: ID3D11Texture2D,
+    latest_view: ID3D11VideoProcessorInputView,
+    outputs: Vec<(ID3D11Texture2D, ID3D11VideoProcessorOutputView)>,
+    free: Arc<Mutex<Vec<usize>>>,
+    tx: Option<Sender<Msg>>,
+    area: RectI,
+    origin: i64,
+    next_tick: i64,
+    has_frame: bool,
+    dropped: u64,
+}
+
+impl VideoPipe {
+    unsafe fn new(
+        device: &ID3D11Device,
+        context: &ID3D11DeviceContext,
+        area: RectI,
+        origin: i64,
+        free: Arc<Mutex<Vec<usize>>>,
+        tx: Sender<Msg>,
+    ) -> Result<Self> {
+        unsafe {
+            let (w, h) = (area.w as u32, area.h as u32);
+            let texture = |format: DXGI_FORMAT, bind: D3D11_BIND_FLAG| -> Result<ID3D11Texture2D> {
+                let desc = D3D11_TEXTURE2D_DESC {
+                    Width: w,
+                    Height: h,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: format,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    Usage: D3D11_USAGE_DEFAULT,
+                    BindFlags: bind.0 as u32,
+                    ..Default::default()
+                };
+                let mut t = None;
+                device.CreateTexture2D(&desc, None, Some(&mut t))?;
+                Ok(t.unwrap())
+            };
+            let video_device: ID3D11VideoDevice = device.cast()?;
+            let rate = DXGI_RATIONAL {
+                Numerator: FPS as u32,
+                Denominator: 1,
+            };
+            let content = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
+                InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
+                InputFrameRate: rate,
+                InputWidth: w,
+                InputHeight: h,
+                OutputFrameRate: rate,
+                OutputWidth: w,
+                OutputHeight: h,
+                Usage: D3D11_VIDEO_USAGE_OPTIMAL_SPEED,
+            };
+            let kinds = video_device.CreateVideoProcessorEnumerator(&content)?;
+            let processor = video_device.CreateVideoProcessor(&kinds, 0)?;
+            let video: ID3D11VideoContext = context.cast()?;
+            // Screen RGB is full range; the video is BT.709 limited range, what players expect.
+            video.VideoProcessorSetStreamColorSpace(&processor, 0, &D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: 0 });
+            video.VideoProcessorSetOutputColorSpace(
+                &processor,
+                &D3D11_VIDEO_PROCESSOR_COLOR_SPACE {
+                    _bitfield: (1 << 2) | (1 << 4),
+                },
+            );
+            video.VideoProcessorSetStreamFrameFormat(&processor, 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
+            video.VideoProcessorSetStreamAutoProcessingMode(&processor, 0, false);
+
+            let latest = texture(DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE)?;
+            let input = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
+                FourCC: 0,
+                ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
+                Anonymous: D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0 {
+                    Texture2D: D3D11_TEX2D_VPIV { MipSlice: 0, ArraySlice: 0 },
+                },
+            };
+            let mut latest_view = None;
+            video_device.CreateVideoProcessorInputView(&latest, &kinds, &input, Some(&mut latest_view))?;
+            let output = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
+                ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
+                Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
+                    Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 },
+                },
+            };
+            let mut outputs = Vec::with_capacity(POOL);
+            for _ in 0..POOL {
+                let nv12 = texture(DXGI_FORMAT_NV12, D3D11_BIND_RENDER_TARGET)?;
+                let mut view = None;
+                video_device.CreateVideoProcessorOutputView(&nv12, &kinds, &output, Some(&mut view))?;
+                outputs.push((nv12, view.unwrap()));
+            }
+            Ok(Self {
+                context: context.clone(),
+                video,
+                processor,
+                latest,
+                latest_view: latest_view.unwrap(),
+                outputs,
+                free,
+                tx: Some(tx),
+                area,
+                origin,
+                next_tick: 0,
+                has_frame: false,
+                dropped: 0,
+            })
+        }
+    }
+
+    /// A captured frame of the whole monitor, at `time` on the QPC clock.
+    fn on_frame(&mut self, monitor: &ID3D11Texture2D, time: i64) {
+        let tick = (((time - self.origin) * FPS + 5_000_000) / 10_000_000).max(0);
+        // Ticks this frame skipped show the previous picture.
+        if self.has_frame {
+            self.emit_until(tick - 1);
+        }
+        let a = self.area;
+        let area = D3D11_BOX {
+            left: a.x as u32,
+            top: a.y as u32,
+            front: 0,
+            right: a.right() as u32,
+            bottom: a.bottom() as u32,
+            back: 1,
+        };
+        unsafe { self.context.CopySubresourceRegion(&self.latest, 0, 0, 0, 0, monitor, 0, Some(&area)) };
+        // The video starts at 0 with the first picture.
+        self.has_frame = true;
+        self.emit_until(tick);
+    }
+
+    /// Repeats the last picture for every tick up to `time`.
+    fn fill_until(&mut self, time: i64) {
+        if self.has_frame {
+            self.emit_until((time - self.origin) * FPS / 10_000_000);
+        }
+    }
+
+    /// Sends the latest picture for every tick from `next_tick` to `last`. A tick the encoder has
+    /// no free texture for waits (it goes out later, with its own timestamp); only when the
+    /// encoder is a second behind are ticks skipped.
+    fn emit_until(&mut self, last: i64) {
+        if last - self.next_tick > FPS {
+            self.dropped += (last - FPS - self.next_tick) as u64;
+            eprintln!("encoder behind: skipped to tick {} ({} skipped so far)", last - FPS, self.dropped);
+            self.next_tick = last - FPS;
+        }
+        while self.next_tick <= last && self.emit(self.next_tick) {
+            self.next_tick += 1;
+        }
+    }
+
+    /// Converts the latest picture into a free NV12 texture and sends it for `tick`; false when
+    /// no texture is free.
+    fn emit(&mut self, tick: i64) -> bool {
+        let Some(tx) = &self.tx else { return true };
+        let Some(index) = self.free.lock().unwrap().pop() else { return false };
+        let stream = D3D11_VIDEO_PROCESSOR_STREAM {
+            Enable: true.into(),
+            pInputSurface: ManuallyDrop::new(Some(self.latest_view.clone())),
+            ..Default::default()
+        };
+        let streams = [stream];
+        let blitted = unsafe { self.video.VideoProcessorBlt(&self.processor, &self.outputs[index].1, 0, &streams) };
+        let [stream] = streams;
+        drop(ManuallyDrop::into_inner(stream.pInputSurface));
+        match blitted {
+            Ok(()) => {
+                let _ = tx.send(Msg::Video { index, tick });
+            }
+            Err(e) => {
+                eprintln!("color conversion failed: {e}");
+                self.free.lock().unwrap().push(index);
+            }
+        }
+        true
+    }
+}
+
+/// Puts an NV12 texture back in the free list once the encoder let go of its sample.
+#[implement(IMFAsyncCallback)]
+struct Release {
+    index: usize,
+    free: Arc<Mutex<Vec<usize>>>,
+}
+
+impl IMFAsyncCallback_Impl for Release_Impl {
+    fn GetParameters(&self, _flags: *mut u32, _queue: *mut u32) -> Result<()> {
+        Err(windows::Win32::Foundation::E_NOTIMPL.into())
+    }
+
+    fn Invoke(&self, _result: windows::core::Ref<IMFAsyncResult>) -> Result<()> {
+        self.free.lock().unwrap().push(self.index);
+        Ok(())
+    }
+}
+
+/// Media Foundation's sink writer: H.264 (hardware) + AAC into an MP4.
+struct Encoder {
+    writer: IMFSinkWriter,
+    video: u32,
+    audio: u32,
+    _manager: IMFDXGIDeviceManager,
+}
+
+impl Encoder {
+    unsafe fn new(device: &ID3D11Device, path: &std::path::Path, w: u32, h: u32) -> Result<Self> {
+        unsafe {
+            let (mut token, mut manager) = (0u32, None);
+            MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
+            let manager = manager.unwrap();
+            manager.ResetDevice(device, token)?;
+
+            let mut attributes = None;
+            MFCreateAttributes(&mut attributes, 4)?;
+            let attributes = attributes.unwrap();
+            attributes.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)?;
+            attributes.SetUnknown(&MF_SINK_WRITER_D3D_MANAGER, &manager)?;
+            attributes.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1)?;
+            attributes.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
+            let writer = MFCreateSinkWriterFromURL(&HSTRING::from(path), None, &attributes)?;
+
+            // About 0.2 bits per pixel per frame: 25 Mbps at 1080p60, sharp enough for UI and games.
+            let bitrate = ((w as f64 * h as f64 * FPS as f64 * 0.2) as u32).clamp(4_000_000, 120_000_000);
+            let video_type = |subtype: &windows::core::GUID| -> Result<IMFMediaType> {
+                let t = MFCreateMediaType()?;
+                t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+                t.SetGUID(&MF_MT_SUBTYPE, subtype)?;
+                t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
+                t.SetUINT64(&MF_MT_FRAME_SIZE, ((w as u64) << 32) | h as u64)?;
+                t.SetUINT64(&MF_MT_FRAME_RATE, ((FPS as u64) << 32) | 1)?;
+                t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, (1u64 << 32) | 1)?;
+                t.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32)?;
+                t.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32)?;
+                t.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32)?;
+                t.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32)?;
+                Ok(t)
+            };
+            let out = video_type(&MFVideoFormat_H264)?;
+            out.SetUINT32(&MF_MT_AVG_BITRATE, bitrate)?;
+            out.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
+            let video = writer.AddStream(&out)?;
+            writer.SetInputMediaType(video, &video_type(&MFVideoFormat_NV12)?, None)?;
+
+            let audio_type = |subtype: &windows::core::GUID| -> Result<IMFMediaType> {
+                let t = MFCreateMediaType()?;
+                t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+                t.SetGUID(&MF_MT_SUBTYPE, subtype)?;
+                t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+                t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, audio::RATE)?;
+                t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, audio::CHANNELS)?;
+                Ok(t)
+            };
+            let out = audio_type(&MFAudioFormat_AAC)?;
+            out.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24_000)?; // 192 kbps
+            let audio = writer.AddStream(&out)?;
+            let input = audio_type(&MFAudioFormat_PCM)?;
+            input.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, audio::CHANNELS * 2)?;
+            input.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, audio::RATE * audio::CHANNELS * 2)?;
+            writer.SetInputMediaType(audio, &input, None)?;
+
+            writer.BeginWriting()?;
+            eprintln!("video chain: {}", transforms(&writer, video).join(" -> "));
+            Ok(Self {
+                writer,
+                video,
+                audio,
+                _manager: manager,
+            })
+        }
+    }
+}
+
+/// The transforms the sink writer put in front of a stream, each with its name and whether it
+/// runs on the GPU's media engine.
+unsafe fn transforms(writer: &IMFSinkWriter, stream: u32) -> Vec<String> {
+    let Ok(ex) = writer.cast::<IMFSinkWriterEx>() else { return Vec::new() };
+    let mut names = Vec::new();
+    for index in 0.. {
+        let (mut category, mut transform) = (windows::core::GUID::zeroed(), None);
+        if unsafe { ex.GetTransformForStream(stream, index, Some(&mut category), &mut transform) }.is_err() {
+            break;
+        }
+        let attributes = transform.and_then(|t| unsafe { t.cast::<IMFTransform>().ok()?.GetAttributes().ok() });
+        let text = |key: &windows::core::GUID| -> Option<String> {
+            let a = attributes.as_ref()?;
+            let mut buffer = [0u16; 256];
+            let mut len = 0;
+            unsafe { a.GetString(key, &mut buffer, Some(&mut len)).ok()? };
+            Some(String::from_utf16_lossy(&buffer[..len as usize]))
+        };
+        let kind = if category == MFT_CATEGORY_VIDEO_ENCODER { "encoder" } else { "converter" };
+        let name = text(&MFT_FRIENDLY_NAME_Attribute).unwrap_or_else(|| kind.to_string());
+        let place = if text(&MFT_ENUM_HARDWARE_URL_Attribute).is_some() {
+            "hardware"
+        } else {
+            "software"
+        };
+        names.push(format!("{name} ({place})"));
+    }
+    names
+}
+
+impl Encoder {
+    fn write(&mut self, msg: Msg, textures: &[ID3D11Texture2D], releases: &[IMFAsyncCallback]) -> Result<()> {
+        unsafe {
+            match msg {
+                Msg::Video { index, tick } => {
+                    let buffer = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, &textures[index], 0, false)?;
+                    buffer.SetCurrentLength(buffer.cast::<IMF2DBuffer>()?.GetContiguousLength()?)?;
+                    let tracked = MFCreateTrackedSample()?;
+                    let sample: IMFSample = tracked.cast()?;
+                    sample.AddBuffer(&buffer)?;
+                    sample.SetSampleTime(tick_time(tick))?;
+                    sample.SetSampleDuration(tick_time(tick + 1) - tick_time(tick))?;
+                    tracked.SetAllocator(&releases[index], None)?;
+                    self.writer.WriteSample(self.video, &sample)
+                }
+                Msg::Audio { samples, time } => {
+                    let bytes = samples.len() * 2;
+                    let buffer = MFCreateMemoryBuffer(bytes as u32)?;
+                    let mut data = std::ptr::null_mut();
+                    buffer.Lock(&mut data, None, None)?;
+                    std::ptr::copy_nonoverlapping(samples.as_ptr() as *const u8, data, bytes);
+                    buffer.Unlock()?;
+                    buffer.SetCurrentLength(bytes as u32)?;
+                    let sample = MFCreateSample()?;
+                    sample.AddBuffer(&buffer)?;
+                    sample.SetSampleTime(time)?;
+                    let frames = (samples.len() / audio::CHANNELS as usize) as i64;
+                    sample.SetSampleDuration(frames * 10_000_000 / audio::RATE as i64)?;
+                    self.writer.WriteSample(self.audio, &sample)
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Records 3 s of a 640 x 360 area of the monitor under the mouse (the whole monitor with
+    /// DRAWNRECORDER_TEST_FULL=1) into DRAWNRECORDER_TEST_OUT (or the temp folder), then checks the file. Real capture and encoder: run by hand with
+    /// `cargo test -- --ignored`, then look at the file with ffprobe.
+    #[test]
+    #[ignore]
+    fn records_three_seconds() {
+        let out = std::env::var_os("DRAWNRECORDER_TEST_OUT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("drawnrecorder-test.mp4"));
+        let monitor = super::super::monitor_at_cursor();
+        let (tx, rx) = channel();
+        let area = if std::env::var_os("DRAWNRECORDER_TEST_FULL").is_some() {
+            RectI::new(0, 0, monitor.rect.w & !1, monitor.rect.h & !1)
+        } else {
+            RectI::new(0, 0, 640, 360)
+        };
+        let recorder = Recorder::start(&monitor, area, out.clone(), move |r| tx.send(r).unwrap());
+        std::thread::sleep(Duration::from_secs(3));
+        recorder.stop();
+        let result = rx.recv_timeout(Duration::from_secs(20)).expect("no answer");
+        let path = result.expect("recording failed");
+        assert!(std::fs::metadata(&path).unwrap().len() > 10_000, "file too small");
+        println!("written: {}", path.display());
+    }
+}
