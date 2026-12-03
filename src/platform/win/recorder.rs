@@ -263,9 +263,6 @@ unsafe fn record_mf(monitor: isize, area: RectI, options: RecordOptions, clock: 
             }
             pipe.lock().unwrap().fill_until(qpc_100ns() - tick_time(3));
         }
-        {
-            let p = pipe.lock().unwrap();
-        }
         let _ = session.Close();
         let _ = frames.Close();
         pipe.lock().unwrap().fill_until(qpc_100ns());
