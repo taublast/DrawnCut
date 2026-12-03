@@ -43,6 +43,7 @@ pub enum WindowMode {
     Picker,
     /// A small bar that never takes the keyboard away from the app being recorded.
     Bar,
-    /// A small panel that takes the keyboard (About).
-    Panel,
+    /// A native window with this title and a close button, movable, not resizable, that takes
+    /// the keyboard (Settings, About).
+    Panel(&'static str),
 }

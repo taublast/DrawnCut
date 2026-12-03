@@ -27,7 +27,7 @@ const LINK: Color = Color::from_rgb(120, 170, 255);
 /// Recording bar and About panel sizes, points.
 const BAR: (f32, f32) = (300.0, 44.0);
 const PANEL: (f32, f32) = (420.0, 300.0);
-const SETTINGS_PANEL: (f32, f32) = (480.0, 500.0);
+const SETTINGS_PANEL: (f32, f32) = (480.0, 450.0);
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Mode {
@@ -53,6 +53,8 @@ pub enum Event {
     Folder(Option<PathBuf>),
     /// Another app took the keyboard from Settings or About: they close.
     PanelLost,
+    /// The window's close button or Alt+F4.
+    CloseAsked,
     About,
     Exit,
     Finished(Result<PathBuf, String>),
@@ -129,6 +131,11 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
                 dismiss(app);
             }
         }
+        Event::CloseAsked => match app.mode {
+            Mode::About | Mode::Settings => dismiss(app),
+            Mode::Picking => cancel_pick(app, cx),
+            _ => {}
+        },
         Event::About => show_panel(app, cx, Mode::About, PANEL),
         Event::Exit => {
             platform::hide_area_frame();
@@ -355,7 +362,7 @@ fn show_panel(app: &mut App, cx: &mut Cx, mode: Mode, size: (f32, f32)) {
         app,
         cx,
         RectI::new(m.rect.x + (m.rect.w - w) / 2, m.rect.y + (m.rect.h - h) / 2, w, h),
-        WindowMode::Panel,
+        WindowMode::Panel(if mode == Mode::Settings { "Settings" } else { "About DrawnRecorder" }),
     );
 }
 
@@ -587,11 +594,6 @@ fn settings_face() -> Build<SkiaLayout> {
         .accessibility_label("Settings")
         .children(
             SkiaStack::new().fill().spacing(4).padding(24).children((
-                SkiaLabel::new("Settings")
-                    .font_size(22)
-                    .text_color(TEXT)
-                    .margin((4, 0, 0, 10))
-                    .accessibility_role(Aria::HEADING),
                 setting_row()
                     .accessibility_role(Aria::BUTTON)
                     .accessibility_label("Record hotkey")
@@ -853,6 +855,7 @@ pub fn run() {
         let mailbox = ControlId::from(ui.state.mailbox);
         let _ = WAKE.set((ui.waker(), mailbox));
         platform::on_panel_lost(|| post(Event::PanelLost));
+        platform::on_close_asked(|| post(Event::CloseAsked));
         // Events that came before the mailbox existed.
         if !INBOX.lock().unwrap().is_empty() {
             ui.waker().invalidate(mailbox, Dirty::APPLY);

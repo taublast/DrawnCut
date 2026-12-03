@@ -1,4 +1,5 @@
-//! The app's one window, switched between the picker, the recording bar and the About panel.
+//! The app's one window, switched between the picker, the recording bar and the Settings and
+//! About panels (these get a native title bar to move them by).
 //!
 //! DrawnUI's desktop host opens a normal window; this module makes it a borderless, topmost tool
 //! window (no taskbar button, never in Alt+Tab), keeps it out of screen captures, and parks it
@@ -10,6 +11,7 @@ use crate::selection::RectI;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWINDOWATTRIBUTE, DwmGetWindowAttribute, DwmSetWindowAttribute};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -22,15 +24,22 @@ static TITLE: Mutex<Vec<u16>> = Mutex::new(Vec::new());
 static STYLED: AtomicBool = AtomicBool::new(false);
 static CROSSHAIR: AtomicBool = AtomicBool::new(false);
 static NO_ACTIVATE: AtomicBool = AtomicBool::new(true);
-static PENDING: Mutex<Option<(RectI, WindowMode)>> = Mutex::new(None);
+/// A show waiting for its frame: the window's rectangle, its mode, the client size it needs.
+static PENDING: Mutex<Option<(RectI, WindowMode, (i32, i32))>> = Mutex::new(None);
 static PLACED: Mutex<Option<RectI>> = Mutex::new(None);
 /// A panel (Settings, About) is up: it closes when another window takes the keyboard.
 static PANEL: AtomicBool = AtomicBool::new(false);
 static ON_PANEL_LOST: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+static ON_CLOSE: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 
 /// `f` runs when a panel loses the keyboard to another app (not to a dialog of its own).
 pub fn on_panel_lost(f: fn()) {
     let _ = ON_PANEL_LOST.set(f);
+}
+
+/// `f` runs on the title bar's close button or Alt+F4, in place of closing the app.
+pub fn on_close_asked(f: fn()) {
+    let _ = ON_CLOSE.set(f);
 }
 
 /// Call before `drawnui::run`: the window with this title is created off screen, so its first
@@ -74,12 +83,14 @@ pub(super) fn main_window() -> Option<HWND> {
     Some(found)
 }
 
-/// Shows the window over `rect` (desktop pixels) in `mode`, once a frame at that size is drawn.
+/// Shows the window with its content over `rect` (desktop pixels) in `mode`, once a frame at
+/// that size is drawn. A panel's title bar goes above `rect`.
 pub fn show_window(rect: RectI, mode: WindowMode) {
     let Some(hwnd) = main_window() else { return };
+    let panel = matches!(mode, WindowMode::Panel(_));
     CROSSHAIR.store(mode == WindowMode::Picker, Relaxed);
     NO_ACTIVATE.store(mode == WindowMode::Bar, Relaxed);
-    PANEL.store(mode == WindowMode::Panel, Relaxed);
+    PANEL.store(panel, Relaxed);
     unsafe {
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         let ex = if mode == WindowMode::Bar {
@@ -88,18 +99,58 @@ pub fn show_window(rect: RectI, mode: WindowMode) {
             ex & !(WS_EX_NOACTIVATE.0 as isize)
         };
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
-        let (w, h) = client_size(hwnd);
-        if (w, h) != (rect.w, rect.h) {
-            let _ = SetWindowPos(hwnd, None, 0, 0, rect.w, rect.h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        // A panel: title bar with only the close button, no resizing border.
+        // Only the frame bits change: WS_VISIBLE stays, a hidden window would get no frames.
+        let frame = (WS_CAPTION | WS_SYSMENU).0 as isize;
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        SetWindowLongPtrW(hwnd, GWL_STYLE, if panel { style | frame } else { style & !frame });
+        let title = match mode {
+            WindowMode::Panel(title) => title.encode_utf16().chain([0]).collect::<Vec<_>>(),
+            _ => TITLE.lock().unwrap().iter().copied().chain([0]).collect(),
+        };
+        let _ = SetWindowTextW(hwnd, PCWSTR(title.as_ptr()));
+        if panel {
+            dark_title_bar(hwnd);
         }
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+        // The window's size for that client size, with the frame this window has now.
+        let (mut wr, mut cr) = (RECT::default(), RECT::default());
+        let _ = GetWindowRect(hwnd, &mut wr);
+        let _ = GetClientRect(hwnd, &mut cr);
+        let (fw, fh) = ((wr.right - wr.left) - cr.right, (wr.bottom - wr.top) - cr.bottom);
+        let outer = RectI::new(rect.x - fw / 2, rect.y - (fh - fw / 2), rect.w + fw, rect.h + fh);
+        if client_size(hwnd) != (rect.w, rect.h) {
+            let _ = SetWindowPos(hwnd, None, 0, 0, outer.w, outer.h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        *PENDING.lock().unwrap() = Some((outer, mode, (rect.w, rect.h)));
     }
-    *PENDING.lock().unwrap() = Some((rect, mode));
     *PLACED.lock().unwrap() = None;
+}
+
+/// Windows 11: a dark title bar in the panels' own surface color (older Windows ignore it).
+unsafe fn dark_title_bar(hwnd: HWND) {
+    // DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR.
+    let set = |attribute: i32, value: u32| unsafe {
+        let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(attribute), &value as *const u32 as _, 4);
+    };
+    set(20, 1);
+    // RGB(28, 31, 38), the app's SURFACE, as 0x00BBGGRR.
+    set(35, 0x0026_1F1C);
+    set(36, 0x00F2_EEEC);
 }
 
 /// Back off screen; the window keeps its size and draws nothing new until asked.
 pub fn park_window() {
     let Some(hwnd) = main_window() else { return };
+    let had_keyboard = PANEL.load(Relaxed) && unsafe { GetForegroundWindow() } == hwnd;
     *PENDING.lock().unwrap() = None;
     *PLACED.lock().unwrap() = None;
     CROSSHAIR.store(false, Relaxed);
@@ -107,6 +158,28 @@ pub fn park_window() {
     PANEL.store(false, Relaxed);
     unsafe {
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), PARKED, PARKED, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        // A closed panel gives the keyboard to the window under it, as a closed window does.
+        if had_keyboard {
+            activate_next(hwnd);
+        }
+    }
+}
+
+/// The first app window below `hwnd` gets the keyboard.
+unsafe fn activate_next(hwnd: HWND) {
+    unsafe {
+        let mut next = GetWindow(hwnd, GW_HWNDNEXT);
+        while let Ok(w) = next {
+            let ex = GetWindowLongPtrW(w, GWL_EXSTYLE) as u32;
+            // Hidden store apps stay "visible" but cloaked.
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(w, DWMWA_CLOAKED, &mut cloaked as *mut u32 as _, 4);
+            if cloaked == 0 && IsWindowVisible(w).as_bool() && !IsIconic(w).as_bool() && ex & WS_EX_TOOLWINDOW.0 == 0 && GetWindowTextLengthW(w) > 0 {
+                let _ = SetForegroundWindow(w);
+                return;
+            }
+            next = GetWindow(w, GW_HWNDNEXT);
+        }
     }
 }
 
@@ -118,12 +191,15 @@ pub fn after_frame(drawn: (i32, i32)) {
         style(hwnd);
     }
     let pending = *PENDING.lock().unwrap();
-    if let Some((rect, mode)) = pending {
+    if let Some((rect, mode, client)) = pending {
         let size = unsafe { client_size(hwnd) };
-        if size == (rect.w, rect.h) && (drawn.0 - rect.w).abs() <= 1 && (drawn.1 - rect.h).abs() <= 1 {
+        if size == client && (drawn.0 - client.0).abs() <= 1 && (drawn.1 - client.1).abs() <= 1 {
             place(hwnd, rect, mode);
             *PENDING.lock().unwrap() = None;
-            *PLACED.lock().unwrap() = Some(rect);
+            // The user moves a panel where they like: only the picker and the bar are held in place.
+            if !matches!(mode, WindowMode::Panel(_)) {
+                *PLACED.lock().unwrap() = Some(rect);
+            }
         }
     } else if let Some(rect) = *PLACED.lock().unwrap() {
         // A move onto a monitor of another scale makes Windows resize the window: put it back.
@@ -180,6 +256,13 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
                 LRESULT(1)
             }
             WM_MOUSEACTIVATE if NO_ACTIVATE.load(Relaxed) => LRESULT(MA_NOACTIVATE as isize),
+            // The app ends from the tray only; here a close button or Alt+F4 closes what is up.
+            WM_CLOSE => {
+                if let Some(f) = ON_CLOSE.get() {
+                    f();
+                }
+                LRESULT(0)
+            }
             WM_ACTIVATE if PANEL.load(Relaxed) && (w.0 & 0xFFFF) as u32 == WA_INACTIVE => {
                 // The folder picker is owned by the panel: the panel stays while it is open.
                 let other = HWND(l.0 as _);
