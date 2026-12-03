@@ -3,6 +3,7 @@
 //! through `app::post`. Everything here lives on the UI thread.
 
 use crate::app::{Event, post};
+use crate::i18n::{tr, trf};
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use std::cell::RefCell;
@@ -14,7 +15,8 @@ struct Tray {
     manager: Option<GlobalHotKeyManager>,
     /// The hotkey registered now, with its text ("Alt+4").
     hotkey: Option<(HotKey, String)>,
-    record: MenuItem,
+    /// Record, folder, settings, about, exit: their texts change with the language.
+    items: [MenuItem; 5],
     icon: Option<TrayIcon>,
 }
 
@@ -32,19 +34,16 @@ pub fn install(hotkey: &str) {
 
     // Ordered by use: record first, then where recordings go; settings and about; exit last.
     let menu = Menu::new();
-    let record = MenuItem::with_id("record", "Record area", true, None);
-    let folder = MenuItem::with_id("folder", "Open recordings folder", true, None);
-    let settings = MenuItem::with_id("settings", "Settings…", true, None);
-    let about = MenuItem::with_id("about", "About DrawnRecorder", true, None);
-    let exit = MenuItem::with_id("exit", "Exit", true, None);
+    let items = ["record", "folder", "settings", "about", "exit"].map(|id| MenuItem::with_id(id, "", true, None));
+    let [record, folder, settings, about, exit] = &items;
     let _ = menu.append_items(&[
-        &record,
-        &folder,
+        record,
+        folder,
         &PredefinedMenuItem::separator(),
-        &settings,
-        &about,
+        settings,
+        about,
         &PredefinedMenuItem::separator(),
-        &exit,
+        exit,
     ]);
     MenuEvent::set_event_handler(Some(std::sync::Arc::new(|e: MenuEvent| match e.id.0.as_str() {
         "record" => post(Event::Record),
@@ -67,37 +66,53 @@ pub fn install(hotkey: &str) {
         *t = Some(Tray {
             manager,
             hotkey: None,
-            record,
+            items,
             icon,
         })
     });
     if let Err(e) = set_hotkey(hotkey) {
         eprintln!("{e}");
     }
+    show_texts();
+}
+
+/// The menu's texts and the tooltip in the current language (at start and after a language change).
+pub fn show_texts() {
+    TRAY.with_borrow(|t| {
+        let Some(t) = t else { return };
+        let shown = t.hotkey.as_ref().map(|(_, text)| crate::settings::shown(text));
+        let record = tr("Record area");
+        t.items[0].set_text(shown.as_ref().map_or(record.to_string(), |key| format!("{record}\t{key}")));
+        t.items[1].set_text(tr("Open recordings folder"));
+        t.items[2].set_text(tr("Settings…"));
+        t.items[3].set_text(tr("About DrawnRecorder"));
+        t.items[4].set_text(tr("Exit"));
+        if let Some(icon) = &t.icon {
+            let tip = shown.map_or("DrawnRecorder".to_string(), |key| trf("DrawnRecorder: {key} records an area", &[("key", &key)]));
+            let _ = icon.set_tooltip(Some(tip));
+        }
+    });
 }
 
 /// Registers `text` ("Ctrl+Shift+R") as the recording hotkey in place of the current one. On an
 /// error (unknown keys, used by another app) the current one stays.
 pub fn set_hotkey(text: &str) -> Result<(), String> {
-    let hotkey = HotKey::from_str(text).map_err(|e| format!("{text} is not a key combination: {e}"))?;
+    let hotkey = HotKey::from_str(text).map_err(|_| trf("{key} is not a key combination", &[("key", text)]))?;
     TRAY.with_borrow_mut(|t| {
         let t = t.as_mut().ok_or("no tray")?;
         if t.hotkey.as_ref().is_some_and(|(h, _)| *h == hotkey) {
             return Ok(());
         }
-        let manager = t.manager.as_ref().ok_or("hotkeys are not available")?;
-        manager.register(hotkey).map_err(|_| format!("{text} is used by another app"))?;
+        let manager = t.manager.as_ref().ok_or(tr("Hotkeys are not available"))?;
+        manager.register(hotkey).map_err(|_| trf("{key} is used by another app", &[("key", text)]))?;
         if let Some((old, _)) = t.hotkey.take() {
             let _ = manager.unregister(old);
         }
         t.hotkey = Some((hotkey, text.to_string()));
-        let shown = crate::settings::shown(text);
-        t.record.set_text(format!("Record area\t{shown}"));
-        if let Some(icon) = &t.icon {
-            let _ = icon.set_tooltip(Some(format!("DrawnRecorder: {shown} records an area")));
-        }
-        Ok(())
-    })
+        Ok::<(), String>(())
+    })?;
+    show_texts();
+    Ok(())
 }
 
 /// The hotkey text in effect, None when none could be registered.

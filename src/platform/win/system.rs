@@ -15,10 +15,11 @@ pub fn settings_file() -> PathBuf {
         .join("settings.txt")
 }
 
-/// The system folder picker, opened at `start`, on its own thread so the app keeps drawing.
-/// `done` gets the chosen folder, or None when the user cancelled.
-pub fn pick_folder(start: &Path, done: impl FnOnce(Option<PathBuf>) + Send + 'static) {
+/// The system folder picker titled `title`, opened at `start`, on its own thread so the app keeps
+/// drawing. `done` gets the chosen folder, or None when the user cancelled.
+pub fn pick_folder(start: &Path, title: &str, done: impl FnOnce(Option<PathBuf>) + Send + 'static) {
     let start = start.to_path_buf();
+    let title = HSTRING::from(title);
     let owner = super::window::main_window().map(|h| h.0 as isize);
     let _ = std::thread::Builder::new().name("folder picker".into()).spawn(move || {
         let chosen = unsafe {
@@ -26,7 +27,7 @@ pub fn pick_folder(start: &Path, done: impl FnOnce(Option<PathBuf>) + Send + 'st
             let chosen = (|| -> windows::core::Result<PathBuf> {
                 let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
                 dialog.SetOptions(dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
-                dialog.SetTitle(w!("Save recordings to"))?;
+                dialog.SetTitle(&title)?;
                 if let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(start.as_path()), None) {
                     let _ = dialog.SetFolder(&folder);
                 }

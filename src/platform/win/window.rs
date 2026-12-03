@@ -83,6 +83,15 @@ pub(super) fn main_window() -> Option<HWND> {
     Some(found)
 }
 
+/// The window's title (a panel's, after a language change).
+pub fn set_title(title: &str) {
+    let Some(hwnd) = main_window() else { return };
+    let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
+    unsafe {
+        let _ = SetWindowTextW(hwnd, PCWSTR(title.as_ptr()));
+    }
+}
+
 /// Shows the window with its content over `rect` (desktop pixels) in `mode`, once a frame at
 /// that size is drawn. A panel's title bar goes above `rect`.
 pub fn show_window(rect: RectI, mode: WindowMode) {

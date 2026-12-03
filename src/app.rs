@@ -5,6 +5,7 @@
 use crate::picker::Picker;
 use crate::platform::{self, Monitor, RecordOptions, Recorder, WindowMode};
 use crate::selection::{self, RectI};
+use crate::i18n::{self, tr, trf};
 use crate::settings::{self, Settings};
 use crate::tray;
 use drawnui::prelude::*;
@@ -32,7 +33,9 @@ const FRAME_WAITING: (u8, u8, u8) = (140, 146, 158);
 /// Recording bar and About panel sizes, points.
 const BAR: (f32, f32) = (340.0, 44.0);
 const PANEL: (f32, f32) = (420.0, 300.0);
-const SETTINGS_PANEL: (f32, f32) = (540.0, 505.0);
+const SETTINGS_PANEL: (f32, f32) = (540.0, 545.0);
+/// The language menu's width, points.
+const LANGUAGE_MENU_WIDTH: f32 = 200.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Mode {
@@ -107,6 +110,11 @@ pub struct App {
     count: u32,
     /// Bumps with every recording, so an old timer never acts on a newer one.
     round: u32,
+    /// Holds the faces; a language change builds them again in it.
+    faces: Handle<SkiaLayout>,
+    /// The Language row's chip, where its menu opens.
+    language_chip: Handle<SkiaShape>,
+    popup: Option<PopupId>,
 }
 
 fn handle(app: &mut App, cx: &mut Cx, event: Event) {
@@ -200,7 +208,7 @@ pub fn picked(app: &mut App, cx: &mut Cx, area: RectI, monitor_area: RectI) {
         return;
     }
     let Some(area) = selection::finish(area, monitor_area) else {
-        app.size_info = format!("Too small: at least {0} × {0} pixels", selection::MIN_SIDE);
+        app.size_info = trf("Too small: at least {size} × {size} pixels", &[("size", &selection::MIN_SIDE.to_string())]);
         return;
     };
     end_pick(app, cx);
@@ -274,7 +282,7 @@ fn show_bar(app: &App, cx: &mut Cx, area: RectI) {
     let line = ((2.0 * m.scale).round() as i32).max(2);
     let outer = selection::frame_outer(area, local, line);
     platform::show_area_frame(RectI::new(m.rect.x + outer.x, m.rect.y + outer.y, outer.w, outer.h), line, FRAME_RECORDING);
-    let size = ((BAR.0 * m.scale).round() as i32, (BAR.1 * m.scale).round() as i32);
+    let size = ((bar_width() * m.scale).round() as i32, (BAR.1 * m.scale).round() as i32);
     let work = RectI::new(m.work.x - m.rect.x, m.work.y - m.rect.y, m.work.w, m.work.h);
     let (x, y) = selection::bar_position(area, size, work, (8.0 * m.scale) as i32 + line);
     show(app, cx, RectI::new(m.rect.x + x, m.rect.y + y, size.0, size.1), WindowMode::Bar);
@@ -339,7 +347,7 @@ fn cancel(app: &mut App) {
         recorder.cancel();
     }
     if app.settings.keep_bar {
-        app.note = "Cancelled";
+        app.note = tr("Cancelled");
         app.mode = Mode::Saved;
         frame_color(app, FRAME_WAITING);
     } else {
@@ -358,7 +366,7 @@ fn finished(app: &mut App, cx: &mut Cx, result: Result<PathBuf, String>) {
     match result {
         Ok(path) if app.settings.keep_bar => {
             app.saved = Some(path);
-            app.note = "Saved";
+            app.note = tr("Saved");
             app.mode = Mode::Saved;
             return;
         }
@@ -369,7 +377,7 @@ fn finished(app: &mut App, cx: &mut Cx, result: Result<PathBuf, String>) {
         }
         Err(e) => {
             platform::hide_area_frame();
-            app.message = format!("Not recorded: {e}");
+            app.message = trf("Not recorded: {error}", &[("error", &e)]);
             app.mode = Mode::Failed;
         }
     }
@@ -407,7 +415,7 @@ fn show_panel(app: &mut App, cx: &mut Cx, mode: Mode, size: (f32, f32)) {
         app,
         cx,
         RectI::new(m.rect.x + (m.rect.w - w) / 2, m.rect.y + (m.rect.h - h) / 2, w, h),
-        WindowMode::Panel(if mode == Mode::Settings { "Settings" } else { "About DrawnRecorder" }),
+        WindowMode::Panel(if mode == Mode::Settings { tr("Settings") } else { tr("About DrawnRecorder") }),
     );
 }
 
@@ -416,12 +424,14 @@ fn show_panel(app: &mut App, cx: &mut Cx, mode: Mode, size: (f32, f32)) {
 fn build(app: &mut App) -> Build<SkiaLayout> {
     SkiaLayer::new().fill().children((
         Build::new(Mailbox).assign(&mut app.mailbox),
-        picker_face(app),
-        bar_face(app),
-        settings_face(),
-        about_face(),
+        SkiaLayer::new().fill().assign(&mut app.faces).children(faces(app)),
         Build::new(Placer).fill().assign(&mut app.placer),
     ))
+}
+
+/// Everything with text in it, built in the current language.
+fn faces(app: &mut App) -> Build<SkiaLayout> {
+    SkiaLayer::new().fill().children((picker_face(app), bar_face(app), settings_face(app), about_face()))
 }
 
 fn shown_in(modes: &'static [Mode]) -> impl Fn(&mut Mut<'_, SkiaLayout>, &App) + 'static {
@@ -445,7 +455,7 @@ fn picker_face(app: &mut App) -> Build<SkiaLayout> {
                     .text_color(TEXT)
                     .accessibility_live(Aria::LIVE_POLITE)
                     .observe(|me, app: &App| {
-                        let hint = "Click a window or drag an area · Esc to cancel";
+                        let hint = tr("Click a window or drag an area · Esc to cancel");
                         me.set_text(if app.size_info.is_empty() {
                             hint.to_string()
                         } else {
@@ -462,7 +472,7 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
         .background_color(SURFACE)
         .observe(shown_in(&[Mode::Countdown, Mode::Recording, Mode::Saving, Mode::Saved, Mode::Failed]))
         .accessibility_role(Aria::TOOLBAR)
-        .accessibility_label("Recording")
+        .accessibility_label(tr("Recording"))
         .children((
             // Recording: red dot, clock, stop, cancel.
             bar_row(&[Mode::Recording]).children((
@@ -470,7 +480,7 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                     .width_request(14)
                     .height_request(30)
                     .vertical_options(LayoutOptions::Center)
-                    .accessibility_label("Recording")
+                    .accessibility_label(tr("Recording"))
                     .children((
                         SkiaShape::new()
                             .shape_type(ShapeType::Circle)
@@ -500,10 +510,10 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                         .corner_radius(2)
                         .background_color(TEXT)
                         .center(),
-                    "Stop and save",
+                    tr("Stop and save"),
                     |app| stop(app),
                 ),
-                icon_button(cross(), "Cancel recording", |app| cancel(app)),
+                icon_button(cross(), tr("Cancel recording"), |app| cancel(app)),
             )),
             // Countdown: the seconds left, cancel.
             bar_row(&[Mode::Countdown]).children((
@@ -513,11 +523,11 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                     .fill_x()
                     .vertical_options(LayoutOptions::Center)
                     .accessibility_live(Aria::LIVE_POLITE)
-                    .observe(|me, app: &App| me.set_text(format!("Recording in {}…", app.count))),
-                icon_button(cross(), "Cancel recording", |app| cancel(app)),
+                    .observe(|me, app: &App| me.set_text(trf("Recording in {count}…", &[("count", &app.count.to_string())]))),
+                icon_button(cross(), tr("Cancel recording"), |app| cancel(app)),
             )),
             bar_row(&[Mode::Saving]).children(
-                SkiaLabel::new("Saving…")
+                SkiaLabel::new(tr("Saving…"))
                     .font_size(15)
                     .text_color(MUTED)
                     .vertical_options(LayoutOptions::Center),
@@ -532,7 +542,7 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                         .height_request(12)
                         .background_color(RED)
                         .center(),
-                    "Record the same area again",
+                    tr("Record the same area again"),
                     |_| post(Event::Record),
                 ),
                 SkiaLabel::new("")
@@ -541,17 +551,17 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                     .fill_x()
                     .vertical_options(LayoutOptions::Center)
                     .observe(|me, app: &App| me.set_text(app.note)),
-                text_button("Play", "Play the recording", |app| {
+                text_button(tr("Play"), tr("Play the recording"), |app| {
                     if let Some(p) = &app.saved {
                         platform::open_path(p);
                     }
                 }),
-                text_button("Show in folder", "Show the recording in its folder", |app| {
+                text_button(tr("Show in folder"), tr("Show the recording in its folder"), |app| {
                     if let Some(p) = &app.saved {
                         platform::reveal(p);
                     }
                 }),
-                icon_button(cross(), "Close", dismiss),
+                icon_button(cross(), tr("Close"), dismiss),
             )),
             bar_row(&[Mode::Failed]).children((
                 SkiaLabel::new("")
@@ -561,9 +571,20 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                     .max_lines(2)
                     .vertical_options(LayoutOptions::Center)
                     .observe(|me, app: &App| me.set_text(app.message.clone())),
-                icon_button(cross(), "Close", dismiss),
+                icon_button(cross(), tr("Close"), dismiss),
             )),
         ))
+}
+
+/// The bar's width, points: wide enough for the waiting bar's words in the current language.
+// ponytail: widths estimated from character counts (OpenSans averages about 0.55 em); measure the
+// texts with the font if a language ever overflows.
+fn bar_width() -> f32 {
+    let chars = |t: &str| t.chars().count() as f32;
+    let pill = |t: &str| chars(t) * 7.2 + 20.0;
+    let note = chars(tr("Saved")).max(chars(tr("Cancelled"))) * 8.3;
+    // Padding, the two square buttons and the spacing between five items.
+    (116.0 + note + pill(tr("Play")) + pill(tr("Show in folder"))).max(BAR.0)
 }
 
 fn bar_row(modes: &'static [Mode]) -> Build<SkiaLayout> {
@@ -610,18 +631,18 @@ fn about_face() -> Build<SkiaLayout> {
         .background_color(SURFACE)
         .observe(shown_in(&[Mode::About]))
         .accessibility_modal(true)
-        .accessibility_label("About DrawnRecorder")
+        .accessibility_label(tr("About DrawnRecorder"))
         .children(
             SkiaStack::new().fill().spacing(10).padding(28).children((
                 SkiaLabel::new(TITLE).font_size(24).text_color(TEXT).accessibility_role(Aria::HEADING),
-                SkiaLabel::new(concat!("Version ", env!("CARGO_PKG_VERSION"))).font_size(13).text_color(MUTED),
-                SkiaLabel::new("Records part of the screen at 60 fps with sound, as an MP4 ready to share.")
+                SkiaLabel::new(trf("Version {version}", &[("version", env!("CARGO_PKG_VERSION"))])).font_size(13).text_color(MUTED),
+                SkiaLabel::new(tr("Records part of the screen at 60 fps with sound, as an MP4 ready to share."))
                     .font_size(15)
                     .text_color(TEXT)
                     .fill_x(),
                 SkiaLabel::new("").font_size(13).text_color(MUTED).fill_x().observe(|me, app: &App| {
                     let key = settings::shown(&app.settings.hotkey);
-                    me.set_text(format!("{key} starts a recording, {key} again stops it. Settings in the tray menu."))
+                    me.set_text(trf("{key} starts a recording, {key} again stops it. Settings in the tray menu.", &[("key", &key)]))
                 }),
                 SkiaLabel::new("github.com/taublast/DrawnRecorder")
                     .font_size(13)
@@ -631,7 +652,7 @@ fn about_face() -> Build<SkiaLayout> {
                     .on_tapped(|_me, _app: &mut App, cx| cx.open_url("https://github.com/taublast/DrawnRecorder")),
                 // The rest of the panel's height, the button in its bottom right corner.
                 SkiaLayer::new().fill_x().fill_y().children(
-                    text_button("Close", "Close", dismiss)
+                    text_button(tr("Close"), tr("Close"), dismiss)
                         .horizontal_options(LayoutOptions::End)
                         .vertical_options(LayoutOptions::End),
                 ),
@@ -641,18 +662,18 @@ fn about_face() -> Build<SkiaLayout> {
 
 /// Settings, in the order they come into play: how a recording starts, what goes into it, where
 /// it goes, then the app itself.
-fn settings_face() -> Build<SkiaLayout> {
+fn settings_face(app: &mut App) -> Build<SkiaLayout> {
     SkiaLayer::new()
         .fill()
         .background_color(SURFACE)
         .observe(shown_in(&[Mode::Settings]))
         .accessibility_modal(true)
-        .accessibility_label("Settings")
+        .accessibility_label(tr("Settings"))
         .children(
             SkiaStack::new().fill().spacing(4).padding(24).children((
                 setting_row()
                     .accessibility_role(Aria::BUTTON)
-                    .accessibility_label("Record hotkey")
+                    .accessibility_label(tr("Record hotkey"))
                     .on_tapped(|_me, app: &mut App, _cx| {
                         app.capturing = !app.capturing;
                         app.settings_error.clear();
@@ -660,13 +681,13 @@ fn settings_face() -> Build<SkiaLayout> {
                     .observe(|me, app: &App| {
                         let key = settings::shown(&app.settings.hotkey);
                         me.set_accessibility_hint(if app.capturing {
-                            "Press the new key combination, Esc to keep the current one".into()
+                            tr("Press the new key combination, Esc to keep the current one").into()
                         } else {
-                            format!("{key}. Press to change it")
+                            trf("{key}. Press to change it", &[("key", &key)])
                         });
                     })
                     .children(
-                        setting_text("Record hotkey", "Press once to start, again to stop").children(
+                        setting_text(tr("Record hotkey"), tr("Press once to start, again to stop")).children(
                             SkiaShape::new()
                                 .corner_radius(6)
                                 .background_color(CHIP)
@@ -675,7 +696,7 @@ fn settings_face() -> Build<SkiaLayout> {
                                 .accessibility_role(Aria::PRESENTATION)
                                 .children(SkiaLabel::new("").font_size(13).text_color(TEXT).observe(|me, app: &App| {
                                     me.set_text(if app.capturing {
-                                        "Press keys…".to_string()
+                                        tr("Press keys…").to_string()
                                     } else {
                                         settings::shown(&app.settings.hotkey)
                                     })
@@ -684,27 +705,30 @@ fn settings_face() -> Build<SkiaLayout> {
                     ),
                 shape_row(),
                 check_row(
-                    "3-2-1 countdown",
+                    tr("3-2-1 countdown"),
                     "",
                     |a| a.settings.countdown,
                     |a| a.settings.countdown = !a.settings.countdown,
                 ),
                 check_row(
-                    "Record sound",
-                    "Include what your speakers play",
+                    tr("Record sound"),
+                    tr("Include what your speakers play"),
                     |a| a.settings.sound,
                     |a| a.settings.sound = !a.settings.sound,
                 ),
-                check_row("Show mouse cursor", "", |a| a.settings.cursor, |a| a.settings.cursor = !a.settings.cursor),
+                check_row(tr("Show mouse cursor"), "", |a| a.settings.cursor, |a| a.settings.cursor = !a.settings.cursor),
                 setting_row()
                     .accessibility_role(Aria::BUTTON)
-                    .accessibility_label("Save recordings to")
-                    .observe(|me, app: &App| me.set_accessibility_hint(format!("{}. Press to choose another folder", app.settings.folder.display())))
-                    .on_tapped(|_me, app: &mut App, _cx| platform::pick_folder(&app.settings.folder, |f| post(Event::Folder(f))))
+                    .accessibility_label(tr("Save recordings to"))
+                    .observe(|me, app: &App| {
+                        let folder = app.settings.folder.display().to_string();
+                        me.set_accessibility_hint(trf("{folder}. Press to choose another folder", &[("folder", &folder)]))
+                    })
+                    .on_tapped(|_me, app: &mut App, _cx| platform::pick_folder(&app.settings.folder, tr("Save recordings to"), |f| post(Event::Folder(f))))
                     .children(
                         SkiaRow::new().fill_x().spacing(12).children((
                             SkiaStack::new().fill_x().spacing(2).vertical_options(LayoutOptions::Center).children((
-                                SkiaLabel::new("Save recordings to").font_size(14).text_color(TEXT),
+                                SkiaLabel::new(tr("Save recordings to")).font_size(14).text_color(TEXT),
                                 SkiaLabel::new("")
                                     .font_size(12)
                                     .text_color(MUTED)
@@ -718,22 +742,23 @@ fn settings_face() -> Build<SkiaLayout> {
                                 .padding((10, 6))
                                 .vertical_options(LayoutOptions::Center)
                                 .accessibility_role(Aria::PRESENTATION)
-                                .children(SkiaLabel::new("Change…").font_size(13).text_color(TEXT)),
+                                .children(SkiaLabel::new(tr("Change…")).font_size(13).text_color(TEXT)),
                         )),
                     ),
                 check_row(
-                    "Keep the bar after recording",
-                    "Record the same area again right away",
+                    tr("Keep the bar after recording"),
+                    tr("Record the same area again right away"),
                     |a| a.settings.keep_bar,
                     |a| a.settings.keep_bar = !a.settings.keep_bar,
                 ),
+                language_row(app),
                 check_row(
-                    "Start with Windows",
+                    tr("Start with Windows"),
                     "",
                     |a| a.starts_with_os,
                     |a| match platform::set_starts_with_os(!a.starts_with_os) {
                         Ok(()) => a.starts_with_os = !a.starts_with_os,
-                        Err(e) => a.settings_error = format!("Start with Windows not changed: {e}"),
+                        Err(e) => a.settings_error = trf("Start with Windows not changed: {error}", &[("error", &e)]),
                     },
                 ),
                 SkiaLabel::new("")
@@ -745,7 +770,7 @@ fn settings_face() -> Build<SkiaLayout> {
                     .observe(|me, app: &App| me.set_text(app.settings_error.clone())),
                 // The rest of the panel's height, the button in its bottom right corner.
                 SkiaLayer::new().fill_x().fill_y().children(
-                    text_button("Close", "Close", dismiss)
+                    text_button(tr("Close"), tr("Close"), dismiss)
                         .horizontal_options(LayoutOptions::End)
                         .vertical_options(LayoutOptions::End),
                 ),
@@ -782,19 +807,19 @@ fn setting_text(title: &'static str, hint: &'static str) -> Build<SkiaLayout> {
 fn shape_row() -> Build<SkiaShape> {
     // Only the chips are clickable: the row itself does not light up.
     SkiaShape::new().corner_radius(8).background_color(ROW).fill_x().padding((12, 8)).children(
-        setting_text("Aspect ratio", "").children(
+        setting_text(tr("Aspect ratio"), "").children(
             SkiaRow::new()
                 .spacing(4)
                 .vertical_options(LayoutOptions::Center)
                 .accessibility_role(Aria::RADIO_GROUP)
-                .accessibility_label("Aspect ratio")
+                .accessibility_label(tr("Aspect ratio"))
                 .children(selection::RATIOS.iter().map(|&ratio| shape_chip(ratio)).collect::<Vec<_>>()),
         ),
     )
 }
 
 fn shape_chip(ratio: Option<selection::Ratio>) -> Build<SkiaShape> {
-    let name = selection::ratio_name(ratio);
+    let name = if ratio.is_none() { tr("Free").to_string() } else { selection::ratio_name(ratio) };
     let look = move |me: &mut Mut<'_, SkiaShape>, app: &App, hover: bool| {
         let on = app.settings.aspect == ratio;
         me.set_background_color(match (on, hover) {
@@ -818,6 +843,120 @@ fn shape_chip(ratio: Option<selection::Ratio>) -> Build<SkiaShape> {
             app.settings.save();
         })
         .children(SkiaLabel::new(name).font_size(12).text_color(TEXT))
+}
+
+/// A language by its own name, so anyone finds theirs whatever the app shows now; "System" says
+/// which one the system's is. `code` empty = the system's.
+fn language_name(code: &str) -> String {
+    if code.is_empty() {
+        trf("System ({language})", &[("language", i18n::native_name(i18n::system()))])
+    } else {
+        i18n::native_name(code).to_string()
+    }
+}
+
+/// The language: the row opens a list under its chip.
+fn language_row(app: &mut App) -> Build<SkiaShape> {
+    setting_row()
+        .accessibility_role(Aria::BUTTON)
+        .observe(|me, app: &App| me.set_accessibility_label(format!("{}: {}", tr("Language"), language_name(&app.settings.language))))
+        .on_tapped(|_me, app: &mut App, cx| {
+            if let Some(popup) = app.popup.take() {
+                cx.close_popup_window(popup);
+            }
+            // Under the chip, right edges together.
+            let Some(anchor) = cx.get_mut(app.language_chip).map(|chip| {
+                let (r, s) = (chip.base().rect, chip.base().scale.max(0.1));
+                drawnui::skia::Rect::new(r.right / s - LANGUAGE_MENU_WIDTH, r.top / s, r.right / s, r.bottom / s)
+            }) else {
+                return;
+            };
+            let options = PopupWindowOptions { cpu: true, ..Default::default() };
+            app.popup = Some(cx.open_popup_window(language_menu(), anchor, options));
+        })
+        .children(
+            setting_text(tr("Language"), "").children(
+                SkiaShape::new()
+                    .corner_radius(6)
+                    .background_color(CHIP)
+                    .padding((10, 6, 8, 6))
+                    .vertical_options(LayoutOptions::Center)
+                    .accessibility_role(Aria::PRESENTATION)
+                    .assign(&mut app.language_chip)
+                    .children(SkiaRow::new().spacing(6).children((
+                        SkiaLabel::new("")
+                            .font_size(13)
+                            .text_color(TEXT)
+                            .vertical_options(LayoutOptions::Center)
+                            .observe(|me, app: &App| me.set_text(language_name(&app.settings.language))),
+                        SkiaSvg::from_string(CHEVRON_DOWN)
+                            .width_request(12)
+                            .height_request(12)
+                            .tint_color(MUTED)
+                            .vertical_options(LayoutOptions::Center),
+                    ))),
+            ),
+        )
+}
+
+const CHEVRON_DOWN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"##;
+
+/// The language list: System first, then every language; the current one carries a check.
+fn language_menu() -> Build<SkiaShape> {
+    let codes = std::iter::once("").chain(i18n::LANGUAGES.iter().map(|&(code, _)| code));
+    let items: Vec<_> = codes
+        .map(|code| {
+            SkiaShape::new()
+                .corner_radius(6)
+                .fill_x()
+                .padding((10, 7, 12, 7))
+                .background_color(ROW)
+                .accessibility_role(Aria::MENU_ITEM_RADIO)
+                .accessibility_label(language_name(code))
+                .observe(move |me, app: &App| me.set_accessibility_is_pressed(Some(app.settings.language == code)))
+                .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { CHIP_HOVER } else { ROW }))
+                .on_tapped(move |_me, app: &mut App, cx| pick_language(app, cx, code))
+                .children(SkiaRow::new().spacing(8).children((
+                    // The check's place stays when it is not there, so the names line up.
+                    SkiaLabel::new("")
+                        .font_size(13)
+                        .text_color(TEXT)
+                        .width_request(14)
+                        .system_font_fallback(true)
+                        .observe(move |me, app: &App| me.set_text(if app.settings.language == code { "✓" } else { "" })),
+                    SkiaLabel::new(language_name(code)).font_size(13).text_color(TEXT),
+                )))
+        })
+        .collect();
+    SkiaShape::new()
+        .corner_radius(8)
+        .background_color(SURFACE)
+        .stroke_color(Color::from_rgb(68, 74, 86))
+        .stroke_width(1)
+        .width_request(LANGUAGE_MENU_WIDTH)
+        .padding(4)
+        .children(SkiaStack::new().accessibility_role(Aria::MENU).accessibility_label(tr("Language")).children(items))
+}
+
+/// A pick in the language list: it closes; another language rebuilds the faces in it (Settings
+/// stays open), and the tray menu and the window title follow.
+fn pick_language(app: &mut App, cx: &mut Cx, code: &'static str) {
+    if let Some(popup) = app.popup.take() {
+        cx.close_popup_window(popup);
+    }
+    if app.settings.language == code {
+        return;
+    }
+    app.settings.language = code.to_string();
+    app.settings.save();
+    i18n::set(code);
+    cx.clear_children(app.faces);
+    let faces = faces(app);
+    cx.add_child(app.faces, faces);
+    tray::show_texts();
+    if app.mode == Mode::Settings {
+        platform::set_title(tr("Settings"));
+    }
 }
 
 /// An on / off setting: a click anywhere on the row flips it and saves.
@@ -909,7 +1048,7 @@ fn capture_hotkey(app: &mut App, e: &KeyEvent) {
     let m = e.keyboard.modifiers;
     let function_key = key.len() > 1 && key.starts_with('F') && key[1..].chars().all(|c| c.is_ascii_digit());
     if !(m.ctrl || m.alt || m.shift || m.meta) && !function_key {
-        app.settings_error = "Hold Ctrl, Alt, Shift or Win with the key".into();
+        app.settings_error = tr("Hold Ctrl, Alt, Shift or Win with the key").into();
         return;
     }
     let name = key.strip_prefix("Key").or_else(|| key.strip_prefix("Digit")).unwrap_or(key);
@@ -933,7 +1072,8 @@ fn make_ui(app: App, font: Option<&[u8]>) -> Ui<App> {
             capture_hotkey(app, e);
             return true;
         }
-        if e.key != "Escape" {
+        // Escape the canvas used already (it closed the open language list) leaves the panel open.
+        if e.key != "Escape" || e.handled {
             return false;
         }
         match app.mode {
@@ -953,6 +1093,7 @@ pub fn run() {
     platform::install_create_hook(TITLE);
     drawnui::run_sized(TITLE, BAR.0 as f64, BAR.1 as f64, || {
         let settings = Settings::load();
+        i18n::set(&settings.language);
         tray::install(&settings.hotkey);
         platform::Recorder::warm_up();
         let mut app = App {
@@ -960,7 +1101,7 @@ pub fn run() {
             ..App::default()
         };
         if tray::hotkey().is_none() {
-            app.settings_error = format!("{} is used by another app: choose another hotkey", settings::shown(&settings.hotkey));
+            app.settings_error = trf("{key} is used by another app: choose another hotkey", &[("key", &settings::shown(&settings.hotkey))]);
         }
         app.settings = settings;
         let ui = make_ui(app, None);
@@ -982,8 +1123,11 @@ mod tests {
     use drawnui::testing::Headless;
 
     fn host(mode: Mode, size: (f32, f32), scale: f32) -> Headless<App> {
+        host_with(App { mode, ..App::default() }, size, scale)
+    }
+
+    fn host_with(app: App, size: (f32, f32), scale: f32) -> Headless<App> {
         let font = std::fs::read("assets/OpenSans-Regular.ttf").expect("font");
-        let app = App { mode, ..App::default() };
         let mut host = Headless::new(make_ui(app, Some(&font)), (size.0 * scale) as i32, (size.1 * scale) as i32, scale);
         host.settle();
         host
@@ -1021,22 +1165,60 @@ mod tests {
         assert!(h.ui.state.settings.sound, "row");
     }
 
-    /// Draws Settings and About at 125 % into the folder DRAWNRECORDER_TEST_PNG, to look at them:
-    /// `cargo test panel_pictures -- --ignored`.
+    /// The Language row opens its list; a pick there saves the language and the window speaks it,
+    /// still on Settings.
+    #[test]
+    fn the_language_menu_switches_the_window() {
+        unsafe { std::env::set_var("APPDATA", std::env::temp_dir().join("drawnrecorder-tests")) };
+        let mut h = host(Mode::Settings, SETTINGS_PANEL, 1.0);
+        let label = |h: &Headless<App>| h.ui.accessibility_nodes().iter().map(|n| n.label.clone()).collect::<Vec<_>>();
+        h.ui.set_accessibility_enabled(true);
+        h.frame_after(drawnui::ACCESSIBILITY_INTERVAL_MS);
+        h.settle();
+        let row = h.ui.accessibility_nodes().iter().find(|n| n.label.starts_with("Language: ")).map(|n| n.id).expect("Language row");
+        h.ui.accessibility_activate(row);
+        h.settle();
+        assert!(h.ui.state.popup.is_some(), "the row opens the list");
+        h.press_key("Escape");
+        h.settle();
+        assert_eq!(h.ui.state.mode, Mode::Settings, "Esc closes only the list");
+        h.ui.accessibility_activate(row);
+        h.settle();
+        h.frame_after(drawnui::ACCESSIBILITY_INTERVAL_MS);
+        h.settle();
+        let deutsch = h.ui.accessibility_nodes().iter().find(|n| n.label == "Deutsch").map(|n| n.id).expect("Deutsch in the list");
+        h.ui.accessibility_activate(deutsch);
+        h.settle();
+        assert_eq!(h.ui.state.settings.language, "de");
+        assert_eq!(h.ui.state.mode, Mode::Settings);
+        h.frame_after(drawnui::ACCESSIBILITY_INTERVAL_MS);
+        h.settle();
+        let names = label(&h);
+        assert!(names.iter().any(|n| n == "Ton aufnehmen"), "the window speaks German: {names:?}");
+        i18n::set("en");
+    }
+
+    /// Draws Settings, About and the bars at 125 % in every language into the folder
+    /// DRAWNRECORDER_TEST_PNG, to look at them: `cargo test panel_pictures -- --ignored`.
     #[test]
     #[ignore]
     fn panel_pictures() {
         let dir = std::env::var("DRAWNRECORDER_TEST_PNG").unwrap_or_else(|_| ".".into());
-        for (mode, size, name) in [
-            (Mode::Settings, SETTINGS_PANEL, "settings"),
-            (Mode::About, PANEL, "about"),
-            (Mode::Saved, BAR, "bar"),
-        ] {
-            let mut h = host(mode, size, 1.25);
-            h.ui.state.note = "Saved";
-            h.hover(200.0, 150.0);
-            h.settle();
-            h.save_png(&format!("{dir}/{name}.png"));
+        for (lang, _) in i18n::LANGUAGES {
+            i18n::set(lang);
+            for (mode, size, name) in [
+                (Mode::Settings, SETTINGS_PANEL, "settings"),
+                (Mode::About, PANEL, "about"),
+                (Mode::Saved, (bar_width(), BAR.1), "bar"),
+                (Mode::Countdown, (bar_width(), BAR.1), "countdown"),
+            ] {
+                let app = App { mode, note: tr("Cancelled"), count: 3, ..App::default() };
+                let mut h = host_with(app, size, 1.25);
+                h.hover(200.0, 150.0);
+                h.settle();
+                h.save_png(&format!("{dir}/{lang}-{name}.png"));
+            }
         }
+        i18n::set("en");
     }
 }

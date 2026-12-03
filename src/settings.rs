@@ -21,6 +21,8 @@ pub struct Settings {
     pub keep_bar: bool,
     /// The shape the picked area is held to; None = free.
     pub aspect: Option<Ratio>,
+    /// The app's language code ("de"); empty = the system's.
+    pub language: String,
 }
 
 impl Default for Settings {
@@ -33,6 +35,7 @@ impl Default for Settings {
             folder: platform::videos_folder(),
             keep_bar: false,
             aspect: None,
+            language: String::new(),
         }
     }
 }
@@ -75,6 +78,7 @@ impl Settings {
                         s.aspect = *r;
                     }
                 }
+                "language" => s.language = value.into(),
                 _ => {}
             }
         }
@@ -83,14 +87,15 @@ impl Settings {
 
     fn to_text(&self) -> String {
         format!(
-            "hotkey={}\ncountdown={}\nsound={}\ncursor={}\nfolder={}\nkeep_bar={}\naspect={}\n",
+            "hotkey={}\ncountdown={}\nsound={}\ncursor={}\nfolder={}\nkeep_bar={}\naspect={}\nlanguage={}\n",
             self.hotkey,
             self.countdown,
             self.sound,
             self.cursor,
             self.folder.display(),
             self.keep_bar,
-            selection::ratio_name(self.aspect)
+            selection::ratio_name(self.aspect),
+            self.language
         )
     }
 }
@@ -118,6 +123,7 @@ mod tests {
             folder: "D:\\Clips and demos".into(),
             keep_bar: true,
             aspect: Some((9, 16)),
+            language: "sr".into(),
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         let d = Settings::parse("sound=maybe\nnonsense\nhotkey=\n");

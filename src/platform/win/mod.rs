@@ -9,7 +9,7 @@ mod window;
 pub use frame::{hide_area_frame, show_area_frame};
 pub use recorder::Recorder;
 pub use system::{pick_folder, set_starts_with_os, settings_file, starts_with_os};
-pub use window::{after_frame, install_create_hook, on_close_asked, on_panel_lost, park_window, show_window};
+pub use window::{after_frame, install_create_hook, on_close_asked, on_panel_lost, park_window, set_title, show_window};
 
 use super::{Monitor, Shot};
 use crate::selection::RectI;
