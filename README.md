@@ -6,8 +6,9 @@ Records part of your screen at a true 60 fps with sound, into an MP4 ready to sh
 
 - **Alt+4** (or the hotkey set in Settings), or **Record area** in the tray menu: the screen freezes, click a window or drag an area. Edges snap to windows on screen. Esc or right click cancels.
 - Recording starts at once. A small bar beside the area shows the time, **Stop** and **Cancel**. Alt+4 again stops too.
-- Recordings go to your Videos folder (or the one set in Settings): `DrawnRecorder 2026-12-03 14-05-33.mp4`. When saved, the bar offers **Play** and **Show in folder**.
-- **Settings** in the tray menu: record hotkey, 3-2-1 countdown, sound, mouse cursor, folder for recordings, start with Windows. Changes apply at once.
+- Recordings go to your Videos folder (or the one set in Settings): `DrawnRecorder 2026-12-03 14-05-33.mp4`.
+- **Settings** in the tray menu: record hotkey, video shape (free, 16:9, 9:16, 1:1, 4:5, 4:3), 3-2-1 countdown, sound, mouse cursor, folder for recordings, keep the bar after recording, start with Windows. Changes apply at once.
+- **Takes of the same area**: with *Keep the bar after recording* on, the bar stays after Stop with **Rec**: it, or the hotkey, records exactly the same area again. A gray frame shows the area between takes.
 
 ## Why it stays smooth
 

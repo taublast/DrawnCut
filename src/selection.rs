@@ -93,6 +93,45 @@ pub fn snapped_drag(windows: &[RectI], monitor: RectI, start: (i32, i32), now: (
     RectI::new(left, top, right - left, bottom - top)
 }
 
+/// A video shape, width : height.
+pub type Ratio = (u32, u32);
+
+/// The shapes offered, most used first: free, YouTube, Shorts / Reels / TikTok, square,
+/// Instagram feed, classic 4:3.
+pub const RATIOS: [Option<Ratio>; 6] = [None, Some((16, 9)), Some((9, 16)), Some((1, 1)), Some((4, 5)), Some((4, 3))];
+
+pub fn ratio_name(ratio: Option<Ratio>) -> String {
+    ratio.map_or("Free".into(), |(w, h)| format!("{w}:{h}"))
+}
+
+/// The biggest area of `ratio` centered in `r` (a window clicked with a shape set).
+pub fn fit_ratio(r: RectI, (rw, rh): Ratio) -> RectI {
+    let (rw, rh) = (rw as i64, rh as i64);
+    let (w, h) = if r.w as i64 * rh > r.h as i64 * rw {
+        ((r.h as i64 * rw / rh) as i32, r.h)
+    } else {
+        (r.w, (r.w as i64 * rh / rw) as i32)
+    };
+    RectI::new(r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h)
+}
+
+/// A drag from `start` to `now` held to `ratio`: the side the mouse went further along leads,
+/// so the area reaches the mouse; it stays on the monitor, growing from `start`.
+pub fn ratio_drag(monitor: RectI, start: (i32, i32), now: (i32, i32), (rw, rh): Ratio) -> RectI {
+    let (dx, dy) = (now.0 - start.0, now.1 - start.1);
+    let (rw, rh) = (rw as i64, rh as i64);
+    // Room from `start` towards the mouse, along each axis.
+    let room_x = if dx < 0 { start.0 - monitor.x } else { monitor.right() - start.0 } as i64;
+    let room_y = if dy < 0 { start.1 - monitor.y } else { monitor.bottom() - start.1 } as i64;
+    let mut w = (dx.abs() as i64).max(dy.abs() as i64 * rw / rh);
+    w = w.min(room_x).min(room_y * rw / rh);
+    let h = w * rh / rw;
+    let (w, h) = (w as i32, h as i32);
+    let x = if dx < 0 { start.0 - w } else { start.0 };
+    let y = if dy < 0 { start.1 - h } else { start.1 };
+    RectI::new(x, y, w, h)
+}
+
 /// The area to record, or None when it is too small. Cut to the monitor, sides made even (video
 /// encoders work on pairs of pixels).
 pub fn finish(area: RectI, monitor: RectI) -> Option<RectI> {
@@ -162,6 +201,20 @@ mod tests {
         assert_eq!(snapped_point(&windows, MON, (300, 395)), (None, Some(400)));
         assert_eq!(snapped_point(&windows, MON, (497, 104)), (Some(500), Some(100)));
         assert_eq!(snapped_point(&windows, MON, (300, 250)), (None, None));
+    }
+
+    #[test]
+    fn shapes_fit_windows_and_drags() {
+        // A 1000 x 1000 window, 16:9: full width, centered.
+        assert_eq!(fit_ratio(RectI::new(0, 0, 1000, 1000), (16, 9)), RectI::new(0, 219, 1000, 562));
+        // A wide window, 9:16: full height, centered.
+        assert_eq!(fit_ratio(RectI::new(100, 0, 1600, 900), (9, 16)), RectI::new(647, 0, 506, 900));
+        // Dragged mostly right: width leads, height follows.
+        assert_eq!(ratio_drag(MON, (100, 100), (900, 150), (16, 9)), RectI::new(100, 100, 800, 450));
+        // Dragged mostly down and to the left: height leads.
+        assert_eq!(ratio_drag(MON, (500, 100), (450, 500), (1, 1)), RectI::new(100, 100, 400, 400));
+        // Past the bottom of the monitor: held at its edge.
+        assert_eq!(ratio_drag(MON, (0, 880), (1000, 1000), (16, 9)), RectI::new(0, 880, 355, 199));
     }
 
     #[test]

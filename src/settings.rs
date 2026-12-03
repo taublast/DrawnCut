@@ -2,6 +2,7 @@
 //! data folder. Start with Windows is not in it: the system's own startup list is the truth.
 
 use crate::platform;
+use crate::selection::{self, Ratio};
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -16,6 +17,10 @@ pub struct Settings {
     pub cursor: bool,
     /// Where recordings go.
     pub folder: PathBuf,
+    /// After a recording the bar stays, to record the same area again.
+    pub keep_bar: bool,
+    /// The shape the picked area is held to; None = free.
+    pub aspect: Option<Ratio>,
 }
 
 impl Default for Settings {
@@ -26,6 +31,8 @@ impl Default for Settings {
             sound: true,
             cursor: true,
             folder: platform::videos_folder(),
+            keep_bar: false,
+            aspect: None,
         }
     }
 }
@@ -62,6 +69,12 @@ impl Settings {
                 "sound" => s.sound = flag(value, s.sound),
                 "cursor" => s.cursor = flag(value, s.cursor),
                 "folder" if !value.is_empty() => s.folder = value.into(),
+                "keep_bar" => s.keep_bar = flag(value, s.keep_bar),
+                "aspect" => {
+                    if let Some(r) = selection::RATIOS.iter().find(|r| selection::ratio_name(**r) == value) {
+                        s.aspect = *r;
+                    }
+                }
                 _ => {}
             }
         }
@@ -70,12 +83,14 @@ impl Settings {
 
     fn to_text(&self) -> String {
         format!(
-            "hotkey={}\ncountdown={}\nsound={}\ncursor={}\nfolder={}\n",
+            "hotkey={}\ncountdown={}\nsound={}\ncursor={}\nfolder={}\nkeep_bar={}\naspect={}\n",
             self.hotkey,
             self.countdown,
             self.sound,
             self.cursor,
-            self.folder.display()
+            self.folder.display(),
+            self.keep_bar,
+            selection::ratio_name(self.aspect)
         )
     }
 }
@@ -101,6 +116,8 @@ mod tests {
             sound: false,
             cursor: false,
             folder: "D:\\Clips and demos".into(),
+            keep_bar: true,
+            aspect: Some((9, 16)),
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         let d = Settings::parse("sound=maybe\nnonsense\nhotkey=\n");

@@ -23,11 +23,16 @@ const CHIP_HOVER: Color = Color::from_argb(46, 255, 255, 255);
 const ROW: Color = Color::from_argb(0, 255, 255, 255);
 const ROW_HOVER: Color = Color::from_argb(14, 255, 255, 255);
 const LINK: Color = Color::from_rgb(120, 170, 255);
+/// A chosen option: the checkboxes' blue.
+const CHOSEN: Color = Color::from_rgb(64, 120, 230);
+const CHOSEN_HOVER: Color = Color::from_rgb(88, 140, 240);
+const FRAME_RECORDING: (u8, u8, u8) = (229, 72, 77);
+const FRAME_WAITING: (u8, u8, u8) = (140, 146, 158);
 
 /// Recording bar and About panel sizes, points.
-const BAR: (f32, f32) = (300.0, 44.0);
+const BAR: (f32, f32) = (340.0, 44.0);
 const PANEL: (f32, f32) = (420.0, 300.0);
-const SETTINGS_PANEL: (f32, f32) = (480.0, 450.0);
+const SETTINGS_PANEL: (f32, f32) = (540.0, 550.0);
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Mode {
@@ -88,6 +93,8 @@ pub struct App {
     pub size_info: String,
     elapsed: String,
     message: String,
+    /// What the waiting bar says: "Saved", "Cancelled".
+    note: &'static str,
     pub settings: Settings,
     starts_with_os: bool,
     /// Settings is waiting for the new hotkey to be pressed.
@@ -114,6 +121,8 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
             Mode::Countdown => cancel(app),
             Mode::Recording => stop(app),
             Mode::Saving => {}
+            // The bar waits for the next take: the hotkey records the same area again.
+            Mode::Saved => record_area(app, cx),
             _ => begin_pick(app, cx),
         },
         Event::OpenFolder => {
@@ -157,9 +166,12 @@ fn begin_pick(app: &mut App, cx: &mut Cx) {
     app.capturing = false;
     if let Some(mut picker) = cx.get_mut(app.picker) {
         let (x, y) = platform::cursor_position();
-        picker
-            .control_mut()
-            .start(shot, platform::window_rects(&monitor), (x - monitor.rect.x, y - monitor.rect.y));
+        picker.control_mut().start(
+            shot,
+            platform::window_rects(&monitor),
+            (x - monitor.rect.x, y - monitor.rect.y),
+            app.settings.aspect,
+        );
         picker.mark(Dirty::DRAW);
     }
     app.monitor = Some(monitor);
@@ -195,6 +207,12 @@ pub fn picked(app: &mut App, cx: &mut Cx, area: RectI, monitor_area: RectI) {
     platform::park_window();
     platform::set_foreground(app.previous);
     app.area = Some(area);
+    record_area(app, cx);
+}
+
+/// Records `app.area`: the area just picked, or the same one again from the waiting bar.
+fn record_area(app: &mut App, cx: &mut Cx) {
+    let Some(area) = app.area else { return };
     app.round += 1;
     show_bar(app, cx, area);
     // With the countdown the encoder starts now and is ready when it ends.
@@ -255,11 +273,19 @@ fn show_bar(app: &App, cx: &mut Cx, area: RectI) {
     let local = RectI::new(0, 0, m.rect.w, m.rect.h);
     let line = ((2.0 * m.scale).round() as i32).max(2);
     let outer = selection::frame_outer(area, local, line);
-    platform::show_area_frame(RectI::new(m.rect.x + outer.x, m.rect.y + outer.y, outer.w, outer.h), line);
+    platform::show_area_frame(RectI::new(m.rect.x + outer.x, m.rect.y + outer.y, outer.w, outer.h), line, FRAME_RECORDING);
     let size = ((BAR.0 * m.scale).round() as i32, (BAR.1 * m.scale).round() as i32);
     let work = RectI::new(m.work.x - m.rect.x, m.work.y - m.rect.y, m.work.w, m.work.h);
     let (x, y) = selection::bar_position(area, size, work, (8.0 * m.scale) as i32 + line);
     show(app, cx, RectI::new(m.rect.x + x, m.rect.y + y, size.0, size.1), WindowMode::Bar);
+}
+
+/// The frame around the area in `rgb`: red while recording, gray while the bar waits.
+fn frame_color(app: &App, rgb: (u8, u8, u8)) {
+    let (Some(m), Some(area)) = (app.monitor, app.area) else { return };
+    let line = ((2.0 * m.scale).round() as i32).max(2);
+    let outer = selection::frame_outer(area, RectI::new(0, 0, m.rect.w, m.rect.h), line);
+    platform::show_area_frame(RectI::new(m.rect.x + outer.x, m.rect.y + outer.y, outer.w, outer.h), line, rgb);
 }
 
 /// Three ripples out of the record dot as the bar appears, so the eye finds it; then still.
@@ -296,48 +322,67 @@ fn tick(app: &mut App, cx: &mut Cx, round: u32) {
 }
 
 fn stop(app: &mut App) {
-    platform::hide_area_frame();
+    if app.settings.keep_bar {
+        frame_color(app, FRAME_WAITING);
+    } else {
+        platform::hide_area_frame();
+    }
     if let Some(recorder) = &app.recorder {
         recorder.stop();
         app.mode = Mode::Saving;
     }
 }
 
+/// Drops the take: the bar waits for the next one when it stays after recordings, else all goes.
 fn cancel(app: &mut App) {
-    platform::hide_area_frame();
     if let Some(recorder) = &app.recorder {
         recorder.cancel();
     }
-    app.mode = Mode::Idle;
-    platform::park_window();
+    if app.settings.keep_bar {
+        app.note = "Cancelled";
+        app.mode = Mode::Saved;
+        frame_color(app, FRAME_WAITING);
+    } else {
+        platform::hide_area_frame();
+        app.mode = Mode::Idle;
+        platform::park_window();
+    }
 }
 
 fn finished(app: &mut App, cx: &mut Cx, result: Result<PathBuf, String>) {
     app.recorder = None;
-    platform::hide_area_frame();
-    // Cancelled from the bar: already gone.
-    if app.mode == Mode::Idle || app.mode == Mode::Picking {
+    // Cancelled from the bar: already handled. A new take may be under way (Rec right away).
+    if app.mode != Mode::Saving {
         return;
     }
     match result {
+        Ok(path) if app.settings.keep_bar => {
+            app.saved = Some(path);
+            app.note = "Saved";
+            app.mode = Mode::Saved;
+            return;
+        }
         Ok(path) => {
             app.saved = Some(path);
-            app.mode = Mode::Saved;
+            dismiss(app);
+            return;
         }
         Err(e) => {
+            platform::hide_area_frame();
             app.message = format!("Not recorded: {e}");
             app.mode = Mode::Failed;
         }
     }
     let round = app.round;
     cx.after(app.mailbox, 10_000.0, move |app: &mut App, _cx| {
-        if app.round == round && matches!(app.mode, Mode::Saved | Mode::Failed) {
+        if app.round == round && app.mode == Mode::Failed {
             dismiss(app);
         }
     });
 }
 
 fn dismiss(app: &mut App) {
+    platform::hide_area_frame();
     app.capturing = false;
     app.settings_error.clear();
     app.mode = Mode::Idle;
@@ -478,12 +523,24 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                     .vertical_options(LayoutOptions::Center),
             ),
             // Saved: open it, show it, close.
+            // Waiting for the next take: record the same area again, open the last one, close.
             bar_row(&[Mode::Saved]).children((
-                SkiaLabel::new("Saved")
+                icon_button(
+                    SkiaShape::new()
+                        .shape_type(ShapeType::Circle)
+                        .width_request(12)
+                        .height_request(12)
+                        .background_color(RED)
+                        .center(),
+                    "Record the same area again",
+                    |_| post(Event::Record),
+                ),
+                SkiaLabel::new("")
                     .font_size(15)
                     .text_color(TEXT)
                     .fill_x()
-                    .vertical_options(LayoutOptions::Center),
+                    .vertical_options(LayoutOptions::Center)
+                    .observe(|me, app: &App| me.set_text(app.note)),
                 text_button("Play", "Play the recording", |app| {
                     if let Some(p) = &app.saved {
                         platform::open_path(p);
@@ -493,7 +550,6 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                     if let Some(p) = &app.saved {
                         platform::reveal(p);
                     }
-                    dismiss(app);
                 }),
                 icon_button(cross(), "Close", dismiss),
             )),
@@ -626,6 +682,7 @@ fn settings_face() -> Build<SkiaLayout> {
                                 })),
                         ),
                     ),
+                shape_row(),
                 check_row(
                     "3-2-1 countdown",
                     "Time to get ready before the first frame",
@@ -669,6 +726,12 @@ fn settings_face() -> Build<SkiaLayout> {
                                 .children(SkiaLabel::new("Change…").font_size(13).text_color(TEXT)),
                         )),
                     ),
+                check_row(
+                    "Keep the bar after recording",
+                    "Record the same area again, take after take",
+                    |a| a.settings.keep_bar,
+                    |a| a.settings.keep_bar = !a.settings.keep_bar,
+                ),
                 check_row(
                     "Start with Windows",
                     "The tray icon is there after you sign in",
@@ -716,6 +779,48 @@ fn setting_text(title: &'static str, hint: &'static str) -> Build<SkiaLayout> {
         )))
 }
 
+/// The video shape: one chip per shape, the chosen one lit; picked areas are held to it.
+fn shape_row() -> Build<SkiaShape> {
+    // Only the chips are clickable: the row itself does not light up.
+    SkiaShape::new().corner_radius(8).background_color(ROW).fill_x().padding((12, 8)).children(
+        setting_text("Video shape", "Areas you pick keep this shape").children(
+            SkiaRow::new()
+                .spacing(4)
+                .vertical_options(LayoutOptions::Center)
+                .accessibility_role(Aria::RADIO_GROUP)
+                .accessibility_label("Video shape")
+                .children(selection::RATIOS.iter().map(|&ratio| shape_chip(ratio)).collect::<Vec<_>>()),
+        ),
+    )
+}
+
+fn shape_chip(ratio: Option<selection::Ratio>) -> Build<SkiaShape> {
+    let name = selection::ratio_name(ratio);
+    let look = move |me: &mut Mut<'_, SkiaShape>, app: &App, hover: bool| {
+        let on = app.settings.aspect == ratio;
+        me.set_background_color(match (on, hover) {
+            (true, false) => CHOSEN,
+            (true, true) => CHOSEN_HOVER,
+            (false, false) => CHIP,
+            (false, true) => CHIP_HOVER,
+        });
+        me.set_accessibility_is_pressed(Some(on));
+    };
+    SkiaShape::new()
+        .corner_radius(6)
+        .padding((7, 5))
+        .background_color(CHIP)
+        .accessibility_role(Aria::RADIO)
+        .accessibility_label(name.clone())
+        .observe(move |me, app: &App| look(me, app, false))
+        .on_hovered(move |me, app: &mut App, _cx, on| look(me, app, on))
+        .on_tapped(move |_me, app: &mut App, _cx| {
+            app.settings.aspect = ratio;
+            app.settings.save();
+        })
+        .children(SkiaLabel::new(name).font_size(12).text_color(TEXT))
+}
+
 /// An on / off setting: a click anywhere on the row flips it and saves.
 fn check_row(title: &'static str, hint: &'static str, get: fn(&App) -> bool, flip: fn(&mut App)) -> Build<SkiaShape> {
     setting_row()
@@ -733,7 +838,7 @@ fn check_row(title: &'static str, hint: &'static str, get: fn(&App) -> bool, fli
                 SkiaCheckbox::new()
                     .responds_to_gestures(false)
                     .control_style(PrebuiltControlStyle::Windows)
-                    .color_frame_on(Color::from_rgb(64, 120, 230))
+                    .color_frame_on(CHOSEN)
                     .vertical_options(LayoutOptions::Center)
                     .accessibility_role(Aria::PRESENTATION)
                     .observe(move |me, app: &App| me.set_default_value(get(app))),
@@ -899,8 +1004,13 @@ mod tests {
     #[ignore]
     fn panel_pictures() {
         let dir = std::env::var("DRAWNRECORDER_TEST_PNG").unwrap_or_else(|_| ".".into());
-        for (mode, size, name) in [(Mode::Settings, SETTINGS_PANEL, "settings"), (Mode::About, PANEL, "about")] {
+        for (mode, size, name) in [
+            (Mode::Settings, SETTINGS_PANEL, "settings"),
+            (Mode::About, PANEL, "about"),
+            (Mode::Saved, BAR, "bar"),
+        ] {
             let mut h = host(mode, size, 1.25);
+            h.ui.state.note = "Saved";
             h.hover(200.0, 150.0);
             h.settle();
             h.save_png(&format!("{dir}/{name}.png"));

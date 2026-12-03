@@ -1,11 +1,11 @@
-//! The red line around the area while it records: a window shaped to a thin ring, filled by its
-//! class brush (no drawing code, no frames), click-through, topmost, and left out of every
+//! The line around the area (red while it records, gray while the bar waits for the next take):
+//! a window shaped to a thin ring, filled by its class brush (no drawing code, no frames), click-through, topmost, and left out of every
 //! capture, so it never shows in the video.
 
 use crate::selection::RectI;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, CreateSolidBrush, DeleteObject, RGN_DIFF, SetWindowRgn};
+use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, CreateSolidBrush, DeleteObject, HGDIOBJ, InvalidateRect, RGN_DIFF, SetWindowRgn};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::w;
@@ -55,11 +55,17 @@ fn frame_window() -> Option<HWND> {
     }
 }
 
-/// Shows the ring with its outer edge at `outer` (desktop pixels), `thickness` wide.
-pub fn show_area_frame(outer: RectI, thickness: i32) {
+/// Shows the ring with its outer edge at `outer` (desktop pixels), `thickness` wide, in `rgb`.
+pub fn show_area_frame(outer: RectI, thickness: i32, rgb: (u8, u8, u8)) {
     let Some(hwnd) = frame_window() else { return };
     let (w, h, t) = (outer.w, outer.h, thickness);
     unsafe {
+        let brush = CreateSolidBrush(COLORREF(rgb.0 as u32 | (rgb.1 as u32) << 8 | (rgb.2 as u32) << 16));
+        let old = SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, brush.0 as isize);
+        if old != 0 {
+            let _ = DeleteObject(HGDIOBJ(old as _));
+        }
+        let _ = InvalidateRect(Some(hwnd), None, true);
         let ring = CreateRectRgn(0, 0, w, h);
         let hole = CreateRectRgn(t, t, w - t, h - t);
         CombineRgn(Some(ring), Some(ring), Some(hole), RGN_DIFF);

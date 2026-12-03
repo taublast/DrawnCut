@@ -17,6 +17,8 @@ pub struct Picker {
     windows: Vec<RectI>,
     monitor: RectI,
     pointer: Option<(i32, i32)>,
+    /// The shape the area is held to; None = free.
+    ratio: Option<selection::Ratio>,
     press: Option<(i32, i32)>,
     drag: Option<RectI>,
 }
@@ -28,7 +30,8 @@ impl Picker {
 
     /// A new picking round over `shot` with `windows` to snap to; `pointer` = where the mouse is
     /// now (monitor pixels), so the window under it lights up before the first move.
-    pub fn start(&mut self, shot: Shot, windows: Vec<RectI>, pointer: (i32, i32)) {
+    pub fn start(&mut self, shot: Shot, windows: Vec<RectI>, pointer: (i32, i32), ratio: Option<selection::Ratio>) {
+        self.ratio = ratio;
         let info = skia::ImageInfo::new((shot.width, shot.height), skia::ColorType::BGRA8888, skia::AlphaType::Opaque, None);
         let row = shot.width as usize * 4;
         self.image = skia::images::raster_from_data(&info, skia::Data::new_copy(&shot.bgra), row);
@@ -53,12 +56,17 @@ impl Picker {
 
     /// What a release now would record: the drawn area, else the window under the mouse.
     fn area(&self) -> Option<RectI> {
-        self.drag
-            .or_else(|| self.pointer.map(|(x, y)| selection::window_at(&self.windows, self.monitor, x, y)))
+        self.drag.or_else(|| {
+            self.pointer.map(|(x, y)| {
+                let window = selection::window_at(&self.windows, self.monitor, x, y);
+                self.ratio.map_or(window, |r| selection::fit_ratio(window, r))
+            })
+        })
     }
 
     fn report(&self, cx: &mut GestureCx) {
         let info = match self.area() {
+            Some(a) if self.ratio.is_some() => format!("{} × {}  {}", a.w & !1, a.h & !1, selection::ratio_name(self.ratio)),
             Some(a) => format!("{} × {}", a.w & !1, a.h & !1),
             None => String::new(),
         };
@@ -133,7 +141,14 @@ impl Control for Picker {
                 if let Some(start) = self.press
                     && (self.drag.is_some() || (p.0 - start.0).abs().max((p.1 - start.1).abs()) > selection::CLICK_PX)
                 {
-                    self.drag = Some(selection::snapped_drag(&self.windows, self.monitor, start, p));
+                    self.drag = Some(match self.ratio {
+                        // Held to the shape: the mouse still sticks to edges near it.
+                        Some(r) => {
+                            let ((x, _), (y, _)) = self.snapped(p);
+                            selection::ratio_drag(self.monitor, start, (x, y), r)
+                        }
+                        None => selection::snapped_drag(&self.windows, self.monitor, start, p),
+                    });
                 }
             }
             GestureKind::Up => {
