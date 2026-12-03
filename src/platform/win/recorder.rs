@@ -58,11 +58,14 @@ pub enum Msg {
 }
 
 /// A recording in progress. `stop` ends it and writes the file; `cancel` ends it and deletes it.
-/// `done` is called once, from the recording's thread, with the file or what went wrong.
+/// `done` is called once, from the recording's thread, with the file or what went wrong. Started
+/// `armed`, it gets the encoder ready and waits for `go` to capture the first frame.
 pub struct Recorder {
     stop: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
-    started: Instant,
+    go: Arc<AtomicBool>,
+    /// When the first frame was asked for; None until capture starts.
+    started: Arc<Mutex<Option<Instant>>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -71,17 +74,24 @@ impl Recorder {
         monitor: &Monitor,
         area: RectI,
         options: RecordOptions,
+        armed: bool,
         path: PathBuf,
         done: impl FnOnce(std::result::Result<PathBuf, String>) + Send + 'static,
     ) -> Recorder {
         let (stop, cancel) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let (s, c, handle) = (stop.clone(), cancel.clone(), monitor.handle);
+        let go = Arc::new(AtomicBool::new(!armed));
+        let started = Arc::new(Mutex::new(None));
+        let clock = Clock {
+            go: go.clone(),
+            started: started.clone(),
+        };
         let thread = std::thread::Builder::new()
             .name("recording".into())
             .spawn(move || {
                 let result = unsafe {
                     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-                    let result = record(handle, area, options, &path, &s).map_err(|e| e.message().to_string());
+                    let result = record(handle, area, options, &clock, &path, &s).map_err(|e| e.message().to_string());
                     CoUninitialize();
                     result
                 };
@@ -102,13 +112,19 @@ impl Recorder {
         Recorder {
             stop,
             cancel,
-            started: Instant::now(),
+            go,
+            started,
             thread: Some(thread),
         }
     }
 
     pub fn elapsed(&self) -> Duration {
-        self.started.elapsed()
+        self.started.lock().unwrap().map(|t| t.elapsed()).unwrap_or_default()
+    }
+
+    /// An armed recording captures from now on.
+    pub fn go(&self) {
+        self.go.store(true, Relaxed);
     }
 
     pub fn stop(&self) {
@@ -129,16 +145,22 @@ impl Recorder {
     }
 }
 
-unsafe fn record(monitor: isize, area: RectI, options: RecordOptions, path: &std::path::Path, stop: &AtomicBool) -> Result<()> {
+/// The recording's start: the go signal it waits for, and when capture began.
+struct Clock {
+    go: Arc<AtomicBool>,
+    started: Arc<Mutex<Option<Instant>>>,
+}
+
+unsafe fn record(monitor: isize, area: RectI, options: RecordOptions, clock: &Clock, path: &std::path::Path, stop: &AtomicBool) -> Result<()> {
     unsafe {
         MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
-        let result = record_mf(monitor, area, options, path, stop);
+        let result = record_mf(monitor, area, options, clock, path, stop);
         let _ = MFShutdown();
         result
     }
 }
 
-unsafe fn record_mf(monitor: isize, area: RectI, options: RecordOptions, path: &std::path::Path, stop: &AtomicBool) -> Result<()> {
+unsafe fn record_mf(monitor: isize, area: RectI, options: RecordOptions, clock: &Clock, path: &std::path::Path, stop: &AtomicBool) -> Result<()> {
     unsafe {
         let (device, context) = create_device()?;
         let _ = device.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
@@ -171,9 +193,17 @@ unsafe fn record_mf(monitor: isize, area: RectI, options: RecordOptions, path: &
         let _ = session.SetIsBorderRequired(false);
         let _ = session.SetIsCursorCaptureEnabled(options.cursor);
         let _ = session.SetMinUpdateInterval(windows::Foundation::TimeSpan { Duration: 10_000 });
+        // Ready: an armed recording waits here (the countdown) with the encoder running.
+        while !clock.go.load(Relaxed) {
+            if stop.load(Relaxed) {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
         origin = qpc_100ns();
         pipe.lock().unwrap().origin = origin;
         session.StartCapture()?;
+        *clock.started.lock().unwrap() = Some(Instant::now());
 
         let audio_stop = Arc::new(AtomicBool::new(false));
         let audio = options
@@ -619,7 +649,7 @@ mod tests {
         } else {
             RectI::new(0, 0, 640, 360)
         };
-        let recorder = Recorder::start(&monitor, area, RecordOptions { sound: true, cursor: true }, out.clone(), move |r| {
+        let recorder = Recorder::start(&monitor, area, RecordOptions { sound: true, cursor: true }, false, out.clone(), move |r| {
             tx.send(r).unwrap()
         });
         std::thread::sleep(Duration::from_secs(3));

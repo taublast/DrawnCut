@@ -190,12 +190,17 @@ pub fn picked(app: &mut App, cx: &mut Cx, area: RectI, monitor_area: RectI) {
     app.area = Some(area);
     app.round += 1;
     show_bar(app, cx, area);
+    // With the countdown the encoder starts now and is ready when it ends.
+    app.recorder = start_recorder(app, app.settings.countdown);
+    if app.recorder.is_none() {
+        return;
+    }
     if app.settings.countdown {
         app.count = 3;
         app.mode = Mode::Countdown;
         count_down(app, cx, app.round);
     } else {
-        start_recording(app, cx);
+        recording(app, cx);
     }
 }
 
@@ -207,15 +212,18 @@ fn count_down(app: &mut App, cx: &mut Cx, round: u32) {
         }
         app.count -= 1;
         if app.count == 0 {
-            start_recording(app, cx);
+            if let Some(recorder) = &app.recorder {
+                recorder.go();
+            }
+            recording(app, cx);
         } else {
             count_down(app, cx, round);
         }
     });
 }
 
-fn start_recording(app: &mut App, cx: &mut Cx) {
-    let (Some(monitor), Some(area)) = (app.monitor, app.area) else { return };
+fn start_recorder(app: &App, armed: bool) -> Option<Recorder> {
+    let (Some(monitor), Some(area)) = (app.monitor, app.area) else { return None };
     let folder = app.settings.folder.clone();
     let _ = std::fs::create_dir_all(&folder);
     let path = folder.join(format!("{TITLE} {}.mp4", platform::file_stamp()));
@@ -223,7 +231,11 @@ fn start_recording(app: &mut App, cx: &mut Cx) {
         sound: app.settings.sound,
         cursor: app.settings.cursor,
     };
-    app.recorder = Some(Recorder::start(&monitor, area, options, path, |result| post(Event::Finished(result))));
+    Some(Recorder::start(&monitor, area, options, armed, path, |result| post(Event::Finished(result))))
+}
+
+/// The bar turns to the recording clock.
+fn recording(app: &mut App, cx: &mut Cx) {
     app.elapsed = "00:00".into();
     app.mode = Mode::Recording;
     pulse(app, cx);
