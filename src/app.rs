@@ -835,8 +835,15 @@ fn check_row(title: &'static str, hint: &'static str, get: fn(&App) -> bool, fli
         .observe(move |me, app: &App| me.set_accessibility_is_pressed(Some(get(app))))
         .children(
             setting_text(title, hint).children(
+                // A click on the box itself toggles it; the row then follows it.
                 SkiaCheckbox::new()
-                    .responds_to_gestures(false)
+                    .on_toggled(move |_me, app: &mut App, _cx, on| {
+                        if on != get(app) {
+                            app.settings_error.clear();
+                            flip(app);
+                            app.settings.save();
+                        }
+                    })
                     .control_style(PrebuiltControlStyle::Windows)
                     .color_frame_on(CHOSEN)
                     .vertical_options(LayoutOptions::Center)
@@ -997,6 +1004,22 @@ mod tests {
             h.settle();
             assert_eq!(h.ui.state.mode, Mode::Idle, "{mode:?}: Esc");
         }
+    }
+
+    /// A click on a checkbox's box and one anywhere else on its row both toggle it, once.
+    #[test]
+    fn checkboxes_toggle_from_the_box_and_the_row() {
+        // Saves go to a scratch folder, never to the user's settings.
+        unsafe { std::env::set_var("APPDATA", std::env::temp_dir().join("drawnrecorder-tests")) };
+        let mut h = host(Mode::Settings, SETTINGS_PANEL, 1.25);
+        assert!(h.ui.state.settings.sound);
+        // "Record sound": its box at the right, its title at the left (pixels at 125 %).
+        h.tap(617.0, 280.0);
+        h.settle();
+        assert!(!h.ui.state.settings.sound, "box");
+        h.tap(375.0, 280.0);
+        h.settle();
+        assert!(h.ui.state.settings.sound, "row");
     }
 
     /// Draws Settings and About at 125 % into the folder DRAWNRECORDER_TEST_PNG, to look at them:
