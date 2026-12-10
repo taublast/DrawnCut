@@ -20,6 +20,8 @@ tray-icon = "0.28"
 serde_json = "1"
 sys-locale = "0.3"
 global-hotkey = "0.11"
+# Preview sound in the cutter: a stream fed with the decoded sound.
+drawnui-audio = { version = "0.1", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [

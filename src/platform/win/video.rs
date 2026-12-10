@@ -39,6 +39,7 @@ pub struct VideoInfo {
 
 /// Decodes one video stream into BGRA pictures fitted into a size.
 struct Reader {
+    path: PathBuf,
     reader: IMFSourceReader,
     size: (u32, u32),
     info: VideoInfo,
@@ -127,7 +128,7 @@ impl Reader {
             reader.SetStreamSelection(VIDEO, true)?;
             reader.SetCurrentMediaType(VIDEO, None, &video_type(&MFVideoFormat_RGB32, size)?)?;
         }
-        Ok(Self { reader, size, info, last: None })
+        Ok(Self { path: path.to_path_buf(), reader, size, info, last: None })
     }
 
     fn seek(&mut self, time: i64) -> Result<()> {
@@ -191,6 +192,88 @@ impl Reader {
         before.map(|(s, t)| self.picture(&s, t)).transpose()
     }
 }
+
+/// The video's sound for the preview, through drawnui-audio: decoded to stereo float at the
+/// output's rate and pushed a little ahead of the picture.
+struct Sound {
+    audio: drawnui_audio::Audio,
+    stream: Option<drawnui_audio::AudioStream>,
+    reader: IMFSourceReader,
+    rate: u32,
+    /// Sound before this time is not pushed (a seek lands on the packet before it).
+    from: i64,
+    /// The end of the sound pushed so far.
+    pushed: i64,
+}
+
+impl Sound {
+    /// None when the video has no sound or no output device.
+    fn open(path: &Path) -> Option<Sound> {
+        let audio = drawnui_audio::Audio::open().ok()?;
+        let rate = audio.sample_rate();
+        unsafe {
+            let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path), None).ok()?;
+            reader.SetStreamSelection(ANY, false).ok()?;
+            reader.SetStreamSelection(AUDIO, true).ok()?;
+            let t = MFCreateMediaType().ok()?;
+            t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio).ok()?;
+            t.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_Float).ok()?;
+            t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, rate).ok()?;
+            t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2).ok()?;
+            t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 32).ok()?;
+            t.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 8).ok()?;
+            t.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, rate * 8).ok()?;
+            reader.SetCurrentMediaType(AUDIO, None, &t).ok()?;
+            Some(Sound { audio, stream: None, reader, rate, from: 0, pushed: 0 })
+        }
+    }
+
+    /// Sound from `time` on, in a fresh stream (what the old one held is dropped with it).
+    fn start(&mut self, time: i64) {
+        self.stream = Some(self.audio.stream(drawnui_audio::Layout::Stereo, 1000));
+        let _ = seek_to(&self.reader, time);
+        self.from = time;
+        self.pushed = time;
+    }
+
+    fn stop(&mut self) {
+        self.stream = None;
+    }
+
+    /// Pushes the sound up to `until`.
+    fn fill(&mut self, until: i64) {
+        let Some(stream) = &self.stream else { return };
+        while self.pushed < until {
+            let (mut flags, mut sample) = (0u32, None);
+            if unsafe { self.reader.ReadSample(AUDIO, 0, None, Some(&mut flags), None, Some(&mut sample)) }.is_err()
+                || flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0
+            {
+                self.pushed = i64::MAX;
+                return;
+            }
+            let Some(sample) = sample else { continue };
+            unsafe {
+                let Ok(t) = sample.GetSampleTime() else { continue };
+                let Ok(buffer) = sample.ConvertToContiguousBuffer() else { continue };
+                let (mut data, mut len) = (std::ptr::null_mut(), 0u32);
+                if buffer.Lock(&mut data, None, Some(&mut len)).is_err() {
+                    continue;
+                }
+                let floats = std::slice::from_raw_parts(data as *const f32, len as usize / 4);
+                let frames = floats.len() as i64 / 2;
+                let skip = ((self.from - t) * self.rate as i64 / SECOND).clamp(0, frames);
+                stream.push_slice(&floats[(skip * 2) as usize..]);
+                let _ = buffer.Unlock();
+                self.pushed = t + frames * SECOND / self.rate as i64;
+            }
+        }
+    }
+}
+
+/// How far the sound is pushed ahead of the picture.
+const SOUND_AHEAD: i64 = SECOND / 8;
+/// What a step or a click plays while paused, to hear where it is.
+const SOUND_SNIPPET: i64 = SECOND / 12;
 
 fn with_com<T>(f: impl FnOnce() -> T) -> T {
     unsafe {
@@ -287,6 +370,7 @@ fn play_loop(
     playing: Arc<AtomicBool>,
     on_frame: impl Fn(),
 ) {
+    let mut sound = Sound::open(&reader.path);
     let publish = |f: Frame| {
         shown.store(f.time, Relaxed);
         *frame.lock().unwrap() = Some(f);
@@ -324,9 +408,14 @@ fn play_loop(
                 if let Ok(Some(f)) = reader.frame_at(t) {
                     publish(f);
                 }
+                let at = shown.load(Relaxed);
+                if let Some(s) = &mut sound {
+                    s.start(at);
+                    s.fill(at + if play.is_some() { SOUND_AHEAD } else { SOUND_SNIPPET });
+                }
                 if let Some(r) = play {
                     range = r;
-                    clock = Some((Instant::now(), shown.load(Relaxed)));
+                    clock = Some((Instant::now(), at));
                 }
             }
             Some(Cmd::Play(s, e)) => {
@@ -341,17 +430,29 @@ fn play_loop(
                 if reader.last != Some(from) {
                     let _ = reader.frame_at(from);
                 }
+                if let Some(s) = &mut sound {
+                    s.start(from);
+                    s.fill(from + SOUND_AHEAD);
+                }
                 clock = Some((Instant::now(), from));
             }
-            Some(Cmd::Pause) => clock = None,
+            Some(Cmd::Pause) => {
+                clock = None;
+                if let Some(s) = &mut sound {
+                    s.stop();
+                }
+            }
             None => {}
         }
         if let Some((start, from)) = clock {
             match reader.next_sample() {
                 // Past the part's end, or the video's: again from its start.
-                Ok(Some((_, t))) if t + reader.info.frame / 2 >= range.1 => loop_back(&mut reader, &mut clock, range.0, &publish),
-                Ok(None) => loop_back(&mut reader, &mut clock, range.0, &publish),
+                Ok(Some((_, t))) if t + reader.info.frame / 2 >= range.1 => loop_back(&mut reader, &mut clock, &mut sound, range.0, &publish),
+                Ok(None) => loop_back(&mut reader, &mut clock, &mut sound, range.0, &publish),
                 Ok(Some((sample, t))) => {
+                    if let Some(s) = &mut sound {
+                        s.fill((t + SOUND_AHEAD).min(range.1));
+                    }
                     let due = start + Duration::from_nanos(((t - from).max(0) * 100) as u64);
                     let late = Instant::now().saturating_duration_since(due);
                     // Behind by more than two frames: skip the copy, the next one catches up.
@@ -373,10 +474,14 @@ fn play_loop(
     }
 }
 
-fn loop_back(reader: &mut Reader, clock: &mut Option<(Instant, i64)>, start: i64, publish: &impl Fn(Frame)) {
+fn loop_back(reader: &mut Reader, clock: &mut Option<(Instant, i64)>, sound: &mut Option<Sound>, start: i64, publish: &impl Fn(Frame)) {
     if let Ok(Some(f)) = reader.frame_at(start) {
         let t = f.time;
         publish(f);
+        if let Some(s) = sound {
+            s.start(t);
+            s.fill(t + SOUND_AHEAD);
+        }
         *clock = Some((Instant::now(), t));
     }
 }
@@ -539,6 +644,13 @@ mod tests {
             .unwrap_or_else(|| std::env::temp_dir().join("drawnrecorder-test.mp4"));
         let dst = std::env::temp_dir().join("drawnrecorder-cut.mp4");
         let (player, info) = Player::open(&src, (640, 360), || {}).expect("open");
+        let mut sound = with_com(|| Sound::open(&src)).expect("sound");
+        sound.start(SECOND);
+        sound.fill(SECOND + SECOND / 2);
+        let queued = sound.stream.as_ref().unwrap().queued_ms();
+        println!("sound queued {queued} ms");
+        assert!(queued > 400.0, "queued {queued}");
+        drop(sound);
         println!("{info:?}");
         player.seek(SECOND);
         std::thread::sleep(Duration::from_millis(500));
