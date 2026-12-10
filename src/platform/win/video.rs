@@ -207,7 +207,8 @@ fn text(e: windows::core::Error) -> String {
 
 enum Cmd {
     Seek(i64),
-    Play,
+    /// Plays from the frame shown, over and over from `start` to `end` (excluded).
+    Play(i64, i64),
     Pause,
 }
 
@@ -251,9 +252,11 @@ impl Player {
         let _ = self.tx.send(Cmd::Seek(time));
     }
 
-    pub fn play(&self) {
+    /// Plays the part from `start` to `end` (excluded) in a loop, from the frame shown when it is
+    /// inside, else from `start`.
+    pub fn play(&self, start: i64, end: i64) {
         self.playing.store(true, Relaxed);
-        let _ = self.tx.send(Cmd::Play);
+        let _ = self.tx.send(Cmd::Play(start, end));
     }
 
     pub fn pause(&self) {
@@ -291,6 +294,8 @@ fn play_loop(
     };
     // Playing: the clock's start and the video time it matches.
     let mut clock: Option<(Instant, i64)> = None;
+    // The part played in a loop.
+    let mut range = (0i64, i64::MAX);
     loop {
         let cmd = if clock.is_some() {
             match rx.try_recv() {
@@ -307,24 +312,32 @@ fn play_loop(
         match cmd {
             Some(Cmd::Seek(mut t)) => {
                 // A drag sends many: only the newest counts.
-                let mut play = false;
+                let mut play = None;
                 while let Ok(next) = rx.try_recv() {
                     match next {
                         Cmd::Seek(n) => t = n,
-                        Cmd::Play => play = true,
-                        Cmd::Pause => play = false,
+                        Cmd::Play(s, e) => play = Some((s, e)),
+                        Cmd::Pause => play = None,
                     }
                 }
                 clock = None;
                 if let Ok(Some(f)) = reader.frame_at(t) {
                     publish(f);
                 }
-                if play {
+                if let Some(r) = play {
+                    range = r;
                     clock = Some((Instant::now(), shown.load(Relaxed)));
                 }
             }
-            Some(Cmd::Play) => {
-                let from = shown.load(Relaxed);
+            Some(Cmd::Play(s, e)) => {
+                range = (s, e);
+                let shown_now = shown.load(Relaxed);
+                let from = if shown_now >= s && shown_now + reader.info.frame / 2 < e { shown_now } else { s };
+                if reader.last != Some(from) {
+                    if let Ok(Some(f)) = reader.frame_at(from) {
+                        publish(f);
+                    }
+                }
                 if reader.last != Some(from) {
                     let _ = reader.frame_at(from);
                 }
@@ -335,6 +348,9 @@ fn play_loop(
         }
         if let Some((start, from)) = clock {
             match reader.next_sample() {
+                // Past the part's end, or the video's: again from its start.
+                Ok(Some((_, t))) if t + reader.info.frame / 2 >= range.1 => loop_back(&mut reader, &mut clock, range.0, &publish),
+                Ok(None) => loop_back(&mut reader, &mut clock, range.0, &publish),
                 Ok(Some((sample, t))) => {
                     let due = start + Duration::from_nanos(((t - from).max(0) * 100) as u64);
                     let late = Instant::now().saturating_duration_since(due);
@@ -354,6 +370,14 @@ fn play_loop(
                 }
             }
         }
+    }
+}
+
+fn loop_back(reader: &mut Reader, clock: &mut Option<(Instant, i64)>, start: i64, publish: &impl Fn(Frame)) {
+    if let Ok(Some(f)) = reader.frame_at(start) {
+        let t = f.time;
+        publish(f);
+        *clock = Some((Instant::now(), t));
     }
 }
 

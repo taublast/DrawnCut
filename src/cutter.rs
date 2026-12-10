@@ -195,6 +195,9 @@ pub fn close(app: &mut App, cx: &mut Cx) {
 
 fn seek(app: &mut App, cx: &mut Cx, t: i64) {
     let Some(cut) = &mut app.cutter.cut else { return };
+    if cut.player.playing() {
+        cut.player.pause();
+    }
     let t = cut.snap(t);
     cut.position = t;
     cut.player.seek(t);
@@ -230,12 +233,8 @@ fn toggle_play(app: &mut App, cx: &mut Cx) {
     if cut.player.playing() {
         cut.player.pause();
     } else {
-        // At the end: play the kept part from its start.
-        if cut.position >= cut.last() {
-            cut.position = cut.start;
-            cut.player.seek(cut.start);
-        }
-        cut.player.play();
+        // The kept part, in a loop.
+        cut.player.play(cut.start, cut.end);
     }
     sync(app, cx);
 }
@@ -517,6 +516,8 @@ pub struct Timeline {
     /// The size last painted, pixels, and pixels per point: gestures come in the same space.
     size: Cell<(f32, f32, f32)>,
     drag: Option<Grip>,
+    /// Where on the handle it was taken: pixels from the edge it moves, so it never jumps.
+    grab: f32,
     hover: Option<Grip>,
 }
 
@@ -661,7 +662,15 @@ impl Control for Timeline {
                 }
                 return Handled::No;
             }
-            GestureKind::Down => self.drag = Some(self.grip_at(x)),
+            GestureKind::Down => {
+                let grip = self.grip_at(x);
+                self.drag = Some(grip);
+                self.grab = match grip {
+                    Grip::Start => x - self.x(self.start),
+                    Grip::End => x - self.x(self.end),
+                    Grip::Head => 0.0,
+                };
+            }
             GestureKind::Panning => {}
             GestureKind::Up => {
                 self.drag = None;
@@ -670,12 +679,12 @@ impl Control for Timeline {
             }
             _ => return Handled::No,
         }
-        let t = self.time(x);
+        let t = self.time(x - self.grab);
         match self.drag {
             Some(Grip::Start) => cx.cx().postpone_before_draw(move |app: &mut App, cx| set_start(app, cx, t)),
             // The end handle sits after the last frame kept.
             Some(Grip::End) => {
-                let last = t - self.frame / 2;
+                let last = t - self.frame;
                 cx.cx().postpone_before_draw(move |app: &mut App, cx| set_end(app, cx, last))
             }
             _ => cx.cx().postpone_before_draw(move |app: &mut App, cx| {
