@@ -89,7 +89,7 @@ pub fn show_texts() {
         let record = tr("Record area");
         t.items[0].set_text(shown.as_ref().map_or(record.to_string(), |key| format!("{record}\t{key}")));
         t.items[1].set_text(tr("Last area again"));
-        t.items[2].set_text(tr("Cut a video…"));
+        t.items[2].set_text(tr("Trim video…"));
         t.items[3].set_text(tr("Open recordings folder"));
         t.items[4].set_text(tr("Settings…"));
         t.items[5].set_text(tr("About DrawnRecorder"));

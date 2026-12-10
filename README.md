@@ -9,7 +9,7 @@ Records part of your screen at a true 60 fps with sound, into an MP4 ready to sh
 - Recordings go to your Videos folder (or the one set in Settings): `DrawnRecorder 2026-12-03 14-05-33.mp4`.
 - **Settings** in the tray menu: record hotkey, aspect ratio (free, 16:9, 9:16, 1:1, 4:5, 4:3), 3-2-1 countdown, sound, mouse cursor, folder for recordings, keep the bar after recording, language, start with Windows. Changes apply at once.
 - **Takes of the same area**: with *Keep the bar after recording* on, the bar stays after Stop with **Rec**: it, or the hotkey, records exactly the same area again. A gray frame shows the area between takes.
-- **Cut**: after a take, **Cut** on the bar opens the recording in the cutter; **Cut a video…** in the tray menu opens any video from disk. Drag the two handles on the timeline (or press I and O) to keep the part you want, **Save cut** writes it next to the original as `… cut.mp4`, frame exact. Space plays, the arrow keys step one frame, Shift + arrow one second. The original stays as it was.
+- **Cut**: after a take, **Cut** on the bar opens the recording in the cutter; **Trim video…** in the tray menu opens any video from disk. Drag the two handles on the timeline (or press I and O) to keep the part you want, **Save cut** writes it next to the original as `… cut.mp4`, frame exact. Space plays, the arrow keys step one frame, Shift + arrow one second. The original stays as it was.
 - **Languages**: English, Deutsch, Español, Français, Italiano, Português, Srpski, Русский. Follows the Windows language until you pick one in Settings.
 
 ## Why it stays smooth

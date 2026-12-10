@@ -69,7 +69,7 @@ pub enum Event {
     About,
     Exit,
     Finished(Result<PathBuf, String>),
-    /// The tray's "Cut a video…": the file picker opens.
+    /// The tray's "Trim video…": the file picker opens.
     CutVideo,
     /// The tray: the bar back on the last area recorded.
     LastArea,
