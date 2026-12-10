@@ -36,6 +36,8 @@ pub struct Cutter {
     saved: Option<PathBuf>,
     /// The start and end before each change, newest last.
     undo: Vec<(i64, i64)>,
+    /// What Undo took back, newest last; a new change empties it.
+    redo: Vec<(i64, i64)>,
 }
 
 /// The video open in the cutter. Times in 100 ns units; `end` is the time after the last frame kept.
@@ -103,6 +105,7 @@ pub fn open(app: &mut App, cx: &mut Cx, path: &Path) {
     let c = &mut app.cutter;
     c.cut = None;
     c.undo.clear();
+    c.redo.clear();
     c.saved = None;
     c.saving = false;
     match Player::open(path, (1600, 900), || post(Event::CutFrame)) {
@@ -194,6 +197,7 @@ pub fn close(app: &mut App, cx: &mut Cx) {
     let c = &mut app.cutter;
     c.cut = None;
     c.undo.clear();
+    c.redo.clear();
     c.note.clear();
     c.saved = None;
     c.saving = false;
@@ -232,13 +236,16 @@ fn remember(app: &mut App) {
         && c.undo.last() != Some(&(cut.start, cut.end))
     {
         c.undo.push((cut.start, cut.end));
+        c.redo.clear();
     }
 }
 
-/// The start and end as they were before the last change.
-fn undo(app: &mut App, cx: &mut Cx) {
+/// The start and end as they were before the last change (`back`), or again after it (Redo).
+fn undo(app: &mut App, cx: &mut Cx, back: bool) {
     let c = &mut app.cutter;
-    let (Some(cut), Some((start, end))) = (&mut c.cut, c.undo.pop()) else { return };
+    let (from, to) = if back { (&mut c.undo, &mut c.redo) } else { (&mut c.redo, &mut c.undo) };
+    let (Some(cut), Some((start, end))) = (&mut c.cut, from.pop()) else { return };
+    to.push((cut.start, cut.end));
     // Show the edge that moves back.
     let at = if start != cut.start { start } else { end - cut.info.frame };
     cut.start = start;
@@ -314,8 +321,12 @@ fn save(app: &mut App) {
 /// The cutter's keys; true when one was used.
 pub fn key(app: &mut App, cx: &mut Cx, e: &KeyEvent) -> bool {
     let m = e.keyboard.modifiers;
-    if (m.ctrl || m.meta) && e.key == "KeyZ" {
-        undo(app, cx);
+    if m.ctrl || m.meta {
+        match e.key {
+            "KeyZ" => undo(app, cx, !m.shift),
+            "KeyY" => undo(app, cx, false),
+            _ => return false,
+        }
         return true;
     }
     act(app, cx, e.key, m.shift)
@@ -329,7 +340,8 @@ pub fn act(app: &mut App, cx: &mut Cx, key: &str, shift: bool) -> bool {
         "ArrowLeft" => step(app, cx, -big),
         "ArrowRight" => step(app, cx, big),
         "KeyI" => here(app, cx, true),
-        "Undo" => undo(app, cx),
+        "Undo" => undo(app, cx, true),
+        "Redo" => undo(app, cx, false),
         "KeyO" => here(app, cx, false),
         "Home" => {
             let t = app.cutter.cut.as_ref().map_or(0, |c| c.start);
@@ -455,6 +467,8 @@ pub fn face(app: &mut App) -> Build<SkiaLayout> {
                 app::text_button(tr("Set end"), tr("End the cut at this frame (O)"), |_| post(Event::CutKey("KeyO"))),
                 app::text_button(tr("Undo"), tr("Undo the last change of the start or end (Ctrl+Z)"), |_| post(Event::CutKey("Undo")))
                     .observe(|me, app: &App| me.set_opacity(if app.cutter.undo.is_empty() { 0.5 } else { 1.0 })),
+                app::text_button(tr("Redo"), tr("Redo what Undo took back (Ctrl+Y)"), |_| post(Event::CutKey("Redo")))
+                    .observe(|me, app: &App| me.set_opacity(if app.cutter.redo.is_empty() { 0.5 } else { 1.0 })),
                 SkiaLabel::new("")
                     .font_size(12)
                     .text_color(app::MUTED)

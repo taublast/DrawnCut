@@ -43,6 +43,8 @@
  "Recording": "Grabando",
  "Recording in {count}…": "Grabando en {count}…",
  "Records part of the screen at 60 fps with sound, as an MP4 ready to share.": "Graba parte de la pantalla a 60 fps con sonido, en un MP4 listo para compartir.",
+ "Redo": "Rehacer",
+ "Redo what Undo took back (Ctrl+Y)": "Rehacer lo que se deshizo (Ctrl+Y)",
  "Save cut": "Guardar corte",
  "Save recordings to": "Guardar grabaciones en",
  "Saved": "Guardado",

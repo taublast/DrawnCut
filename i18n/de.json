@@ -43,6 +43,8 @@
  "Recording": "Aufnahme",
  "Recording in {count}…": "Aufnahme in {count}…",
  "Records part of the screen at 60 fps with sound, as an MP4 ready to share.": "Nimmt einen Teil des Bildschirms mit 60 fps und Ton auf, als MP4 zum Teilen.",
+ "Redo": "Wiederholen",
+ "Redo what Undo took back (Ctrl+Y)": "Wiederherstellen, was Rückgängig zurückgenommen hat (Strg+Y)",
  "Save cut": "Schnitt speichern",
  "Save recordings to": "Aufnahmen speichern in",
  "Saved": "Gespeichert",

@@ -43,6 +43,8 @@
  "Recording": "Запись",
  "Recording in {count}…": "Запись через {count}…",
  "Records part of the screen at 60 fps with sound, as an MP4 ready to share.": "Записывает часть экрана в 60 fps со звуком — готовый MP4, чтобы поделиться.",
+ "Redo": "Повторить",
+ "Redo what Undo took back (Ctrl+Y)": "Повторить отменённое (Ctrl+Y)",
  "Save cut": "Сохранить фрагмент",
  "Save recordings to": "Сохранять записи в",
  "Saved": "Сохранено",

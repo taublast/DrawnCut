@@ -1350,6 +1350,10 @@ mod tests {
                 assert_eq!(h.ui.state.cutter.kept().1, duration, "undo O");
                 h.key_down("KeyZ", ctrl);
                 assert_eq!(h.ui.state.cutter.kept().0, 0, "undo I");
+                h.key_down("KeyY", ctrl);
+                assert_eq!(h.ui.state.cutter.kept().0 / frame, 30, "redo I");
+                h.key_down("KeyZ", Modifiers { ctrl: true, shift: true, ..Default::default() });
+                assert_eq!(h.ui.state.cutter.kept().1, end, "redo O with Ctrl+Shift+Z");
             }
             h.hover(300.0, 560.0);
             h.settle();
