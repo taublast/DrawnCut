@@ -13,7 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 # The UI engine; Skia comes with it (drawnui::skia). Never add skia-safe next to it.
-drawnui = "1.4"
+drawnui = "1.8"
 # Tray icon with its menu and the system-wide hotkey: both crates work on Windows and macOS.
 tray-icon = "0.28"
 # Settings: the language. Texts per language are JSON files in i18n/; sys-locale gives the system's.
