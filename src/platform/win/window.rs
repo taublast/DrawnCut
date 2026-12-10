@@ -29,6 +29,8 @@ static PENDING: Mutex<Option<(RectI, WindowMode, (i32, i32))>> = Mutex::new(None
 static PLACED: Mutex<Option<RectI>> = Mutex::new(None);
 /// A panel (Settings, About) is up: it closes when another window takes the keyboard.
 static PANEL: AtomicBool = AtomicBool::new(false);
+/// A resizable window is up (the cutter): its smallest size, pixels; 0 = none.
+static MIN_SIZE: Mutex<(i32, i32)> = Mutex::new((0, 0));
 static ON_PANEL_LOST: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 static ON_CLOSE: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 
@@ -114,11 +116,16 @@ pub fn show_window(rect: RectI, mode: WindowMode) {
             ex & !(WS_EX_NOACTIVATE.0 as isize)
         };
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
-        // A panel: title bar with only the close button, no resizing border.
+        // A panel: title bar with only the close button, no resizing border. A window (the
+        // cutter) also resizes and maximizes.
         // Only the frame bits change: WS_VISIBLE stays, a hidden window would get no frames.
         let frame = (WS_CAPTION | WS_SYSMENU).0 as isize;
-        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-        SetWindowLongPtrW(hwnd, GWL_STYLE, if panel { style | frame } else { style & !frame });
+        let sizing = (WS_THICKFRAME | WS_MAXIMIZEBOX).0 as isize;
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) & !(frame | sizing);
+        let resizable = matches!(mode, WindowMode::Window(_));
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style | if panel { frame } else { 0 } | if resizable { sizing } else { 0 });
+        // Its smallest size: two thirds of the size it opens at.
+        *MIN_SIZE.lock().unwrap() = if resizable { (rect.w * 2 / 3, rect.h * 2 / 3) } else { (0, 0) };
         let title = match mode.title() {
             Some(title) => title.encode_utf16().chain([0]).collect::<Vec<_>>(),
             None => TITLE.lock().unwrap().iter().copied().chain([0]).collect(),
@@ -173,7 +180,11 @@ pub fn park_window() {
     CROSSHAIR.store(false, Relaxed);
     NO_ACTIVATE.store(true, Relaxed);
     PANEL.store(false, Relaxed);
+    *MIN_SIZE.lock().unwrap() = (0, 0);
     unsafe {
+        if IsZoomed(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), PARKED, PARKED, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
         // A closed panel gives the keyboard to the window under it, as a closed window does.
         if had_keyboard {
@@ -272,6 +283,13 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
             WM_SETCURSOR if CROSSHAIR.load(Relaxed) && (l.0 & 0xFFFF) as u32 == HTCLIENT => {
                 SetCursor(LoadCursorW(None, IDC_CROSS).ok());
                 LRESULT(1)
+            }
+            WM_GETMINMAXINFO if MIN_SIZE.lock().unwrap().0 > 0 => {
+                let (w, h) = *MIN_SIZE.lock().unwrap();
+                let info = &mut *(l.0 as *mut MINMAXINFO);
+                info.ptMinTrackSize.x = w;
+                info.ptMinTrackSize.y = h;
+                LRESULT(0)
             }
             WM_MOUSEACTIVATE if NO_ACTIVATE.load(Relaxed) => LRESULT(MA_NOACTIVATE as isize),
             // The app ends from the tray only; here a close button or Alt+F4 closes what is up.

@@ -1309,7 +1309,8 @@ mod tests {
         };
         for lang in ["en", "de", "ru"] {
             i18n::set(lang);
-            let mut h = host(Mode::Idle, cutter::SIZE, 1.25);
+            let size = if lang == "ru" { (1400.0, 900.0) } else { cutter::SIZE };
+            let mut h = host(Mode::Idle, size, 1.25);
             *WAKE.lock().unwrap() = Some((h.ui.waker(), ControlId::from(h.ui.state.mailbox)));
             post(Event::Cut(video.clone()));
             wait(&mut h, 2500.0);

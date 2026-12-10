@@ -397,24 +397,25 @@ fn playing(app: &App) -> bool {
 }
 
 pub fn face(app: &mut App) -> Build<SkiaLayout> {
-    let video = SIZE.1 - 2.0 * PADDING - 2.0 * ROW - TIMELINE - 3.0 * SPACING;
-    SkiaStack::new()
+    // The video takes what the rows below leave: the window can be resized.
+    SkiaGrid::new()
+        .row_definitions(vec![GridLength::STAR, GridLength::Absolute(ROW), GridLength::Absolute(TIMELINE), GridLength::Absolute(ROW)])
+        .column_definitions(vec![GridLength::STAR])
         .fill()
         .padding(PADDING)
-        .spacing(SPACING)
+        .row_spacing(SPACING)
         .background_color(app::SURFACE)
         .observe(|me, app: &App| me.set_is_visible(app.mode == Mode::Cutter))
         .children((
             SkiaShape::new()
-                .fill_x()
-                .height_request(video)
+                .fill()
                 .corner_radius(8)
                 .background_color(Color::BLACK)
                 .accessibility_role(Aria::IMG)
                 .accessibility_label(tr("Preview"))
                 .children(Build::new(VideoView::default()).fill().assign(&mut app.cutter.view)),
             // Play, where it is, what is kept.
-            SkiaRow::new().fill_x().height_request(ROW).spacing(10).children((
+            SkiaRow::new().row(1).fill_x().height_request(ROW).spacing(10).children((
                 app::icon_button(
                     SkiaLayer::new().width_request(16).height_request(16).center().children((
                         SkiaSvg::from_string(PLAY).fill().tint_color(app::TEXT).observe(|me, app: &App| me.set_is_visible(!playing(app))),
@@ -446,9 +447,9 @@ pub fn face(app: &mut App) -> Build<SkiaLayout> {
                         }))
                     }),
             )),
-            Build::new(Timeline::default()).fill_x().height_request(TIMELINE).assign(&mut app.cutter.timeline),
+            Build::new(Timeline::default()).row(2).fill_x().height_request(TIMELINE).assign(&mut app.cutter.timeline),
             // Open, mark, what happens, save.
-            SkiaRow::new().fill_x().height_request(ROW).spacing(8).children((
+            SkiaRow::new().row(3).fill_x().height_request(ROW).spacing(8).children((
                 app::text_button(tr("Open video…"), tr("Open another video"), |app| choose(app)),
                 app::text_button(tr("Set start"), tr("Start the cut at this frame (I)"), |_| post(Event::CutKey("KeyI"))),
                 app::text_button(tr("Set end"), tr("End the cut at this frame (O)"), |_| post(Event::CutKey("KeyO"))),
