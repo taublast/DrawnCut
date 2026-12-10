@@ -76,6 +76,14 @@ impl Cutter {
     pub fn kept(&self) -> (i64, i64, i64) {
         self.cut.as_ref().map_or((0, 0, 1), |c| (c.start, c.end, c.info.frame))
     }
+
+    pub fn duration(&self) -> i64 {
+        self.cut.as_ref().map_or(1, |c| c.info.duration)
+    }
+
+    pub fn timeline_id(&self) -> ControlId {
+        self.timeline.into()
+    }
 }
 
 // ---------------------------------------------------------------- what the events do
@@ -513,8 +521,11 @@ pub struct Timeline {
     end: i64,
     position: i64,
     thumbs: Vec<skia::Image>,
-    /// The size last painted, pixels, and pixels per point: gestures come in the same space.
+    /// The size last painted, pixels, and pixels per point.
     size: Cell<(f32, f32, f32)>,
+    /// The painted rect's left edge: gesture and cursor points come in the space of `PaintCx::rect`,
+    /// so this is subtracted to get x from the control's own left.
+    left: Cell<f32>,
     drag: Option<Grip>,
     /// Where on the handle it was taken: pixels from the edge it moves, so it never jumps.
     grab: f32,
@@ -565,7 +576,7 @@ impl Control for Timeline {
         if self.duration == 0 {
             return None;
         }
-        Some(match self.grip_at(local.x) {
+        Some(match self.grip_at(local.x - self.left.get()) {
             Grip::Head => Cursor::Pointer,
             _ => Cursor::ResizeLeftRight,
         })
@@ -592,6 +603,7 @@ impl Control for Timeline {
     fn paint(&self, cx: &mut PaintCx) {
         let r = cx.rect;
         self.size.set((r.width(), r.height(), cx.scale));
+        self.left.set(r.left);
         let canvas = cx.canvas;
         let s = cx.scale;
         let (grip, x0, x1) = self.track();
@@ -652,7 +664,7 @@ impl Control for Timeline {
         if self.duration == 0 {
             return Handled::No;
         }
-        let x = cx.point.x;
+        let x = cx.point.x - self.left.get();
         match g.kind {
             GestureKind::Pointer | GestureKind::PointerEnter => {
                 let hover = Some(self.grip_at(x)).filter(|g| *g != Grip::Head);

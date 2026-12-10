@@ -1325,6 +1325,23 @@ mod tests {
             let (start, end, frame) = h.ui.state.cutter.kept();
             assert_eq!(start / frame, 30, "I at frame 30");
             assert!(end > start, "O after I");
+            // Taking the end handle by its middle and dragging it 100 px left moves the end by 100 px.
+            if lang == "en" {
+                let r = h.rect(h.ui.state.cutter.timeline_id());
+                let (_, end, _) = h.ui.state.cutter.kept();
+                let duration = h.ui.state.cutter.duration();
+                let grip = 12.0 * 1.25;
+                let (x0, x1) = (r.left + grip, r.right - grip);
+                let xe = x0 + (x1 - x0) * end as f32 / duration as f32;
+                let y = r.center_y();
+                eprintln!("timeline rect {r:?}, end handle middle at {}", xe + grip / 2.0);
+                h.pan((xe + grip / 2.0, y), (xe + grip / 2.0 - 100.0, y), 200.0, 10);
+                h.settle();
+                let (_, moved, _) = h.ui.state.cutter.kept();
+                let px = (end - moved) as f32 / duration as f32 * (x1 - x0);
+                eprintln!("end moved {px} px");
+                assert!((px - 100.0).abs() < 3.0, "end moved {px} px");
+            }
             h.hover(300.0, 560.0);
             h.settle();
             h.save_png(&format!("{dir}/{lang}-cutter.png"));
