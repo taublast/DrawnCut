@@ -71,6 +71,8 @@ pub enum Event {
     Finished(Result<PathBuf, String>),
     /// The tray's "Cut a video…": the file picker opens.
     CutVideo,
+    /// The tray: the bar back on the last area recorded.
+    LastArea,
     /// The file picker closed: the video chosen, None when cancelled.
     VideoChosen(Option<PathBuf>),
     /// Opens this video in the cutter (the bar's Cut).
@@ -123,6 +125,8 @@ pub struct App {
     settings_error: String,
     /// The area picked, kept through the countdown.
     area: Option<RectI>,
+    /// The bar waited on its area when the cutter opened: closing the cutter brings it back.
+    pub(crate) bar_before_cutter: bool,
     /// Seconds left in the countdown.
     count: u32,
     /// Bumps with every recording, so an old timer never acts on a newer one.
@@ -151,6 +155,7 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
             Mode::Saved => record_area(app, cx),
             Mode::Cutter => {
                 cutter::close(app, cx);
+                app.bar_before_cutter = false;
                 begin_pick(app, cx);
             }
             _ => begin_pick(app, cx),
@@ -172,14 +177,19 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
         }
         Event::CloseAsked => match app.mode {
             Mode::About | Mode::Settings => dismiss(app),
-            Mode::Cutter => {
-                cutter::close(app, cx);
-                dismiss(app);
-            }
+            Mode::Cutter => close_cutter(app, cx),
             Mode::Picking => cancel_pick(app, cx),
             _ => {}
         },
         Event::About => show_panel(app, cx, Mode::About, PANEL),
+        Event::LastArea if !busy(app) => {
+            if app.mode == Mode::Cutter {
+                cutter::close(app, cx);
+                app.bar_before_cutter = false;
+            }
+            bar_again(app, cx);
+        }
+        Event::LastArea => {}
         Event::Exit => {
             platform::hide_area_frame();
             if let Some(recorder) = app.recorder.take() {
@@ -260,6 +270,13 @@ pub fn picked(app: &mut App, cx: &mut Cx, area: RectI, monitor_area: RectI) {
 /// Records `app.area`: the area just picked, or the same one again from the waiting bar.
 fn record_area(app: &mut App, cx: &mut Cx) {
     let Some(area) = app.area else { return };
+    if let Some(m) = app.monitor {
+        let desktop = Some(RectI::new(m.rect.x + area.x, m.rect.y + area.y, area.w, area.h));
+        if app.settings.last_area != desktop {
+            app.settings.last_area = desktop;
+            app.settings.save();
+        }
+    }
     app.round += 1;
     show_bar(app, cx, area);
     // With the countdown the encoder starts now and is ready when it ends.
@@ -428,6 +445,30 @@ fn finished(app: &mut App, cx: &mut Cx, result: Result<PathBuf, String>) {
     });
 }
 
+/// The bar waiting on the last area recorded, as after a take: the tray's "Last area" and the
+/// cutter closing when it was opened from the bar. Without a last area: pick one.
+fn bar_again(app: &mut App, cx: &mut Cx) {
+    let Some(r) = app.settings.last_area else { return begin_pick(app, cx) };
+    let m = platform::monitor_at(r.x + r.w / 2, r.y + r.h / 2);
+    let area = RectI::new(r.x - m.rect.x, r.y - m.rect.y, r.w, r.h);
+    app.monitor = Some(m);
+    app.area = Some(area);
+    app.note = "";
+    app.mode = Mode::Saved;
+    show_bar(app, cx, area);
+    frame_color(app, FRAME_WAITING);
+}
+
+/// Closes the cutter; the bar comes back when the cutter was opened from it.
+pub(crate) fn close_cutter(app: &mut App, cx: &mut Cx) {
+    cutter::close(app, cx);
+    if std::mem::take(&mut app.bar_before_cutter) {
+        bar_again(app, cx);
+    } else {
+        dismiss(app);
+    }
+}
+
 pub(crate) fn dismiss(app: &mut App) {
     platform::hide_area_frame();
     app.capturing = false;
@@ -443,6 +484,9 @@ fn busy(app: &App) -> bool {
 
 /// The cutter window, centered on the monitor under the mouse.
 pub(crate) fn show_cutter(app: &mut App, cx: &mut Cx) {
+    if app.mode != Mode::Cutter {
+        app.bar_before_cutter = app.mode == Mode::Saved;
+    }
     platform::hide_area_frame();
     let m = platform::monitor_at_cursor();
     let size = cutter::SIZE;
@@ -464,6 +508,7 @@ fn show_panel(app: &mut App, cx: &mut Cx, mode: Mode, size: (f32, f32)) {
     }
     if app.mode == Mode::Cutter {
         cutter::close(app, cx);
+        app.bar_before_cutter = false;
     }
     let m = platform::monitor_at_cursor();
     let (w, h) = ((size.0 * m.scale).round() as i32, (size.1 * m.scale).round() as i32);

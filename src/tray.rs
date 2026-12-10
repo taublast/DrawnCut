@@ -15,8 +15,8 @@ struct Tray {
     manager: Option<GlobalHotKeyManager>,
     /// The hotkey registered now, with its text ("Alt+4").
     hotkey: Option<(HotKey, String)>,
-    /// Record, cut, folder, settings, about, exit: their texts change with the language.
-    items: [MenuItem; 6],
+    /// Record, last area, cut, folder, settings, about, exit: their texts change with the language.
+    items: [MenuItem; 7],
     icon: Option<TrayIcon>,
 }
 
@@ -32,13 +32,14 @@ pub fn install(hotkey: &str) {
         }
     }));
 
-    // Ordered by use: record first, then cutting one, then where recordings go; settings and
-    // about; exit last.
+    // Ordered by use: record first, the last area again next to it, then cutting one, then where
+    // recordings go; settings and about; exit last.
     let menu = Menu::new();
-    let items = ["record", "cut", "folder", "settings", "about", "exit"].map(|id| MenuItem::with_id(id, "", true, None));
-    let [record, cut, folder, settings, about, exit] = &items;
+    let items = ["record", "last", "cut", "folder", "settings", "about", "exit"].map(|id| MenuItem::with_id(id, "", true, None));
+    let [record, last, cut, folder, settings, about, exit] = &items;
     let _ = menu.append_items(&[
         record,
+        last,
         cut,
         folder,
         &PredefinedMenuItem::separator(),
@@ -49,6 +50,7 @@ pub fn install(hotkey: &str) {
     ]);
     MenuEvent::set_event_handler(Some(std::sync::Arc::new(|e: MenuEvent| match e.id.0.as_str() {
         "record" => post(Event::Record),
+        "last" => post(Event::LastArea),
         "cut" => post(Event::CutVideo),
         "folder" => post(Event::OpenFolder),
         "settings" => post(Event::Settings),
@@ -86,11 +88,12 @@ pub fn show_texts() {
         let shown = t.hotkey.as_ref().map(|(_, text)| crate::settings::shown(text));
         let record = tr("Record area");
         t.items[0].set_text(shown.as_ref().map_or(record.to_string(), |key| format!("{record}\t{key}")));
-        t.items[1].set_text(tr("Cut a video…"));
-        t.items[2].set_text(tr("Open recordings folder"));
-        t.items[3].set_text(tr("Settings…"));
-        t.items[4].set_text(tr("About DrawnRecorder"));
-        t.items[5].set_text(tr("Exit"));
+        t.items[1].set_text(tr("Last area again"));
+        t.items[2].set_text(tr("Cut a video…"));
+        t.items[3].set_text(tr("Open recordings folder"));
+        t.items[4].set_text(tr("Settings…"));
+        t.items[5].set_text(tr("About DrawnRecorder"));
+        t.items[6].set_text(tr("Exit"));
         if let Some(icon) = &t.icon {
             let tip = shown.map_or("DrawnRecorder".to_string(), |key| trf("DrawnRecorder: {key} records an area", &[("key", &key)]));
             let _ = icon.set_tooltip(Some(tip));

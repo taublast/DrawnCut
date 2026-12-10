@@ -2,7 +2,7 @@
 //! data folder. Start with Windows is not in it: the system's own startup list is the truth.
 
 use crate::platform;
-use crate::selection::{self, Ratio};
+use crate::selection::{self, Ratio, RectI};
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -23,6 +23,8 @@ pub struct Settings {
     pub aspect: Option<Ratio>,
     /// The app's language code ("de"); empty = the system's.
     pub language: String,
+    /// The last area recorded, desktop pixels: the tray brings the bar back on it.
+    pub last_area: Option<RectI>,
 }
 
 impl Default for Settings {
@@ -36,6 +38,7 @@ impl Default for Settings {
             keep_bar: false,
             aspect: None,
             language: String::new(),
+            last_area: None,
         }
     }
 }
@@ -79,6 +82,12 @@ impl Settings {
                     }
                 }
                 "language" => s.language = value.into(),
+                "last_area" => {
+                    let n: Vec<i32> = value.split(',').filter_map(|v| v.trim().parse().ok()).collect();
+                    if let [x, y, w, h] = n[..] {
+                        s.last_area = Some(RectI::new(x, y, w, h));
+                    }
+                }
                 _ => {}
             }
         }
@@ -87,7 +96,7 @@ impl Settings {
 
     fn to_text(&self) -> String {
         format!(
-            "hotkey={}\ncountdown={}\nsound={}\ncursor={}\nfolder={}\nkeep_bar={}\naspect={}\nlanguage={}\n",
+            "hotkey={}\ncountdown={}\nsound={}\ncursor={}\nfolder={}\nkeep_bar={}\naspect={}\nlanguage={}\nlast_area={}\n",
             self.hotkey,
             self.countdown,
             self.sound,
@@ -95,7 +104,8 @@ impl Settings {
             self.folder.display(),
             self.keep_bar,
             selection::ratio_name(self.aspect),
-            self.language
+            self.language,
+            self.last_area.map_or(String::new(), |r| format!("{},{},{},{}", r.x, r.y, r.w, r.h))
         )
     }
 }
@@ -124,6 +134,7 @@ mod tests {
             keep_bar: true,
             aspect: Some((9, 16)),
             language: "sr".into(),
+            last_area: Some(RectI::new(-1920, 40, 800, 450)),
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         let d = Settings::parse("sound=maybe\nnonsense\nhotkey=\n");

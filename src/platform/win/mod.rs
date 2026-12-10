@@ -26,9 +26,17 @@ use windows::core::{BOOL, HSTRING, w};
 
 /// The monitor under the mouse.
 pub fn monitor_at_cursor() -> Monitor {
+    let mut p = POINT::default();
     unsafe {
-        let mut p = POINT::default();
         let _ = GetCursorPos(&mut p);
+    }
+    monitor_at(p.x, p.y)
+}
+
+/// The monitor holding a desktop point (the nearest one when none does).
+pub fn monitor_at(x: i32, y: i32) -> Monitor {
+    let p = POINT { x, y };
+    unsafe {
         let handle = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
         let mut info = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,

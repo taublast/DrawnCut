@@ -351,10 +351,7 @@ pub fn act(app: &mut App, cx: &mut Cx, key: &str, shift: bool) -> bool {
             let t = app.cutter.cut.as_ref().map_or(0, |c| c.end - c.info.frame);
             seek(app, cx, t);
         }
-        "Escape" => {
-            close(app, cx);
-            app::dismiss(app);
-        }
+        "Escape" => app::close_cutter(app, cx),
         _ => return false,
     }
     true
