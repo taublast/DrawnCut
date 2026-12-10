@@ -1341,6 +1341,14 @@ mod tests {
                 let px = (end - moved) as f32 / duration as f32 * (x1 - x0);
                 eprintln!("end moved {px} px");
                 assert!((px - 100.0).abs() < 3.0, "end moved {px} px");
+                // Undo: the drag, then O, then I, each in one step.
+                let ctrl = Modifiers { ctrl: true, ..Default::default() };
+                h.key_down("KeyZ", ctrl);
+                assert_eq!(h.ui.state.cutter.kept().1, end, "undo the drag");
+                h.key_down("KeyZ", ctrl);
+                assert_eq!(h.ui.state.cutter.kept().1, duration, "undo O");
+                h.key_down("KeyZ", ctrl);
+                assert_eq!(h.ui.state.cutter.kept().0, 0, "undo I");
             }
             h.hover(300.0, 560.0);
             h.settle();

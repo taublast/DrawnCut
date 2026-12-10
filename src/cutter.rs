@@ -34,6 +34,8 @@ pub struct Cutter {
     note: String,
     saving: bool,
     saved: Option<PathBuf>,
+    /// The start and end before each change, newest last.
+    undo: Vec<(i64, i64)>,
 }
 
 /// The video open in the cutter. Times in 100 ns units; `end` is the time after the last frame kept.
@@ -100,6 +102,7 @@ pub fn open(app: &mut App, cx: &mut Cx, path: &Path) {
     }
     let c = &mut app.cutter;
     c.cut = None;
+    c.undo.clear();
     c.saved = None;
     c.saving = false;
     match Player::open(path, (1600, 900), || post(Event::CutFrame)) {
@@ -190,6 +193,7 @@ pub fn saved(app: &mut App, result: Result<PathBuf, String>) {
 pub fn close(app: &mut App, cx: &mut Cx) {
     let c = &mut app.cutter;
     c.cut = None;
+    c.undo.clear();
     c.note.clear();
     c.saved = None;
     c.saving = false;
@@ -219,6 +223,27 @@ fn step(app: &mut App, cx: &mut Cx, frames: i64) {
     }
     let t = cut.position + frames * cut.info.frame;
     seek(app, cx, t);
+}
+
+/// Keeps the start and end as they are now for Undo (once per change: a drag remembers at its press).
+fn remember(app: &mut App) {
+    let c = &mut app.cutter;
+    if let Some(cut) = &c.cut
+        && c.undo.last() != Some(&(cut.start, cut.end))
+    {
+        c.undo.push((cut.start, cut.end));
+    }
+}
+
+/// The start and end as they were before the last change.
+fn undo(app: &mut App, cx: &mut Cx) {
+    let c = &mut app.cutter;
+    let (Some(cut), Some((start, end))) = (&mut c.cut, c.undo.pop()) else { return };
+    // Show the edge that moves back.
+    let at = if start != cut.start { start } else { end - cut.info.frame };
+    cut.start = start;
+    cut.end = end;
+    seek(app, cx, at);
 }
 
 fn set_start(app: &mut App, cx: &mut Cx, t: i64) {
@@ -288,7 +313,12 @@ fn save(app: &mut App) {
 
 /// The cutter's keys; true when one was used.
 pub fn key(app: &mut App, cx: &mut Cx, e: &KeyEvent) -> bool {
-    act(app, cx, e.key, e.keyboard.modifiers.shift)
+    let m = e.keyboard.modifiers;
+    if (m.ctrl || m.meta) && e.key == "KeyZ" {
+        undo(app, cx);
+        return true;
+    }
+    act(app, cx, e.key, m.shift)
 }
 
 /// What a key does, also for the buttons that do the same; Shift steps a second.
@@ -299,6 +329,7 @@ pub fn act(app: &mut App, cx: &mut Cx, key: &str, shift: bool) -> bool {
         "ArrowLeft" => step(app, cx, -big),
         "ArrowRight" => step(app, cx, big),
         "KeyI" => here(app, cx, true),
+        "Undo" => undo(app, cx),
         "KeyO" => here(app, cx, false),
         "Home" => {
             let t = app.cutter.cut.as_ref().map_or(0, |c| c.start);
@@ -324,6 +355,7 @@ fn here(app: &mut App, cx: &mut Cx, start: bool) {
         cut.player.pause();
     }
     let t = cut.position;
+    remember(app);
     if start {
         set_start(app, cx, t);
     } else {
@@ -418,8 +450,10 @@ pub fn face(app: &mut App) -> Build<SkiaLayout> {
             // Open, mark, what happens, save.
             SkiaRow::new().fill_x().height_request(ROW).spacing(8).children((
                 app::text_button(tr("Open video…"), tr("Open another video"), |app| choose(app)),
-                app::text_button(tr("Start here"), tr("Start the cut at this frame (I)"), |_| post(Event::CutKey("KeyI"))),
-                app::text_button(tr("End here"), tr("End the cut at this frame (O)"), |_| post(Event::CutKey("KeyO"))),
+                app::text_button(tr("Set start"), tr("Start the cut at this frame (I)"), |_| post(Event::CutKey("KeyI"))),
+                app::text_button(tr("Set end"), tr("End the cut at this frame (O)"), |_| post(Event::CutKey("KeyO"))),
+                app::text_button(tr("Undo"), tr("Undo the last change of the start or end (Ctrl+Z)"), |_| post(Event::CutKey("Undo")))
+                    .observe(|me, app: &App| me.set_opacity(if app.cutter.undo.is_empty() { 0.5 } else { 1.0 })),
                 SkiaLabel::new("")
                     .font_size(12)
                     .text_color(app::MUTED)
@@ -682,6 +716,9 @@ impl Control for Timeline {
                     Grip::End => x - self.x(self.end),
                     Grip::Head => 0.0,
                 };
+                if grip != Grip::Head {
+                    cx.cx().postpone_before_draw(|app: &mut App, _cx| remember(app));
+                }
             }
             GestureKind::Panning => {}
             GestureKind::Up => {
