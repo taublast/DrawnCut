@@ -46,4 +46,16 @@ pub enum WindowMode {
     /// A native window with this title and a close button, movable, not resizable, that takes
     /// the keyboard (Settings, About).
     Panel(&'static str),
+    /// Like a panel, but an app window among the others, not kept on top (the cutter).
+    Window(&'static str),
+}
+
+impl WindowMode {
+    /// The native title bar's text, for the modes that have one.
+    pub fn title(self) -> Option<&'static str> {
+        match self {
+            WindowMode::Panel(t) | WindowMode::Window(t) => Some(t),
+            _ => None,
+        }
+    }
 }

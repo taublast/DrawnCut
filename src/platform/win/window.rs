@@ -67,6 +67,12 @@ unsafe extern "system" fn on_create(code: i32, w: WPARAM, l: LPARAM) -> LRESULT 
     }
 }
 
+/// The window is on screen, not parked.
+pub(super) fn on_screen(hwnd: HWND) -> bool {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(hwnd, &mut r) }.is_ok() && r.left > PARKED / 2
+}
+
 pub(super) fn main_window() -> Option<HWND> {
     let h = MAIN.load(Relaxed);
     if h != 0 {
@@ -96,7 +102,7 @@ pub fn set_title(title: &str) {
 /// that size is drawn. A panel's title bar goes above `rect`.
 pub fn show_window(rect: RectI, mode: WindowMode) {
     let Some(hwnd) = main_window() else { return };
-    let panel = matches!(mode, WindowMode::Panel(_));
+    let panel = mode.title().is_some();
     CROSSHAIR.store(mode == WindowMode::Picker, Relaxed);
     NO_ACTIVATE.store(mode == WindowMode::Bar, Relaxed);
     PANEL.store(panel, Relaxed);
@@ -113,9 +119,9 @@ pub fn show_window(rect: RectI, mode: WindowMode) {
         let frame = (WS_CAPTION | WS_SYSMENU).0 as isize;
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
         SetWindowLongPtrW(hwnd, GWL_STYLE, if panel { style | frame } else { style & !frame });
-        let title = match mode {
-            WindowMode::Panel(title) => title.encode_utf16().chain([0]).collect::<Vec<_>>(),
-            _ => TITLE.lock().unwrap().iter().copied().chain([0]).collect(),
+        let title = match mode.title() {
+            Some(title) => title.encode_utf16().chain([0]).collect::<Vec<_>>(),
+            None => TITLE.lock().unwrap().iter().copied().chain([0]).collect(),
         };
         let _ = SetWindowTextW(hwnd, PCWSTR(title.as_ptr()));
         if panel {
@@ -208,7 +214,7 @@ pub fn after_frame(drawn: (i32, i32)) {
             place(hwnd, rect, mode);
             *PENDING.lock().unwrap() = None;
             // The user moves a panel where they like: only the picker and the bar are held in place.
-            if !matches!(mode, WindowMode::Panel(_)) {
+            if mode.title().is_none() {
                 *PLACED.lock().unwrap() = Some(rect);
             }
         }
@@ -228,7 +234,8 @@ fn place(hwnd: HWND, rect: RectI, mode: WindowMode) {
     let activate = mode != WindowMode::Bar;
     let flags = if activate { SWP_SHOWWINDOW } else { SWP_SHOWWINDOW | SWP_NOACTIVATE };
     unsafe {
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), rect.x, rect.y, rect.w, rect.h, flags);
+        let z = if matches!(mode, WindowMode::Window(_)) { HWND_NOTOPMOST } else { HWND_TOPMOST };
+        let _ = SetWindowPos(hwnd, Some(z), rect.x, rect.y, rect.w, rect.h, flags);
         if activate {
             let _ = SetForegroundWindow(hwnd);
         }

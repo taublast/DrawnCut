@@ -159,7 +159,7 @@ impl Recorder {
         let _ = std::thread::Builder::new().name("encoder warm-up".into()).spawn(|| unsafe {
             let path = std::env::temp_dir().join(format!("DrawnRecorder warm-up {}.mp4", std::process::id()));
             if let Ok((device, _context)) = shared_device() {
-                drop(Encoder::new(&device, &path, 640, 360, true));
+                drop(Encoder::new(&device, &path, 640, 360, (FPS as u32, 1), Some((audio::RATE, audio::CHANNELS))));
             }
             let _ = std::fs::remove_file(&path);
         });
@@ -206,7 +206,7 @@ unsafe fn record(monitor: isize, area: RectI, options: RecordOptions, clock: &Cl
         // An armed recording gets its encoder ready and waits here (the countdown).
         let mut encoder = None;
         if !clock.go.load(Relaxed) {
-            encoder = Some(Encoder::new(&device, path, w, h, options.sound)?);
+            encoder = Some(Encoder::new(&device, path, w, h, (FPS as u32, 1), options.sound.then_some((audio::RATE, audio::CHANNELS)))?);
             pipe.lock().unwrap().encoding = true;
             while !clock.go.load(Relaxed) {
                 if stop.load(Relaxed) {
@@ -232,7 +232,7 @@ unsafe fn record(monitor: isize, area: RectI, options: RecordOptions, clock: &Cl
         // Otherwise the encoder starts now, while the first frames wait for it.
         let mut encoder = match encoder {
             Some(e) => e,
-            None => Encoder::new(&device, path, w, h, options.sound)?,
+            None => Encoder::new(&device, path, w, h, (FPS as u32, 1), options.sound.then_some((audio::RATE, audio::CHANNELS)))?,
         };
         {
             let mut pipe = pipe.lock().unwrap();
@@ -287,7 +287,7 @@ fn drain(rx: &Receiver<Msg>, encoder: &mut Encoder, releases: &[IMFAsyncCallback
 
 /// The GPU device, with Media Foundation started, made once and kept while the app runs, so a take
 /// skips their start-up (about 0.1 s). A device lost to a driver reset or a GPU change is made again.
-fn shared_device() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
+pub(super) fn shared_device() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
     static MF: std::sync::Once = std::sync::Once::new();
     static DEVICE: Mutex<Option<(ID3D11Device, ID3D11DeviceContext)>> = Mutex::new(None);
     // Never shut down: the app's whole run uses it.
@@ -595,16 +595,18 @@ impl IMFAsyncCallback_Impl for Release_Impl {
 }
 
 /// Media Foundation's sink writer: H.264 (hardware) + AAC into an MP4.
-struct Encoder {
-    writer: IMFSinkWriter,
-    video: u32,
+pub(super) struct Encoder {
+    pub(super) writer: IMFSinkWriter,
+    pub(super) video: u32,
     /// None when the recording has no sound.
-    audio: Option<u32>,
+    pub(super) audio: Option<u32>,
     _manager: IMFDXGIDeviceManager,
 }
 
 impl Encoder {
-    unsafe fn new(device: &ID3D11Device, path: &std::path::Path, w: u32, h: u32, sound: bool) -> Result<Self> {
+    /// An MP4 writer: H.264 at `fps` (numerator, denominator) from NV12 textures of `device`, and
+    /// AAC from 16-bit PCM at `sound` (rate, channels) when there is sound.
+    pub(super) unsafe fn new(device: &ID3D11Device, path: &std::path::Path, w: u32, h: u32, fps: (u32, u32), sound: Option<(u32, u32)>) -> Result<Self> {
         unsafe {
             let (mut token, mut manager) = (0u32, None);
             MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
@@ -621,14 +623,14 @@ impl Encoder {
             let writer = MFCreateSinkWriterFromURL(&HSTRING::from(path), None, &attributes)?;
 
             // About 0.2 bits per pixel per frame: 25 Mbps at 1080p60, sharp enough for UI and games.
-            let bitrate = ((w as f64 * h as f64 * FPS as f64 * 0.2) as u32).clamp(4_000_000, 120_000_000);
+            let bitrate = ((w as f64 * h as f64 * fps.0 as f64 / fps.1.max(1) as f64 * 0.2) as u32).clamp(4_000_000, 120_000_000);
             let video_type = |subtype: &windows::core::GUID| -> Result<IMFMediaType> {
                 let t = MFCreateMediaType()?;
                 t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
                 t.SetGUID(&MF_MT_SUBTYPE, subtype)?;
                 t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
                 t.SetUINT64(&MF_MT_FRAME_SIZE, ((w as u64) << 32) | h as u64)?;
-                t.SetUINT64(&MF_MT_FRAME_RATE, ((FPS as u64) << 32) | 1)?;
+                t.SetUINT64(&MF_MT_FRAME_RATE, ((fps.0 as u64) << 32) | fps.1 as u64)?;
                 t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, (1u64 << 32) | 1)?;
                 t.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32)?;
                 t.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32)?;
@@ -642,22 +644,22 @@ impl Encoder {
             let video = writer.AddStream(&out)?;
             writer.SetInputMediaType(video, &video_type(&MFVideoFormat_NV12)?, None)?;
 
-            let audio = if sound {
+            let audio = if let Some((rate, channels)) = sound {
                 let audio_type = |subtype: &windows::core::GUID| -> Result<IMFMediaType> {
                     let t = MFCreateMediaType()?;
                     t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
                     t.SetGUID(&MF_MT_SUBTYPE, subtype)?;
                     t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
-                    t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, audio::RATE)?;
-                    t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, audio::CHANNELS)?;
+                    t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, rate)?;
+                    t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, channels)?;
                     Ok(t)
                 };
                 let out = audio_type(&MFAudioFormat_AAC)?;
                 out.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24_000)?; // 192 kbps
                 let audio = writer.AddStream(&out)?;
                 let input = audio_type(&MFAudioFormat_PCM)?;
-                input.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, audio::CHANNELS * 2)?;
-                input.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, audio::RATE * audio::CHANNELS * 2)?;
+                input.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, channels * 2)?;
+                input.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, rate * channels * 2)?;
                 writer.SetInputMediaType(audio, &input, None)?;
                 Some(audio)
             } else {

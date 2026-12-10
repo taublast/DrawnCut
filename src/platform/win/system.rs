@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW};
 use windows::Win32::UI::Shell::{
-    FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+    Common::COMDLG_FILTERSPEC, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
 };
 use windows::core::{HSTRING, w};
 
@@ -18,15 +18,33 @@ pub fn settings_file() -> PathBuf {
 /// The system folder picker titled `title`, opened at `start`, on its own thread so the app keeps
 /// drawing. `done` gets the chosen folder, or None when the user cancelled.
 pub fn pick_folder(start: &Path, title: &str, done: impl FnOnce(Option<PathBuf>) + Send + 'static) {
+    pick(start, title, None, done);
+}
+
+/// The system file picker for videos, titled `title`, opened at `start`; `kind` names the filter
+/// ("Videos"). `done` gets the chosen file, or None when the user cancelled.
+pub fn pick_file(start: &Path, title: &str, kind: &str, done: impl FnOnce(Option<PathBuf>) + Send + 'static) {
+    pick(start, title, Some(kind.to_string()), done);
+}
+
+/// `kind`: None picks a folder, else a video file under that filter name.
+fn pick(start: &Path, title: &str, kind: Option<String>, done: impl FnOnce(Option<PathBuf>) + Send + 'static) {
     let start = start.to_path_buf();
     let title = HSTRING::from(title);
-    let owner = super::window::main_window().map(|h| h.0 as isize);
-    let _ = std::thread::Builder::new().name("folder picker".into()).spawn(move || {
+    let owner = super::window::main_window().filter(|&h| super::window::on_screen(h)).map(|h| h.0 as isize);
+    let _ = std::thread::Builder::new().name("file picker".into()).spawn(move || {
         let chosen = unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let chosen = (|| -> windows::core::Result<PathBuf> {
                 let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-                dialog.SetOptions(dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+                match &kind {
+                    None => dialog.SetOptions(dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?,
+                    Some(kind) => {
+                        dialog.SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST)?;
+                        let (name, spec) = (HSTRING::from(kind.as_str()), w!("*.mp4;*.m4v;*.mov;*.wmv;*.avi;*.mkv"));
+                        dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: windows::core::PCWSTR(name.as_ptr()), pszSpec: spec }])?;
+                    }
+                }
                 dialog.SetTitle(&title)?;
                 if let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(start.as_path()), None) {
                     let _ = dialog.SetFolder(&folder);

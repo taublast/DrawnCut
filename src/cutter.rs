@@ -1,0 +1,693 @@
+//! The cutter: a video in a window with its timeline. Two handles on the timeline (or I and O)
+//! choose the part to keep; Save cut writes it as a new file next to the original, encoded again
+//! so it starts and ends on the exact frames chosen. The original is never changed.
+
+use crate::app::{self, App, Event, Mode, post};
+use crate::i18n::{tr, trf};
+use crate::platform::{self, Frame, Player, VideoInfo};
+use drawnui::prelude::*;
+use drawnui::skia;
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+
+/// The cutter window's size, points.
+pub const SIZE: (f32, f32) = (960.0, 660.0);
+const PADDING: f32 = 16.0;
+const SPACING: f32 = 12.0;
+const ROW: f32 = 36.0;
+const TIMELINE: f32 = 64.0;
+/// The selection's frame and handles: amber, clear on any picture.
+const ACCENT: skia::Color = skia::Color::from_argb(255, 245, 184, 61);
+const ACCENT_HOVER: skia::Color = skia::Color::from_argb(255, 255, 210, 120);
+/// Pictures along the timeline, points high.
+const THUMB: f32 = 48.0;
+const SECOND: i64 = 10_000_000;
+
+#[derive(Default)]
+pub struct Cutter {
+    cut: Option<Cut>,
+    view: Handle<VideoView>,
+    timeline: Handle<Timeline>,
+    /// What the status line says: progress, the saved file, an error; empty = the key hints.
+    note: String,
+    saving: bool,
+    saved: Option<PathBuf>,
+}
+
+/// The video open in the cutter. Times in 100 ns units; `end` is the time after the last frame kept.
+struct Cut {
+    path: PathBuf,
+    info: VideoInfo,
+    player: Player,
+    position: i64,
+    start: i64,
+    end: i64,
+}
+
+impl Cut {
+    /// `t` on a frame's start, inside the video.
+    fn snap(&self, t: i64) -> i64 {
+        let f = self.info.frame.max(1);
+        ((t as f64 / f as f64).round() as i64 * f).clamp(0, self.last())
+    }
+
+    /// The last frame's start.
+    fn last(&self) -> i64 {
+        (self.info.duration - self.info.frame).max(0)
+    }
+}
+
+/// "01:05.32", with hours past an hour.
+pub fn time_text(t: i64) -> String {
+    let cs = t.max(0) / 100_000;
+    let s = cs / 100;
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}.{:02}", s / 3600, s / 60 % 60, s % 60, cs % 100)
+    } else {
+        format!("{:02}:{:02}.{:02}", s / 60, s % 60, cs % 100)
+    }
+}
+
+#[cfg(test)]
+impl Cutter {
+    /// The kept part's start and end, and one frame's duration.
+    pub fn kept(&self) -> (i64, i64, i64) {
+        self.cut.as_ref().map_or((0, 0, 1), |c| (c.start, c.end, c.info.frame))
+    }
+}
+
+// ---------------------------------------------------------------- what the events do
+
+/// The file picker for a video to cut, at the recordings folder.
+pub fn choose(app: &App) {
+    platform::pick_file(&app.settings.folder, tr("Choose a video to cut"), tr("Videos"), |p| post(Event::VideoChosen(p)));
+}
+
+/// Opens `path` in the cutter window, in place of the video open there.
+pub fn open(app: &mut App, cx: &mut Cx, path: &Path) {
+    if matches!(app.mode, Mode::Picking | Mode::Countdown | Mode::Recording | Mode::Saving) {
+        return;
+    }
+    let c = &mut app.cutter;
+    c.cut = None;
+    c.saved = None;
+    c.saving = false;
+    match Player::open(path, (1600, 900), || post(Event::CutFrame)) {
+        Ok((player, info)) => {
+            c.note.clear();
+            if let Some(mut view) = cx.get_mut(c.view) {
+                view.control_mut().show(player.slot());
+            }
+            player.seek(0);
+            c.cut = Some(Cut {
+                path: path.to_path_buf(),
+                info,
+                player,
+                position: 0,
+                start: 0,
+                end: info.duration,
+            });
+            let m = platform::monitor_at_cursor();
+            let height = (THUMB * m.scale).round() as u32;
+            // As many pictures as fill the timeline's width at the video's shape.
+            let width = THUMB * info.width as f32 / info.height.max(1) as f32;
+            let count = ((SIZE.0 - 2.0 * PADDING) / width.max(8.0)).ceil().clamp(1.0, 60.0) as i64;
+            let times = (0..count).map(|i| (2 * i + 1) * info.duration / (2 * count)).collect();
+            let path = path.to_path_buf();
+            platform::thumbnails(&path.clone(), times, height, move |frames| post(Event::Thumbs(path, frames)));
+        }
+        Err(e) => {
+            if let Some(mut view) = cx.get_mut(c.view) {
+                view.control_mut().clear();
+            }
+            c.note = trf("Could not open the video: {error}", &[("error", &e)]);
+        }
+    }
+    if let Some(mut t) = cx.get_mut(c.timeline) {
+        t.control_mut().thumbs.clear();
+    }
+    sync(app, cx);
+    if app.mode != Mode::Cutter {
+        app::show_cutter(app, cx);
+    }
+}
+
+/// The player has a new picture, or stopped.
+pub fn frame(app: &mut App, cx: &mut Cx) {
+    let c = &mut app.cutter;
+    let Some(cut) = &mut c.cut else { return };
+    // Only playing moves the position; a picture for a seek may come after newer seeks.
+    if cut.player.playing() {
+        cut.position = cut.player.shown();
+    }
+    if let Some(mut view) = cx.get_mut(c.view) {
+        view.mark(Dirty::DRAW);
+    }
+    sync(app, cx);
+}
+
+pub fn thumbs(app: &mut App, cx: &mut Cx, path: PathBuf, frames: Vec<Frame>) {
+    let c = &app.cutter;
+    if c.cut.as_ref().is_none_or(|cut| cut.path != path) {
+        return;
+    }
+    if let Some(mut t) = cx.get_mut(c.timeline) {
+        t.control_mut().thumbs = frames.iter().filter_map(image).collect();
+        t.mark(Dirty::DRAW);
+    }
+}
+
+pub fn progress(app: &mut App, done: f32) {
+    if app.cutter.saving {
+        app.cutter.note = trf("Saving… {percent}%", &[("percent", &((done * 100.0) as u32).to_string())]);
+    }
+}
+
+pub fn saved(app: &mut App, result: Result<PathBuf, String>) {
+    let c = &mut app.cutter;
+    c.saving = false;
+    match result {
+        Ok(path) => {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            c.note = trf("Saved as {name}", &[("name", &name)]);
+            c.saved = Some(path);
+        }
+        Err(e) => c.note = trf("Not saved: {error}", &[("error", &e)]),
+    }
+}
+
+/// Closes the cutter; a cut being saved still finishes.
+pub fn close(app: &mut App, cx: &mut Cx) {
+    let c = &mut app.cutter;
+    c.cut = None;
+    c.note.clear();
+    c.saved = None;
+    c.saving = false;
+    if let Some(mut view) = cx.get_mut(c.view) {
+        view.control_mut().clear();
+    }
+    if let Some(mut t) = cx.get_mut(c.timeline) {
+        t.control_mut().thumbs.clear();
+    }
+}
+
+fn seek(app: &mut App, cx: &mut Cx, t: i64) {
+    let Some(cut) = &mut app.cutter.cut else { return };
+    let t = cut.snap(t);
+    cut.position = t;
+    cut.player.seek(t);
+    sync(app, cx);
+}
+
+fn step(app: &mut App, cx: &mut Cx, frames: i64) {
+    let Some(cut) = &app.cutter.cut else { return };
+    if cut.player.playing() {
+        cut.player.pause();
+    }
+    let t = cut.position + frames * cut.info.frame;
+    seek(app, cx, t);
+}
+
+fn set_start(app: &mut App, cx: &mut Cx, t: i64) {
+    let Some(cut) = &mut app.cutter.cut else { return };
+    cut.start = cut.snap(t).min(cut.end - cut.info.frame).max(0);
+    let t = cut.start;
+    seek(app, cx, t);
+}
+
+/// `t` = the last frame kept.
+fn set_end(app: &mut App, cx: &mut Cx, t: i64) {
+    let Some(cut) = &mut app.cutter.cut else { return };
+    let last = cut.snap(t).max(cut.start);
+    cut.end = (last + cut.info.frame).min(cut.info.duration.max(cut.info.frame));
+    seek(app, cx, last);
+}
+
+fn toggle_play(app: &mut App, cx: &mut Cx) {
+    let Some(cut) = &mut app.cutter.cut else { return };
+    if cut.player.playing() {
+        cut.player.pause();
+    } else {
+        // At the end: play the kept part from its start.
+        if cut.position >= cut.last() {
+            cut.position = cut.start;
+            cut.player.seek(cut.start);
+        }
+        cut.player.play();
+    }
+    sync(app, cx);
+}
+
+/// Writes the kept part as "<name> cut.mp4" (or "cut 2", ...) next to the original.
+fn save(app: &mut App) {
+    let c = &mut app.cutter;
+    let Some(cut) = &c.cut else { return };
+    if c.saving {
+        return;
+    }
+    if cut.player.playing() {
+        cut.player.pause();
+    }
+    let stem = cut.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let folder = cut.path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let dst = (1..)
+        .map(|n| folder.join(if n == 1 { format!("{stem} cut.mp4") } else { format!("{stem} cut {n}.mp4") }))
+        .find(|p| !p.exists())
+        .unwrap();
+    let (src, start, end) = (cut.path.clone(), cut.start, cut.end);
+    c.saving = true;
+    c.saved = None;
+    c.note = trf("Saving… {percent}%", &[("percent", "0")]);
+    let _ = std::thread::Builder::new().name("cut".into()).spawn(move || {
+        let last = Cell::new(0u32);
+        let result = platform::cut_video(
+            &src,
+            &dst,
+            start,
+            end,
+            |done| {
+                let percent = (done * 100.0) as u32;
+                if percent != last.replace(percent) {
+                    post(Event::CutProgress(done));
+                }
+            },
+            &AtomicBool::new(false),
+        );
+        post(Event::CutSaved(result));
+    });
+}
+
+/// The cutter's keys; true when one was used.
+pub fn key(app: &mut App, cx: &mut Cx, e: &KeyEvent) -> bool {
+    act(app, cx, e.key, e.keyboard.modifiers.shift)
+}
+
+/// What a key does, also for the buttons that do the same; Shift steps a second.
+pub fn act(app: &mut App, cx: &mut Cx, key: &str, shift: bool) -> bool {
+    let big = if shift { 60 } else { 1 };
+    match key {
+        "Space" => toggle_play(app, cx),
+        "ArrowLeft" => step(app, cx, -big),
+        "ArrowRight" => step(app, cx, big),
+        "KeyI" => here(app, cx, true),
+        "KeyO" => here(app, cx, false),
+        "Home" => {
+            let t = app.cutter.cut.as_ref().map_or(0, |c| c.start);
+            seek(app, cx, t);
+        }
+        "End" => {
+            let t = app.cutter.cut.as_ref().map_or(0, |c| c.end - c.info.frame);
+            seek(app, cx, t);
+        }
+        "Escape" => {
+            close(app, cx);
+            app::dismiss(app);
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// The start or the end of the kept part at the frame shown.
+fn here(app: &mut App, cx: &mut Cx, start: bool) {
+    let Some(cut) = &app.cutter.cut else { return };
+    if cut.player.playing() {
+        cut.player.pause();
+    }
+    let t = cut.position;
+    if start {
+        set_start(app, cx, t);
+    } else {
+        set_end(app, cx, t);
+    }
+}
+
+/// The timeline shows the state.
+fn sync(app: &mut App, cx: &mut Cx) {
+    let c = &app.cutter;
+    if let Some(mut t) = cx.get_mut(c.timeline) {
+        match &c.cut {
+            Some(cut) => {
+                let t = t.control_mut();
+                t.duration = cut.info.duration;
+                t.frame = cut.info.frame;
+                t.start = cut.start;
+                t.end = cut.end;
+                t.position = cut.position;
+            }
+            None => t.control_mut().duration = 0,
+        }
+        t.mark(Dirty::DRAW);
+    }
+}
+
+fn image(f: &Frame) -> Option<skia::Image> {
+    let info = skia::ImageInfo::new((f.width, f.height), skia::ColorType::BGRA8888, skia::AlphaType::Opaque, None);
+    skia::images::raster_from_data(&info, skia::Data::new_copy(&f.bgra), f.width as usize * 4)
+}
+
+// ---------------------------------------------------------------- the face
+
+const PLAY: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z" fill="#000"/></svg>"##;
+const PAUSE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1" fill="#000"/><rect x="14" y="4" width="4" height="16" rx="1" fill="#000"/></svg>"##;
+
+fn playing(app: &App) -> bool {
+    app.cutter.cut.as_ref().is_some_and(|c| c.player.playing())
+}
+
+pub fn face(app: &mut App) -> Build<SkiaLayout> {
+    let video = SIZE.1 - 2.0 * PADDING - 2.0 * ROW - TIMELINE - 3.0 * SPACING;
+    SkiaStack::new()
+        .fill()
+        .padding(PADDING)
+        .spacing(SPACING)
+        .background_color(app::SURFACE)
+        .observe(|me, app: &App| me.set_is_visible(app.mode == Mode::Cutter))
+        .children((
+            SkiaShape::new()
+                .fill_x()
+                .height_request(video)
+                .corner_radius(8)
+                .background_color(Color::BLACK)
+                .accessibility_role(Aria::IMG)
+                .accessibility_label(tr("Preview"))
+                .children(Build::new(VideoView::default()).fill().assign(&mut app.cutter.view)),
+            // Play, where it is, what is kept.
+            SkiaRow::new().fill_x().height_request(ROW).spacing(10).children((
+                app::icon_button(
+                    SkiaLayer::new().width_request(16).height_request(16).center().children((
+                        SkiaSvg::from_string(PLAY).fill().tint_color(app::TEXT).observe(|me, app: &App| me.set_is_visible(!playing(app))),
+                        SkiaSvg::from_string(PAUSE).fill().tint_color(app::TEXT).observe(|me, app: &App| me.set_is_visible(playing(app))),
+                    )),
+                    tr("Play or pause"),
+                    |_| post(Event::CutKey("Space")),
+                )
+                .observe(|me, app: &App| me.set_accessibility_label(if playing(app) { tr("Pause") } else { tr("Play") })),
+                SkiaLabel::new("")
+                    .font_size(14)
+                    .text_color(app::TEXT)
+                    .vertical_options(LayoutOptions::Center)
+                    .observe(|me, app: &App| {
+                        me.set_text(app.cutter.cut.as_ref().map_or(String::new(), |c| {
+                            format!("{} / {}", time_text(c.position), time_text(c.info.duration))
+                        }))
+                    }),
+                SkiaLabel::new("")
+                    .font_size(13)
+                    .text_color(app::MUTED)
+                    .fill_x()
+                    .horizontal_text_alignment(TextAlignment::End)
+                    .vertical_options(LayoutOptions::Center)
+                    .observe(|me, app: &App| {
+                        me.set_text(app.cutter.cut.as_ref().map_or(String::new(), |c| {
+                            let (start, end, length) = (time_text(c.start), time_text(c.end), time_text(c.end - c.start));
+                            trf("Start {start} · End {end} · Length {length}", &[("start", &start), ("end", &end), ("length", &length)])
+                        }))
+                    }),
+            )),
+            Build::new(Timeline::default()).fill_x().height_request(TIMELINE).assign(&mut app.cutter.timeline),
+            // Open, mark, what happens, save.
+            SkiaRow::new().fill_x().height_request(ROW).spacing(8).children((
+                app::text_button(tr("Open video…"), tr("Open another video"), |app| choose(app)),
+                app::text_button(tr("Start here"), tr("Start the cut at this frame (I)"), |_| post(Event::CutKey("KeyI"))),
+                app::text_button(tr("End here"), tr("End the cut at this frame (O)"), |_| post(Event::CutKey("KeyO"))),
+                SkiaLabel::new("")
+                    .font_size(12)
+                    .text_color(app::MUTED)
+                    .fill_x()
+                    .max_lines(2)
+                    .system_font_fallback(true)
+                    .horizontal_text_alignment(TextAlignment::Center)
+                    .vertical_options(LayoutOptions::Center)
+                    .accessibility_live(Aria::LIVE_POLITE)
+                    .observe(|me, app: &App| {
+                        me.set_text(if app.cutter.note.is_empty() {
+                            tr("Space plays · ← → step a frame · I start · O end").to_string()
+                        } else {
+                            app.cutter.note.clone()
+                        })
+                    }),
+                app::text_button(tr("Show in folder"), tr("Show the cut in its folder"), |app| {
+                    if let Some(p) = &app.cutter.saved {
+                        platform::reveal(p);
+                    }
+                })
+                .observe(|me, app: &App| me.set_is_visible(app.cutter.saved.is_some())),
+                SkiaShape::new()
+                    .corner_radius(6)
+                    .background_color(app::CHOSEN)
+                    .padding((14, 6))
+                    .vertical_options(LayoutOptions::Center)
+                    .accessibility_role(Aria::BUTTON)
+                    .accessibility_label(tr("Save cut"))
+                    .accessibility_hint(tr("Saves the kept part as a new video next to the original"))
+                    .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { app::CHOSEN_HOVER } else { app::CHOSEN }))
+                    .on_tapped(|_me, app: &mut App, _cx| save(app))
+                    .observe(|me, app: &App| {
+                        let ready = app.cutter.cut.is_some() && !app.cutter.saving;
+                        me.set_opacity(if ready { 1.0 } else { 0.5 });
+                    })
+                    .children(SkiaLabel::new(tr("Save cut")).font_size(13).text_color(Color::WHITE)),
+            )),
+        ))
+}
+
+// ---------------------------------------------------------------- the preview
+
+/// The newest picture of the player, fitted into the control.
+#[derive(Default)]
+pub struct VideoView {
+    slot: Option<Arc<Mutex<Option<Frame>>>>,
+    image: RefCell<Option<skia::Image>>,
+}
+
+impl VideoView {
+    fn show(&mut self, slot: Arc<Mutex<Option<Frame>>>) {
+        self.slot = Some(slot);
+        self.image.replace(None);
+    }
+
+    fn clear(&mut self) {
+        self.slot = None;
+        self.image.replace(None);
+    }
+}
+
+impl Control for VideoView {
+    fn measure(&mut self, _cx: &mut LayoutCx, width: f32, height: f32) -> Size {
+        Size::new(width, height)
+    }
+
+    fn paint(&self, cx: &mut PaintCx) {
+        if let Some(frame) = self.slot.as_ref().and_then(|s| s.lock().unwrap().take()) {
+            self.image.replace(image(&frame));
+        }
+        let image = self.image.borrow();
+        let Some(image) = image.as_ref() else { return };
+        let r = cx.rect;
+        let k = (r.width() / image.width() as f32).min(r.height() / image.height() as f32);
+        let (w, h) = (image.width() as f32 * k, image.height() as f32 * k);
+        let dst = skia::Rect::from_xywh(r.left + (r.width() - w) / 2.0, r.top + (r.height() - h) / 2.0, w, h);
+        let sampling = skia::SamplingOptions::new(skia::FilterMode::Linear, skia::MipmapMode::None);
+        cx.canvas.draw_image_rect_with_sampling_options(image, None, dst, sampling, &skia::Paint::default());
+    }
+}
+
+// ---------------------------------------------------------------- the timeline
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Grip {
+    Start,
+    End,
+    Head,
+}
+
+/// Pictures along the video, the kept part framed between two handles, the frame shown as a line.
+/// Drag a handle to move the start or the end, click or drag elsewhere to move through the video.
+#[derive(Default)]
+pub struct Timeline {
+    duration: i64,
+    frame: i64,
+    start: i64,
+    end: i64,
+    position: i64,
+    thumbs: Vec<skia::Image>,
+    /// The size last painted, pixels, and pixels per point: gestures come in the same space.
+    size: Cell<(f32, f32, f32)>,
+    drag: Option<Grip>,
+    hover: Option<Grip>,
+}
+
+impl Timeline {
+    /// The handle's width and the track's left and right, pixels.
+    fn track(&self) -> (f32, f32, f32) {
+        let (w, _, s) = self.size.get();
+        let grip = 12.0 * s;
+        (grip, grip, (w - grip).max(grip + 1.0))
+    }
+
+    fn x(&self, t: i64) -> f32 {
+        let (_, x0, x1) = self.track();
+        x0 + (x1 - x0) * (t as f64 / self.duration.max(1) as f64) as f32
+    }
+
+    fn time(&self, x: f32) -> i64 {
+        let (_, x0, x1) = self.track();
+        (((x - x0) / (x1 - x0)).clamp(0.0, 1.0) as f64 * self.duration as f64) as i64
+    }
+
+    fn grip_at(&self, x: f32) -> Grip {
+        let (grip, _, _) = self.track();
+        let (xs, xe) = (self.x(self.start), self.x(self.end));
+        if x >= xs - grip * 1.5 && x <= xs + grip * 0.5 {
+            Grip::Start
+        } else if x >= xe - grip * 0.5 && x <= xe + grip * 1.5 {
+            Grip::End
+        } else {
+            Grip::Head
+        }
+    }
+}
+
+impl Control for Timeline {
+    fn measure(&mut self, _cx: &mut LayoutCx, width: f32, height: f32) -> Size {
+        Size::new(width, height)
+    }
+
+    fn receives_hover(&self) -> bool {
+        true
+    }
+
+    fn cursor(&self, local: skia::Point) -> Option<Cursor> {
+        if self.duration == 0 {
+            return None;
+        }
+        Some(match self.grip_at(local.x) {
+            Grip::Head => Cursor::Pointer,
+            _ => Cursor::ResizeLeftRight,
+        })
+    }
+
+    fn accessibility_role(&self) -> Option<&'static str> {
+        Some(Aria::SLIDER)
+    }
+
+    fn accessibility_label(&self) -> Option<std::borrow::Cow<'_, str>> {
+        Some(tr("Timeline").into())
+    }
+
+    fn accessibility_value(&self) -> Option<drawnui::AccessibilityValue> {
+        (self.duration > 0).then(|| drawnui::AccessibilityValue {
+            now: self.position as f64 / SECOND as f64,
+            min: 0.0,
+            max: self.duration as f64 / SECOND as f64,
+            step: self.frame as f64 / SECOND as f64,
+            text: time_text(self.position),
+        })
+    }
+
+    fn paint(&self, cx: &mut PaintCx) {
+        let r = cx.rect;
+        self.size.set((r.width(), r.height(), cx.scale));
+        let canvas = cx.canvas;
+        let s = cx.scale;
+        let (grip, x0, x1) = self.track();
+        let (top, bottom) = (r.top + 6.0 * s, r.bottom - 6.0 * s);
+        let track = skia::Rect::new(r.left + x0, top, r.left + x1, bottom);
+        let mut paint = skia::Paint::default();
+        paint.set_anti_alias(true);
+        paint.set_color(skia::Color::from_argb(255, 18, 20, 25));
+        canvas.draw_round_rect(track, 4.0 * s, 4.0 * s, &paint);
+        if self.duration == 0 {
+            return;
+        }
+        // The pictures, each cut to its slot's shape.
+        if !self.thumbs.is_empty() {
+            canvas.save();
+            canvas.clip_rrect(skia::RRect::new_rect_xy(track, 4.0 * s, 4.0 * s), None, true);
+            let slot = track.width() / self.thumbs.len() as f32;
+            for (i, image) in self.thumbs.iter().enumerate() {
+                let dst = skia::Rect::from_xywh(track.left + i as f32 * slot, track.top, slot + 1.0, track.height());
+                let (iw, ih) = (image.width() as f32, image.height() as f32);
+                let k = (dst.width() / iw).max(dst.height() / ih);
+                let (cw, ch) = (dst.width() / k, dst.height() / k);
+                let src = skia::Rect::from_xywh((iw - cw) / 2.0, (ih - ch) / 2.0, cw, ch);
+                canvas.draw_image_rect(image, Some((&src, skia::canvas::SrcRectConstraint::Fast)), dst, &skia::Paint::default());
+            }
+            canvas.restore();
+        }
+        let (xs, xe) = (r.left + self.x(self.start), r.left + self.x(self.end));
+        // What is left out, dimmed.
+        paint.set_color(skia::Color::from_argb(165, 0, 0, 0));
+        canvas.draw_rect(skia::Rect::new(track.left, top, xs, bottom), &paint);
+        canvas.draw_rect(skia::Rect::new(xe, top, track.right, bottom), &paint);
+        // The kept part's frame and its two handles.
+        let color = |g: Grip| if self.hover == Some(g) || self.drag == Some(g) { ACCENT_HOVER } else { ACCENT };
+        paint.set_style(skia::PaintStyle::Stroke);
+        paint.set_stroke_width(2.0 * s);
+        paint.set_color(ACCENT);
+        canvas.draw_rect(skia::Rect::new(xs, top + s, xe, bottom - s), &paint);
+        paint.set_style(skia::PaintStyle::Fill);
+        for (g, rect) in [
+            (Grip::Start, skia::Rect::new(xs - grip, top, xs, bottom)),
+            (Grip::End, skia::Rect::new(xe, top, xe + grip, bottom)),
+        ] {
+            paint.set_color(color(g));
+            canvas.draw_round_rect(rect, 3.0 * s, 3.0 * s, &paint);
+            paint.set_color(skia::Color::from_argb(160, 40, 30, 10));
+            let cx_ = rect.center_x();
+            canvas.draw_round_rect(skia::Rect::new(cx_ - 1.0 * s, rect.center_y() - 8.0 * s, cx_ + 1.0 * s, rect.center_y() + 8.0 * s), s, s, &paint);
+        }
+        // The frame shown.
+        let xp = r.left + self.x(self.position + self.frame / 2);
+        paint.set_color(skia::Color::WHITE);
+        canvas.draw_rect(skia::Rect::new(xp - s, r.top + 2.0 * s, xp + s, r.bottom - 2.0 * s), &paint);
+        canvas.draw_circle((xp, r.top + 4.0 * s), 4.0 * s, &paint);
+    }
+
+    fn on_gesture(&mut self, cx: &mut GestureCx, g: &Gesture) -> Handled {
+        if self.duration == 0 {
+            return Handled::No;
+        }
+        let x = cx.point.x;
+        match g.kind {
+            GestureKind::Pointer | GestureKind::PointerEnter => {
+                let hover = Some(self.grip_at(x)).filter(|g| *g != Grip::Head);
+                if hover != self.hover {
+                    self.hover = hover;
+                    cx.invalidate(Dirty::DRAW);
+                }
+                return Handled::No;
+            }
+            GestureKind::Down => self.drag = Some(self.grip_at(x)),
+            GestureKind::Panning => {}
+            GestureKind::Up => {
+                self.drag = None;
+                cx.invalidate(Dirty::DRAW);
+                return Handled::Yes;
+            }
+            _ => return Handled::No,
+        }
+        let t = self.time(x);
+        match self.drag {
+            Some(Grip::Start) => cx.cx().postpone_before_draw(move |app: &mut App, cx| set_start(app, cx, t)),
+            // The end handle sits after the last frame kept.
+            Some(Grip::End) => {
+                let last = t - self.frame / 2;
+                cx.cx().postpone_before_draw(move |app: &mut App, cx| set_end(app, cx, last))
+            }
+            _ => cx.cx().postpone_before_draw(move |app: &mut App, cx| {
+                if let Some(c) = &app.cutter.cut
+                    && c.player.playing()
+                {
+                    c.player.pause();
+                }
+                seek(app, cx, t - app.cutter.cut.as_ref().map_or(0, |c| c.info.frame / 2));
+            }),
+        }
+        cx.invalidate(Dirty::DRAW);
+        Handled::Yes
+    }
+}

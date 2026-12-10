@@ -2,6 +2,7 @@
 //! monitor, the recording bar beside the area, the Settings and About panels. Platform-neutral; the
 //! OS work goes through `platform`.
 
+use crate::cutter;
 use crate::picker::Picker;
 use crate::platform::{self, Monitor, RecordOptions, Recorder, WindowMode};
 use crate::selection::{self, RectI};
@@ -10,14 +11,14 @@ use crate::settings::{self, Settings};
 use crate::tray;
 use drawnui::prelude::*;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 pub const TITLE: &str = "DrawnRecorder";
 
 // Palette: dark surface, light text, the record red.
-const SURFACE: Color = Color::from_rgb(28, 31, 38);
-const TEXT: Color = Color::from_rgb(236, 238, 242);
-const MUTED: Color = Color::from_rgb(154, 161, 173);
+pub(crate) const SURFACE: Color = Color::from_rgb(28, 31, 38);
+pub(crate) const TEXT: Color = Color::from_rgb(236, 238, 242);
+pub(crate) const MUTED: Color = Color::from_rgb(154, 161, 173);
 const RED: Color = Color::from_rgb(229, 72, 77);
 const CHIP: Color = Color::from_argb(20, 255, 255, 255);
 const CHIP_HOVER: Color = Color::from_argb(46, 255, 255, 255);
@@ -25,8 +26,8 @@ const ROW: Color = Color::from_argb(0, 255, 255, 255);
 const ROW_HOVER: Color = Color::from_argb(14, 255, 255, 255);
 const LINK: Color = Color::from_rgb(120, 170, 255);
 /// A chosen option: the checkboxes' blue.
-const CHOSEN: Color = Color::from_rgb(64, 120, 230);
-const CHOSEN_HOVER: Color = Color::from_rgb(88, 140, 240);
+pub(crate) const CHOSEN: Color = Color::from_rgb(64, 120, 230);
+pub(crate) const CHOSEN_HOVER: Color = Color::from_rgb(88, 140, 240);
 const FRAME_RECORDING: (u8, u8, u8) = (229, 72, 77);
 const FRAME_WAITING: (u8, u8, u8) = (140, 146, 158);
 
@@ -50,6 +51,8 @@ pub enum Mode {
     Failed,
     Settings,
     About,
+    /// The cutter window: a video and its timeline.
+    Cutter,
 }
 
 /// What reaches the app from the tray, the hotkey and the recording thread.
@@ -66,15 +69,29 @@ pub enum Event {
     About,
     Exit,
     Finished(Result<PathBuf, String>),
+    /// The tray's "Cut a video…": the file picker opens.
+    CutVideo,
+    /// The file picker closed: the video chosen, None when cancelled.
+    VideoChosen(Option<PathBuf>),
+    /// Opens this video in the cutter (the bar's Cut).
+    Cut(PathBuf),
+    /// The cutter's player has a new picture or stopped.
+    CutFrame,
+    /// A cutter button doing what its key does ("Space", "KeyI").
+    CutKey(&'static str),
+    /// The timeline's pictures of this video are ready.
+    Thumbs(PathBuf, Vec<platform::Frame>),
+    CutProgress(f32),
+    CutSaved(Result<PathBuf, String>),
 }
 
 static INBOX: Mutex<Vec<Event>> = Mutex::new(Vec::new());
-static WAKE: OnceLock<(Waker, ControlId)> = OnceLock::new();
+static WAKE: Mutex<Option<(Waker, ControlId)>> = Mutex::new(None);
 
 /// From any thread: queues the event and wakes the UI thread.
 pub fn post(event: Event) {
     INBOX.lock().unwrap().push(event);
-    if let Some((waker, mailbox)) = WAKE.get() {
+    if let Some((waker, mailbox)) = &*WAKE.lock().unwrap() {
         waker.invalidate(*mailbox, Dirty::APPLY);
     }
 }
@@ -115,6 +132,7 @@ pub struct App {
     /// The Language row's chip, where its menu opens.
     language_chip: Handle<SkiaShape>,
     popup: Option<PopupId>,
+    pub cutter: cutter::Cutter,
 }
 
 fn handle(app: &mut App, cx: &mut Cx, event: Event) {
@@ -131,6 +149,10 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
             Mode::Saving => {}
             // The bar waits for the next take: the hotkey records the same area again.
             Mode::Saved => record_area(app, cx),
+            Mode::Cutter => {
+                cutter::close(app, cx);
+                begin_pick(app, cx);
+            }
             _ => begin_pick(app, cx),
         },
         Event::OpenFolder => {
@@ -150,6 +172,10 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
         }
         Event::CloseAsked => match app.mode {
             Mode::About | Mode::Settings => dismiss(app),
+            Mode::Cutter => {
+                cutter::close(app, cx);
+                dismiss(app);
+            }
             Mode::Picking => cancel_pick(app, cx),
             _ => {}
         },
@@ -162,6 +188,19 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
             cx.close_app();
         }
         Event::Finished(result) => finished(app, cx, result),
+        Event::CutVideo if !busy(app) => cutter::choose(app),
+        Event::CutVideo => {}
+        Event::VideoChosen(Some(path)) | Event::Cut(path) => cutter::open(app, cx, &path),
+        Event::VideoChosen(None) => {}
+        Event::CutFrame => cutter::frame(app, cx),
+        Event::CutKey(key) => {
+            if app.mode == Mode::Cutter {
+                cutter::act(app, cx, key, false);
+            }
+        }
+        Event::Thumbs(path, frames) => cutter::thumbs(app, cx, path, frames),
+        Event::CutProgress(done) => cutter::progress(app, done),
+        Event::CutSaved(result) => cutter::saved(app, result),
     }
 }
 
@@ -389,7 +428,7 @@ fn finished(app: &mut App, cx: &mut Cx, result: Result<PathBuf, String>) {
     });
 }
 
-fn dismiss(app: &mut App) {
+pub(crate) fn dismiss(app: &mut App) {
     platform::hide_area_frame();
     app.capturing = false;
     app.settings_error.clear();
@@ -397,10 +436,34 @@ fn dismiss(app: &mut App) {
     platform::park_window();
 }
 
+/// A take is under way: nothing else may take the window.
+fn busy(app: &App) -> bool {
+    matches!(app.mode, Mode::Picking | Mode::Countdown | Mode::Recording | Mode::Saving)
+}
+
+/// The cutter window, centered on the monitor under the mouse.
+pub(crate) fn show_cutter(app: &mut App, cx: &mut Cx) {
+    platform::hide_area_frame();
+    let m = platform::monitor_at_cursor();
+    let size = cutter::SIZE;
+    let (w, h) = ((size.0 * m.scale).round() as i32, (size.1 * m.scale).round() as i32);
+    app.monitor = Some(m);
+    app.mode = Mode::Cutter;
+    show(
+        app,
+        cx,
+        RectI::new(m.rect.x + (m.rect.w - w) / 2, m.rect.y + (m.rect.h - h) / 2, w, h),
+        WindowMode::Window(tr("Cut video")),
+    );
+}
+
 /// Settings or About, centered on the monitor under the mouse; never over a recording.
 fn show_panel(app: &mut App, cx: &mut Cx, mode: Mode, size: (f32, f32)) {
-    if matches!(app.mode, Mode::Picking | Mode::Countdown | Mode::Recording | Mode::Saving) {
+    if busy(app) {
         return;
+    }
+    if app.mode == Mode::Cutter {
+        cutter::close(app, cx);
     }
     let m = platform::monitor_at_cursor();
     let (w, h) = ((size.0 * m.scale).round() as i32, (size.1 * m.scale).round() as i32);
@@ -431,7 +494,7 @@ fn build(app: &mut App) -> Build<SkiaLayout> {
 
 /// Everything with text in it, built in the current language.
 fn faces(app: &mut App) -> Build<SkiaLayout> {
-    SkiaLayer::new().fill().children((picker_face(app), bar_face(app), settings_face(app), about_face()))
+    SkiaLayer::new().fill().children((picker_face(app), bar_face(app), settings_face(app), about_face(), cutter::face(app)))
 }
 
 fn shown_in(modes: &'static [Mode]) -> impl Fn(&mut Mut<'_, SkiaLayout>, &App) + 'static {
@@ -556,6 +619,11 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                         platform::open_path(p);
                     }
                 }),
+                text_button(tr("Cut"), tr("Cut the recording"), |app| {
+                    if let Some(p) = &app.saved {
+                        post(Event::Cut(p.clone()));
+                    }
+                }),
                 text_button(tr("Show in folder"), tr("Show the recording in its folder"), |app| {
                     if let Some(p) = &app.saved {
                         platform::reveal(p);
@@ -583,8 +651,8 @@ fn bar_width() -> f32 {
     let chars = |t: &str| t.chars().count() as f32;
     let pill = |t: &str| chars(t) * 7.2 + 20.0;
     let note = chars(tr("Saved")).max(chars(tr("Cancelled"))) * 8.3;
-    // Padding, the two square buttons and the spacing between five items.
-    (116.0 + note + pill(tr("Play")) + pill(tr("Show in folder"))).max(BAR.0)
+    // Padding, the two square buttons and the spacing between six items.
+    (124.0 + note + pill(tr("Play")) + pill(tr("Cut")) + pill(tr("Show in folder"))).max(BAR.0)
 }
 
 fn bar_row(modes: &'static [Mode]) -> Build<SkiaLayout> {
@@ -596,7 +664,7 @@ fn cross() -> Build<SkiaLabel> {
 }
 
 /// A square button around an icon, lit under the mouse.
-fn icon_button<C: Control>(icon: Build<C>, label: &'static str, run: impl Fn(&mut App) + 'static) -> Build<SkiaShape> {
+pub(crate) fn icon_button<C: Control>(icon: Build<C>, label: &'static str, run: impl Fn(&mut App) + 'static) -> Build<SkiaShape> {
     SkiaShape::new()
         .width_request(32)
         .height_request(32)
@@ -612,7 +680,7 @@ fn icon_button<C: Control>(icon: Build<C>, label: &'static str, run: impl Fn(&mu
 }
 
 /// A pill with a word, lit under the mouse.
-fn text_button(text: &'static str, label: &'static str, run: impl Fn(&mut App) + 'static) -> Build<SkiaShape> {
+pub(crate) fn text_button(text: &'static str, label: &'static str, run: impl Fn(&mut App) + 'static) -> Build<SkiaShape> {
     SkiaShape::new()
         .corner_radius(6)
         .background_color(CHIP)
@@ -1072,6 +1140,9 @@ fn make_ui(app: App, font: Option<&[u8]>) -> Ui<App> {
             capture_hotkey(app, e);
             return true;
         }
+        if app.mode == Mode::Cutter {
+            return !e.handled && cutter::key(app, cx, e);
+        }
         // Escape the canvas used already (it closed the open language list) leaves the panel open.
         if e.key != "Escape" || e.handled {
             return false;
@@ -1106,7 +1177,7 @@ pub fn run() {
         app.settings = settings;
         let ui = make_ui(app, None);
         let mailbox = ControlId::from(ui.state.mailbox);
-        let _ = WAKE.set((ui.waker(), mailbox));
+        *WAKE.lock().unwrap() = Some((ui.waker(), mailbox));
         platform::on_panel_lost(|| post(Event::PanelLost));
         platform::on_close_asked(|| post(Event::CloseAsked));
         // Events that came before the mailbox existed.
@@ -1219,6 +1290,46 @@ mod tests {
                 h.save_png(&format!("{dir}/{lang}-{name}.png"));
             }
         }
+        i18n::set("en");
+    }
+
+    /// Opens DRAWNRECORDER_TEST_IN in the cutter, moves through it with the keys, sets the kept
+    /// part, and draws the window in English, German and Russian into DRAWNRECORDER_TEST_PNG.
+    /// Real decoder: `cargo test cutter_pictures -- --ignored`.
+    #[test]
+    #[ignore]
+    fn cutter_pictures() {
+        let dir = std::env::var("DRAWNRECORDER_TEST_PNG").unwrap_or_else(|_| ".".into());
+        let video = PathBuf::from(std::env::var("DRAWNRECORDER_TEST_IN").expect("DRAWNRECORDER_TEST_IN"));
+        let wait = |h: &mut Headless<App>, ms: f64| {
+            for _ in 0..(ms / 50.0) as u32 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                h.frame_after(50.0);
+            }
+        };
+        for lang in ["en", "de", "ru"] {
+            i18n::set(lang);
+            let mut h = host(Mode::Idle, cutter::SIZE, 1.25);
+            *WAKE.lock().unwrap() = Some((h.ui.waker(), ControlId::from(h.ui.state.mailbox)));
+            post(Event::Cut(video.clone()));
+            wait(&mut h, 2500.0);
+            assert_eq!(h.ui.state.mode, Mode::Cutter);
+            for _ in 0..30 {
+                h.press_key("ArrowRight");
+            }
+            h.press_key("KeyI");
+            h.press_key("End");
+            h.key_down("ArrowLeft", Modifiers { shift: true, ..Default::default() });
+            h.press_key("KeyO");
+            wait(&mut h, 600.0);
+            let (start, end, frame) = h.ui.state.cutter.kept();
+            assert_eq!(start / frame, 30, "I at frame 30");
+            assert!(end > start, "O after I");
+            h.hover(300.0, 560.0);
+            h.settle();
+            h.save_png(&format!("{dir}/{lang}-cutter.png"));
+        }
+        *WAKE.lock().unwrap() = None;
         i18n::set("en");
     }
 }
