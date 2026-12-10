@@ -14,12 +14,16 @@ path = "src/main.rs"
 [dependencies]
 # The UI engine; Skia comes with it (drawnui::skia). Never add skia-safe next to it.
 drawnui = "1.8"
-# Tray icon with its menu and the system-wide hotkey: both crates work on Windows and macOS.
-tray-icon = "0.28"
 # Settings: the language. Texts per language are JSON files in i18n/; sys-locale gives the system's.
 serde_json = "1"
-sys-locale = "0.3"
+
+# The desktop app. The browser build (wasm32-unknown-emscripten) is the trimmer alone: the page
+# plays, decodes and saves the video (web/trim.js), so none of these go there.
+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
+# Tray icon with its menu and the system-wide hotkey: both crates work on Windows and macOS.
+tray-icon = "0.28"
 global-hotkey = "0.11"
+sys-locale = "0.3"
 # Preview sound in the cutter: a stream fed with the decoded sound.
 drawnui-audio = { version = "0.1", default-features = false }
 

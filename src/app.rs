@@ -71,6 +71,9 @@ pub enum Event {
     Finished(Result<PathBuf, String>),
     /// The tray's "Trim video…": the file picker opens.
     CutVideo,
+    /// The browser could not open the file it was given.
+    #[cfg_attr(not(target_os = "emscripten"), allow(dead_code))]
+    CutError(String),
     /// The tray: the bar back on the last area recorded.
     LastArea,
     /// The file picker closed: the video chosen, None when cancelled.
@@ -203,6 +206,7 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
         Event::VideoChosen(Some(path)) | Event::Cut(path) => cutter::open(app, cx, &path),
         Event::VideoChosen(None) => {}
         Event::CutFrame => cutter::frame(app, cx),
+        Event::CutError(e) => cutter::failed(app, &e),
         Event::CutKey(key) => {
             if app.mode == Mode::Cutter {
                 cutter::act(app, cx, key, false);
@@ -1199,6 +1203,9 @@ fn make_ui(app: App, font: Option<&[u8]>) -> Ui<App> {
         }
         true
     });
+    // Arrows for the key hints: Open Sans has none, and the browser has no system fonts.
+    // A subset of Noto Sans Math (SIL Open Font License).
+    let ui = ui.font_fallback("Arrows", "assets/Arrows.ttf");
     match font {
         Some(bytes) => ui.font_bytes("Default", bytes),
         None => ui.font("Default", "assets/OpenSans-Regular.ttf"),
@@ -1220,6 +1227,11 @@ pub fn run() {
             app.settings_error = trf("{key} is used by another app: choose another hotkey", &[("key", &settings::shown(&settings.hotkey))]);
         }
         app.settings = settings;
+        // The browser page is the trimmer alone.
+        #[cfg(target_os = "emscripten")]
+        {
+            app.mode = Mode::Cutter;
+        }
         let ui = make_ui(app, None);
         let mailbox = ControlId::from(ui.state.mailbox);
         *WAKE.lock().unwrap() = Some((ui.waker(), mailbox));

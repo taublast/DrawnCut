@@ -1,5 +1,7 @@
 // Release builds are a plain Windows app with no console window; debug builds keep the console.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// The browser build is the trimmer alone: the recorder's parts stay unused there.
+#![cfg_attr(target_os = "emscripten", allow(dead_code))]
 
 mod app;
 mod cutter;
@@ -8,6 +10,7 @@ mod picker;
 mod platform;
 mod selection;
 mod settings;
+#[cfg_attr(target_os = "emscripten", path = "tray_web.rs")]
 mod tray;
 
 fn main() {

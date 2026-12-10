@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Trim video online, without uploading</title>
+    <meta name="description" content="Trim a video in your browser, frame exact. Nothing is uploaded: the video stays on your computer." />
+    <link rel="icon" href="favicon.ico" />
+    <style>
+      html, body { margin: 0; height: 100%; background: #16181d; overflow: hidden; }
+      canvas { width: 100vw; height: 100vh; height: 100dvh; display: block; touch-action: none; }
+    </style>
+  </head>
+  <body>
+    <canvas id="canvas"></canvas>
+    <script src="DrawnRecorder.js"></script>
+    <script src="drawnui_host.js"></script>
+    <script type="module">
+      import "./trim.js";
+      const started = await DrawnUi.start({ canvas: document.getElementById("canvas"), create: createDrawnUi });
+      Trim.attach(started);
+    </script>
+  </body>
+</html>

@@ -59,7 +59,11 @@ pub fn set(lang: &str) {
 
 /// The system's language when the app has it, else English.
 pub fn system() -> &'static str {
-    known(sys_locale::get_locale().as_deref().unwrap_or("en").split(['-', '_']).next().unwrap_or("en"))
+    #[cfg(not(target_os = "emscripten"))]
+    let locale = sys_locale::get_locale().unwrap_or_else(|| "en".into());
+    #[cfg(target_os = "emscripten")]
+    let locale = crate::platform::system_language();
+    known(locale.split(['-', '_']).next().unwrap_or("en"))
 }
 
 /// A language's own name ("Deutsch").

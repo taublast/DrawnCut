@@ -111,8 +111,13 @@ pub fn open(app: &mut App, cx: &mut Cx, path: &Path) {
     match Player::open(path, (1600, 900), || post(Event::CutFrame)) {
         Ok((player, info)) => {
             c.note.clear();
+            #[cfg(not(target_os = "emscripten"))]
             if let Some(mut view) = cx.get_mut(c.view) {
                 view.control_mut().show(player.slot());
+            }
+            #[cfg(target_os = "emscripten")]
+            if let Some(mut view) = cx.get_mut(c.view) {
+                view.control_mut().shown = true;
             }
             player.seek(0);
             c.cut = Some(Cut {
@@ -160,6 +165,11 @@ pub fn frame(app: &mut App, cx: &mut Cx) {
         view.mark(Dirty::DRAW);
     }
     sync(app, cx);
+}
+
+/// The video could not be opened.
+pub fn failed(app: &mut App, error: &str) {
+    app.cutter.note = trf("Could not open the video: {error}", &[("error", error)]);
 }
 
 pub fn thumbs(app: &mut App, cx: &mut Cx, path: PathBuf, frames: Vec<Frame>) {
@@ -289,6 +299,16 @@ fn save(app: &mut App) {
     if cut.player.playing() {
         cut.player.pause();
     }
+    // The browser: the page encodes it and hands it over as a download.
+    #[cfg(target_os = "emscripten")]
+    {
+        platform::save_trim(cut.start, cut.end);
+        c.saving = true;
+        c.saved = None;
+        c.note = trf("Saving… {percent}%", &[("percent", "0")]);
+        return;
+    }
+    #[allow(unreachable_code)]
     let stem = cut.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let folder = cut.path.parent().map(Path::to_path_buf).unwrap_or_default();
     let dst = (1..)
@@ -351,6 +371,8 @@ pub fn act(app: &mut App, cx: &mut Cx, key: &str, shift: bool) -> bool {
             let t = app.cutter.cut.as_ref().map_or(0, |c| c.end - c.info.frame);
             seek(app, cx, t);
         }
+        // The browser page is the trimmer: nothing to close.
+        #[cfg(not(target_os = "emscripten"))]
         "Escape" => app::close_cutter(app, cx),
         _ => return false,
     }
@@ -392,7 +414,9 @@ fn sync(app: &mut App, cx: &mut Cx) {
 }
 
 fn image(f: &Frame) -> Option<skia::Image> {
-    let info = skia::ImageInfo::new((f.width, f.height), skia::ColorType::BGRA8888, skia::AlphaType::Opaque, None);
+    // Windows decodes BGRA, the browser's canvas gives RGBA.
+    let color = if cfg!(target_os = "emscripten") { skia::ColorType::RGBA8888 } else { skia::ColorType::BGRA8888 };
+    let info = skia::ImageInfo::new((f.width, f.height), color, skia::AlphaType::Opaque, None);
     skia::images::raster_from_data(&info, skia::Data::new_copy(&f.bgra), f.width as usize * 4)
 }
 
@@ -422,7 +446,14 @@ pub fn face(app: &mut App) -> Build<SkiaLayout> {
                 .background_color(Color::BLACK)
                 .accessibility_role(Aria::IMG)
                 .accessibility_label(tr("Preview"))
-                .children(Build::new(VideoView::default()).fill().assign(&mut app.cutter.view)),
+                .children((
+                    Build::new(VideoView::default()).fill().assign(&mut app.cutter.view),
+                    SkiaLabel::new(tr("Drop a video here, or press Open video…"))
+                        .font_size(16)
+                        .text_color(app::MUTED)
+                        .center()
+                        .observe(|me, app: &App| me.set_is_visible(app.cutter.cut.is_none())),
+                )),
             // Play, where it is, what is kept.
             SkiaRow::new().row(1).fill_x().height_request(ROW).spacing(10).children((
                 app::icon_button(
@@ -471,6 +502,7 @@ pub fn face(app: &mut App) -> Build<SkiaLayout> {
                     .text_color(app::MUTED)
                     .fill_x()
                     .max_lines(2)
+                    .font_family_fallback("Arrows")
                     .system_font_fallback(true)
                     .horizontal_text_alignment(TextAlignment::Center)
                     .vertical_options(LayoutOptions::Center)
@@ -487,7 +519,7 @@ pub fn face(app: &mut App) -> Build<SkiaLayout> {
                         platform::reveal(p);
                     }
                 })
-                .observe(|me, app: &App| me.set_is_visible(app.cutter.saved.is_some())),
+                .observe(|me, app: &App| me.set_is_visible(app.cutter.saved.is_some() && cfg!(not(target_os = "emscripten")))),
                 SkiaShape::new()
                     .corner_radius(6)
                     .background_color(app::CHOSEN)
@@ -514,9 +546,13 @@ pub fn face(app: &mut App) -> Build<SkiaLayout> {
 pub struct VideoView {
     slot: Option<Arc<Mutex<Option<Frame>>>>,
     image: RefCell<Option<skia::Image>>,
+    /// The browser: a video is open, its texture is drawn.
+    #[cfg(target_os = "emscripten")]
+    shown: bool,
 }
 
 impl VideoView {
+    #[cfg_attr(target_os = "emscripten", allow(dead_code))]
     fn show(&mut self, slot: Arc<Mutex<Option<Frame>>>) {
         self.slot = Some(slot);
         self.image.replace(None);
@@ -525,6 +561,10 @@ impl VideoView {
     fn clear(&mut self) {
         self.slot = None;
         self.image.replace(None);
+        #[cfg(target_os = "emscripten")]
+        {
+            self.shown = false;
+        }
     }
 }
 
@@ -536,6 +576,18 @@ impl Control for VideoView {
     fn paint(&self, cx: &mut PaintCx) {
         if let Some(frame) = self.slot.as_ref().and_then(|s| s.lock().unwrap().take()) {
             self.image.replace(image(&frame));
+        }
+        // The browser: the `<video>`'s picture is a WebGL texture, drawn without a copy.
+        #[cfg(target_os = "emscripten")]
+        if let Some(t) = platform::texture().filter(|_| self.shown)
+            && let Some(gpu) = cx.gpu()
+        {
+            gpu.reset_gl_state();
+            // GL_RGBA8: the page uploads the picture as RGBA bytes.
+            let imported = unsafe {
+                gpu.import_gl_texture(t.id, drawnui::GlTarget::Texture2D, 0x8058, skia::ISize::new(t.width, t.height), skia::gpu::SurfaceOrigin::TopLeft, skia::ColorType::RGBA8888)
+            };
+            self.image.replace(imported);
         }
         let image = self.image.borrow();
         let Some(image) = image.as_ref() else { return };

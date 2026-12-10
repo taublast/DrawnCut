@@ -1,0 +1,13 @@
+//! The browser has no tray and no system-wide hotkey: the trimmer is the whole page.
+
+pub fn install(_hotkey: &str) {}
+
+pub fn show_texts() {}
+
+pub fn set_hotkey(_text: &str) -> Result<(), String> {
+    Ok(())
+}
+
+pub fn hotkey() -> Option<String> {
+    None
+}

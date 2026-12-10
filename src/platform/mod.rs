@@ -7,6 +7,10 @@
 mod win;
 #[cfg(windows)]
 pub use win::*;
+#[cfg(target_os = "emscripten")]
+mod web;
+#[cfg(target_os = "emscripten")]
+pub use web::*;
 
 use crate::selection::RectI;
 
