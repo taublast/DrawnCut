@@ -18,8 +18,18 @@ const PANEL: u32 = 0xFF252932;
 const EDGE: u32 = 0xFF3A3F4B;
 const HIGHLIGHT: u32 = 0xFF323844;
 const SELECTED: u32 = 0xFF1E3566;
-/// The bar key besides Alt alone.
+/// The bar key besides Alt alone (macOS: F10 only; Option alone is no key there).
 const MENU_KEY: &str = "F10";
+
+/// The shortcuts as this system writes them: macOS takes Cmd and shows the menu symbols.
+#[cfg(target_os = "macos")]
+const KEYS: [&str; 4] = ["⌘O", "⌘S", "⌘Z", "⌘⇧Z"];
+#[cfg(not(target_os = "macos"))]
+const KEYS: [&str; 4] = ["Ctrl+O", "Ctrl+S", "Ctrl+Z", "Ctrl+Y"];
+const OPEN_KEYS: &str = KEYS[0];
+const SAVE_KEYS: &str = KEYS[1];
+const UNDO_KEYS: &str = KEYS[2];
+const REDO_KEYS: &str = KEYS[3];
 
 /// Below this width (points) the bar shows the hamburger instead of the titles.
 pub const NARROW: f32 = 640.0;
@@ -137,18 +147,18 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
     match index {
         // The workflow: open, save, find the saved cut; close last.
         FILE_MENU => {
-            let mut file = vec![line(tr("Open video…"), "Ctrl+O", Action::OpenVideo), when(video && !c.saving, tr("Save cut"), "Ctrl+S", Action::Save)];
+            let mut file = vec![line(tr("Open video…"), OPEN_KEYS, Action::OpenVideo), when(video && !c.saving, tr("Save cut"), SAVE_KEYS, Action::Save)];
             #[cfg(not(target_os = "emscripten"))]
             {
-                file.push(when(c.saved.is_some(), tr("Show in folder"), "", Action::ShowInFolder));
+                file.push(when(c.saved.is_some(), crate::app::show_in_folder(), "", Action::ShowInFolder));
                 file.extend([Entry::Separator, line(tr("Close"), "Esc", Action::Close)]);
             }
             file
         }
         // Undo and Redo first, as every Edit menu; then the two edges of the kept part.
         EDIT_MENU => vec![
-            when(!c.undo.is_empty(), tr("Undo"), "Ctrl+Z", Action::Undo),
-            when(!c.redo.is_empty(), tr("Redo"), "Ctrl+Y", Action::Redo),
+            when(!c.undo.is_empty(), tr("Undo"), UNDO_KEYS, Action::Undo),
+            when(!c.redo.is_empty(), tr("Redo"), REDO_KEYS, Action::Redo),
             Entry::Separator,
             when(video, tr("Set start"), "I", Action::SetStart),
             when(video, tr("Set end"), "O", Action::SetEnd),
@@ -906,6 +916,8 @@ fn menu_line(text: &str, shortcut: &'static str, checked: Option<bool>, line: us
                 SkiaLabel::new(text).font_size(14).text_color(Color::new(TEXT)).max_lines(1).margin((0, 0, 56, 0)).vertical_options(LayoutOptions::Center).accessibility_role(Aria::PRESENTATION).into(),
                 SkiaLabel::new(right)
                     .font_size(if opens { 16 } else { 13 })
+                    // Symbols Open Sans lacks (←, ⌘): the system's fonts have them.
+                    .system_font_fallback(true)
                     .text_color(Color::new(MUTED))
                     .horizontal_options(LayoutOptions::End)
                     .vertical_options(LayoutOptions::Center)
@@ -1034,7 +1046,7 @@ pub fn key(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
         return false;
     }
     let m = event.keyboard.modifiers;
-    app.menu.alt_alone = alt && !m.ctrl && !m.shift && !m.meta;
+    app.menu.alt_alone = alt && !m.ctrl && !m.shift && !m.meta && !cfg!(target_os = "macos");
     if alt {
         return false;
     }

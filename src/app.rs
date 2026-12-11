@@ -755,7 +755,7 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                         post(Event::Cut(p.clone()));
                     }
                 }),
-                text_button(tr("Show in folder"), tr("Show the recording in its folder"), |app| {
+                text_button(show_in_folder(), tr("Show the recording in its folder"), |app| {
                     if let Some(p) = &app.saved {
                         platform::reveal(p);
                     }
@@ -783,7 +783,7 @@ fn bar_width() -> f32 {
     let pill = |t: &str| chars(t) * 7.2 + 20.0;
     let note = chars(tr("Saved")).max(chars(tr("Cancelled"))) * 8.3;
     // Padding, the two square buttons and the spacing between six items.
-    (124.0 + note + pill(tr("Play")) + pill(tr("Cut")) + pill(tr("Show in folder"))).max(BAR.0)
+    (124.0 + note + pill(tr("Play")) + pill(tr("Cut")) + pill(show_in_folder())).max(BAR.0)
 }
 
 fn bar_row(modes: &'static [Mode]) -> Build<SkiaLayout> {
@@ -1234,6 +1234,11 @@ impl Control for Placer {
     fn paint(&self, cx: &mut PaintCx) {
         platform::after_frame((cx.rect.width().round() as i32, cx.rect.height().round() as i32));
     }
+}
+
+/// "Show in folder" as this system says it (macOS: the Finder).
+pub(crate) fn show_in_folder() -> &'static str {
+    if cfg!(target_os = "macos") { tr("Show in Finder") } else { tr("Show in folder") }
 }
 
 /// Shows the window and makes sure a frame comes to place it.

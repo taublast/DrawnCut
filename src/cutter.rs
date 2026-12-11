@@ -649,7 +649,7 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                             app.cutter.note.clone()
                         })
                     }),
-                app::text_button(tr("Show in folder"), tr("Show the cut in its folder"), |app| {
+                app::text_button(app::show_in_folder(), tr("Show the cut in its folder"), |app| {
                     if let Some(p) = &app.cutter.saved {
                         platform::reveal(p);
                     }
