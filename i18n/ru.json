@@ -126,5 +126,6 @@
  "{key} is used by another app: choose another hotkey": "{key} уже занято другой программой: выберите другое сочетание",
  "{key} starts a recording, {key} again stops it. Settings in the tray menu.": "{key} начинает запись, ещё раз {key} — останавливает. Настройки — в меню значка на панели задач.",
  "{key}. Press to change it": "{key}. Нажмите, чтобы изменить",
- "{play} plays · {previous} {next} step a frame · I start · O end": "{play} — воспроизвести · {previous} {next} на кадр · I начало · O конец"
+ "{play} plays · {previous} {next} step a frame · I start · O end": "{play} — воспроизвести · {previous} {next} на кадр · I начало · O конец",
+ "MP4 or MOV. Cut it frame exact, save it as MP4.": "MP4 или MOV. Обрезка с точностью до кадра, сохранение в MP4."
 }

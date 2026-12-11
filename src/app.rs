@@ -1184,6 +1184,8 @@ fn panel_host(mode: Mode, size: (f32, f32), label: &'static str, content: Build<
         })
         .accessibility_modal(true)
         .accessibility_label(label)
+        // Clicks on the card never reach the trimmer under it.
+        .block_gestures_below(true)
         .children((
             // Over the trim window: what is under the card goes frosted.
             SkiaBackdrop::new()

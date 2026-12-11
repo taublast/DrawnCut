@@ -511,11 +511,28 @@ fn empty_state() -> Build<SkiaShape> {
                     .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { app::CHOSEN_HOVER } else { app::CHOSEN }))
                     .on_tapped(|_me, app: &mut App, _cx| choose(app))
                     .children(SkiaLabel::new(tr("Choose a video")).font_size(15).text_color(Color::WHITE)),
-                SkiaLabel::new(tr("MP4, MOV or WebM. Cut it frame exact, save it as MP4."))
+                // The desktop players read no WebM.
+                SkiaLabel::new(if cfg!(target_os = "emscripten") {
+                    tr("MP4, MOV or WebM. Cut it frame exact, save it as MP4.")
+                } else {
+                    tr("MP4 or MOV. Cut it frame exact, save it as MP4.")
+                })
                     .font_size(13)
                     .text_color(app::MUTED)
                     .horizontal_options(LayoutOptions::Center)
                     .margin((0, 6, 0, 0)),
+                // Why the last video did not open: the editor's note row is hidden without a video.
+                SkiaLabel::new("")
+                    .font_size(13)
+                    .text_color(Color::from_rgb(255, 140, 130))
+                    .max_lines(3)
+                    .horizontal_text_alignment(TextAlignment::Center)
+                    .horizontal_options(LayoutOptions::Center)
+                    .accessibility_live(Aria::LIVE_POLITE)
+                    .observe(|me, app: &App| {
+                        me.set_is_visible(!app.cutter.note.is_empty());
+                        me.set_text(app.cutter.note.clone());
+                    }),
             )),
         )
 }

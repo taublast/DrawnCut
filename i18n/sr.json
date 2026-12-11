@@ -126,5 +126,6 @@
  "{key} is used by another app: choose another hotkey": "{key} već koristi druga aplikacija: izaberi drugu prečicu",
  "{key} starts a recording, {key} again stops it. Settings in the tray menu.": "{key} pokreće snimanje, ponovo {key} ga zaustavlja. Podešavanja su u meniju ikonice na traci zadataka.",
  "{key}. Press to change it": "{key}. Pritisni da je promeniš",
- "{play} plays · {previous} {next} step a frame · I start · O end": "{play} pušta · {previous} {next} jedan kadar · I početak · O kraj"
+ "{play} plays · {previous} {next} step a frame · I start · O end": "{play} pušta · {previous} {next} jedan kadar · I početak · O kraj",
+ "MP4 or MOV. Cut it frame exact, save it as MP4.": "MP4 ili MOV. Sečenje tačno na kadar, čuvanje kao MP4."
 }

@@ -126,5 +126,6 @@
  "{key} is used by another app: choose another hotkey": "{key} ya lo usa otra aplicación: elige otro atajo",
  "{key} starts a recording, {key} again stops it. Settings in the tray menu.": "{key} empieza a grabar y {key} otra vez lo detiene. La configuración está en el menú del icono de la barra de tareas.",
  "{key}. Press to change it": "{key}. Pulsa para cambiarlo",
- "{play} plays · {previous} {next} step a frame · I start · O end": "{play} reproduce · {previous} {next} un fotograma · I inicio · O fin"
+ "{play} plays · {previous} {next} step a frame · I start · O end": "{play} reproduce · {previous} {next} un fotograma · I inicio · O fin",
+ "MP4 or MOV. Cut it frame exact, save it as MP4.": "MP4 o MOV. Corta al fotograma exacto y guarda en MP4."
 }
