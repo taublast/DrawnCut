@@ -114,17 +114,34 @@ fn title_text(index: usize) -> &'static str {
 
 /// The key of title `index`'s access letter ("KeyF").
 pub(crate) fn title_key(index: usize) -> String {
-    format!("Key{}", title_letter(index).1.to_ascii_uppercase())
+    format!("Key{}", letter_key(title_letter(index).1).unwrap_or('?'))
+}
+
+/// The key a letter sits on: Latin letters on their own, Russian ones where the Russian layout
+/// (ЙЦУКЕН) has them, so Alt + Ф opens Файл as on Windows.
+fn letter_key(c: char) -> Option<char> {
+    if c.is_ascii_alphabetic() {
+        return Some(c.to_ascii_uppercase());
+    }
+    const RU: &str = "ЙQЦWУEКRЕTНYГUШIЩOЗPФAЫSВDАFПGРHОJЛKДLЯZЧXСCМVИBТNЬM";
+    let upper = c.to_uppercase().next()?;
+    let mut pairs = RU.chars();
+    while let (Some(ru), Some(key)) = (pairs.next(), pairs.next()) {
+        if ru == upper {
+            return Some(key);
+        }
+    }
+    None
 }
 
 /// Where title `index`'s access letter sits in its text (a byte index) and the letter: the first
-/// ASCII letter no title before it took, so every language gets one letter per title.
+/// letter on a key no title before it took, so every language gets one letter per title.
 fn title_letter(index: usize) -> (usize, char) {
     let mut taken: Vec<char> = Vec::new();
     let mut found = (0, '?');
     for i in 0..=index {
-        found = title_text(i).char_indices().find(|(_, c)| c.is_ascii_alphabetic() && !taken.contains(&c.to_ascii_uppercase())).unwrap_or((0, '?'));
-        taken.push(found.1.to_ascii_uppercase());
+        found = title_text(i).char_indices().find(|(_, c)| letter_key(*c).is_some_and(|k| !taken.contains(&k))).unwrap_or((0, '?'));
+        taken.extend(letter_key(found.1));
     }
     found
 }
