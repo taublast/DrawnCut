@@ -33,7 +33,7 @@ const FRAME_WAITING: (u8, u8, u8) = (140, 146, 158);
 
 /// Recording bar and About panel sizes, points.
 const BAR: (f32, f32) = (340.0, 44.0);
-const PANEL: (f32, f32) = (420.0, 360.0);
+const PANEL: (f32, f32) = (420.0, 420.0);
 const SETTINGS_PANEL: (f32, f32) = (540.0, 600.0);
 /// The language menu's width, points.
 const LANGUAGE_MENU_WIDTH: f32 = 200.0;
@@ -913,19 +913,16 @@ fn about_face() -> Build<SkiaLayout> {
                     .accessibility_role(Aria::LINK)
                     .on_hovered(|me, _app: &mut App, _cx, on| me.set_text_color(if on { Color::from_rgb(160, 195, 255) } else { LINK }))
                     .on_tapped(|_me, _app: &mut App, cx| cx.open_url("https://github.com/taublast/DrawnCut.Releases/releases")),
-                SkiaStack::new().spacing(8).margin((0, 6, 0, 0)).children((
-                    SkiaLabel::new("Made by Nick Kovalsky").font_size(13).text_color(MUTED),
-                    SkiaShape::new()
-                        .corner_radius(6)
-                        .background_color(CHIP)
-                        .padding((12, 6))
-                        .accessibility_role(Aria::LINK)
-                        .accessibility_label(tr("Hire Nick Kovalsky"))
-                        .horizontal_options(LayoutOptions::Start)
-                        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { CHIP_HOVER } else { CHIP }))
-                        .on_tapped(|_me, _app: &mut App, cx| cx.open_url(HIRE_ME))
-                        .children(SkiaLabel::new("Hire Me").font_size(13).text_color(TEXT)),
-                )),
+                // Who builds apps like this one, styled as the lines above.
+                SkiaLabel::new(tr("Need an app?")).font_size(15).text_color(TEXT).fill_x().margin((0, 8, 0, 0)),
+                SkiaLabel::new(tr("Hire me to build cross-platform apps for desktop, mobile and web.")).font_size(13).text_color(MUTED).fill_x(),
+                SkiaLabel::new(tr("Contacts"))
+                    .font_size(13)
+                    .text_color(LINK)
+                    .accessibility_role(Aria::LINK)
+                    .accessibility_hint(tr("Opens Nick Kovalsky's contacts in the browser"))
+                    .on_hovered(|me, _app: &mut App, _cx, on| me.set_text_color(if on { Color::from_rgb(160, 195, 255) } else { LINK }))
+                    .on_tapped(|_me, _app: &mut App, cx| cx.open_url(HIRE_ME)),
                 // A newer version: what it is and its download.
                 SkiaRow::new()
                     .fill_x()
