@@ -515,13 +515,12 @@ fn web_page(editor: Build<SkiaLayout>) -> Build<SkiaLayout> {
                 .spacing(12)
                 .background_color(PAGE_BAR)
                 .children((
-                    SkiaShape::new()
-                        .width_request(36)
-                        .height_request(36)
-                        .corner_radius(9)
-                        .background_color(ACCENT)
+                    // The web trimmer's icon (the desktop app has its own).
+                    SkiaSvg::from_string(include_str!("../brand/icon-web.svg"))
+                        .width_request(38)
+                        .height_request(38)
                         .vertical_options(LayoutOptions::Center)
-                        .children(SkiaSvg::from_string(SCISSORS).width_request(20).height_request(20).center().tint_color(Color::from_rgb(40, 30, 10))),
+                        .accessibility_role(Aria::PRESENTATION),
                     SkiaStack::new().spacing(1).vertical_options(LayoutOptions::Center).children((
                         SkiaLabel::new("DrawnCut").font_size(19).text_color(app::TEXT).accessibility_role(Aria::HEADING),
                         SkiaLabel::new(tr("Trim videos right in your browser")).font_size(13).text_color(app::MUTED),

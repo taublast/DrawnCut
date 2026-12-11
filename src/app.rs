@@ -257,6 +257,8 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
 }
 
 fn begin_pick(app: &mut App, cx: &mut Cx) {
+    // A new area replaces the one the bar waited on: its frame goes.
+    platform::hide_area_frame();
     let monitor = platform::monitor_at_cursor();
     let Some(shot) = platform::screenshot(&monitor) else { return };
     if !matches!(app.mode, Mode::About | Mode::Settings) {
