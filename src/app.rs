@@ -1518,8 +1518,10 @@ fn make_ui(app: App, font: Option<&[u8]>) -> Ui<App> {
             return true;
         }
         // About or Settings over the trim window: Esc closes it, the video gets no keys meanwhile.
+        // An Esc the canvas used closes it all the same, unless it closed the language list: the
+        // canvas also takes it to drop the keyboard focus a closed menu gave back to its title.
         if app.overlay.is_some() {
-            if e.key == "Escape" && !e.handled {
+            if e.key == "Escape" && (!e.handled || app.popup.is_none()) {
                 dismiss(app);
             }
             return e.key != "Tab";
@@ -1527,8 +1529,8 @@ fn make_ui(app: App, font: Option<&[u8]>) -> Ui<App> {
         if app.mode == Mode::Cutter {
             return crate::menu::key(app, e, cx) || (!e.handled && cutter::key(app, cx, e));
         }
-        // Escape the canvas used already (it closed the open language list) leaves the panel open.
-        if e.key != "Escape" || e.handled {
+        // Escape the canvas used to close the open language list leaves the panel open.
+        if e.key != "Escape" || (e.handled && app.popup.is_some()) {
             return false;
         }
         match app.mode {
@@ -1540,7 +1542,13 @@ fn make_ui(app: App, font: Option<&[u8]>) -> Ui<App> {
     });
     let ui = ui
         .on_key_up(|app: &mut App, e, cx| app.mode == Mode::Cutter && app.overlay.is_none() && crate::menu::key(app, e, cx))
-        .on_popup_window_closed(|app: &mut App, id, cx| crate::menu::popup_closed(app, id, cx))
+        .on_popup_window_closed(|app: &mut App, id, cx| {
+            // The language list closed by itself (Esc, a click outside it).
+            if app.popup == Some(id) {
+                app.popup = None;
+            }
+            crate::menu::popup_closed(app, id, cx)
+        })
         .on_window_focus(|app: &mut App, focused, cx| {
             if !focused {
                 crate::menu::window_unfocused(app, cx);
@@ -1621,6 +1629,30 @@ mod tests {
         let r = h.rect(about);
         h.tap(r.center_x(), r.center_y());
         assert_eq!(h.ui.state.overlay, Some(Mode::About), "a click on About opens it");
+    }
+
+    /// Help > About picked with the mouse, as the desktop host runs the canvas (screen-reader
+    /// snapshot and keyboard navigation on): the closed menu gives the keyboard focus back to its
+    /// title, and one Esc still closes About.
+    #[test]
+    fn one_escape_closes_about_opened_from_the_menu() {
+        i18n::set("en");
+        let mut h = host(Mode::Cutter, cutter::SIZE, 1.0);
+        h.ui.set_accessibility_enabled(true);
+        h.ui.set_keyboard_navigation(true);
+        h.frame_after(drawnui::ACCESSIBILITY_INTERVAL_MS);
+        h.settle();
+        let r = h.rect(h.ui.state.menu.titles[crate::menu::HELP_MENU]);
+        h.tap(r.center_x(), r.center_y());
+        let about = *h.ui.state.menu.items.last().unwrap();
+        let r = h.rect(about);
+        h.tap(r.center_x(), r.center_y());
+        h.frame_after(drawnui::ACCESSIBILITY_INTERVAL_MS);
+        h.settle();
+        assert_eq!(h.ui.state.overlay, Some(Mode::About));
+        h.press_key("Escape");
+        h.settle();
+        assert_eq!((h.ui.state.mode, h.ui.state.overlay), (Mode::Cutter, None), "one Esc closes About, the trim window stays");
     }
 
     #[test]
