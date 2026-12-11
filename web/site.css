@@ -67,8 +67,6 @@ footer img { width:20px; height:20px; opacity:.85; }
 .lang-list a::before, .lang-list span::before { content:none; }
 .lang-list span { font-weight:600; background:#ffffff0a; }
 
-.hire-btn { margin-left:8px; padding:7px 14px; border-radius:8px; background:var(--yellow); color:#1c1f27; font-weight:600; font-size:14px; text-decoration:none; transition:background .1s; }
-.hire-btn:hover, .hire-btn:focus-visible { background:#ffc957; outline:none; }
 .hire-line { flex-basis:100%; margin:0 0 -8px; color:var(--muted); }
 .hire-line a { color:var(--yellow); font-weight:600; }
 .hire-line a:hover, .hire-line a:focus-visible { text-decoration:underline; }
