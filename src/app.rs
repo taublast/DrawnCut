@@ -90,6 +90,8 @@ pub enum Event {
     CutSaved(Result<PathBuf, String>),
     /// GitHub's list of releases ("" when it could not be read).
     Releases(String),
+    /// From the waiting bar: pick another area for the next take.
+    NewArea,
     /// The tray's or About's download of the newer version.
     GetUpdate,
 }
@@ -165,6 +167,7 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
             app.capturing = false;
             app.settings_error.clear();
         }
+        Event::NewArea => begin_pick(app, cx),
         Event::Record => match app.mode {
             Mode::Picking => cancel_pick(app, cx),
             Mode::Countdown => cancel(app),
@@ -770,6 +773,7 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                     .fill_x()
                     .vertical_options(LayoutOptions::Center)
                     .observe(|me, app: &App| me.set_text(app.note)),
+                text_button(tr("New area"), tr("Pick another area for the next recording"), |_| post(Event::NewArea)),
                 text_button(tr("Play"), tr("Play the recording"), |app| {
                     if let Some(p) = &app.saved {
                         platform::open_path(p);
@@ -807,8 +811,8 @@ fn bar_width() -> f32 {
     let chars = |t: &str| t.chars().count() as f32;
     let pill = |t: &str| chars(t) * 7.2 + 20.0;
     let note = chars(tr("Saved")).max(chars(tr("Cancelled"))) * 8.3;
-    // Padding, the two square buttons and the spacing between six items.
-    (124.0 + note + pill(tr("Play")) + pill(tr("Cut")) + pill(show_in_folder())).max(BAR.0)
+    // Padding, the two square buttons and the spacing between seven items.
+    (134.0 + note + pill(tr("New area")) + pill(tr("Play")) + pill(tr("Cut")) + pill(show_in_folder())).max(BAR.0)
 }
 
 fn bar_row(modes: &'static [Mode]) -> Build<SkiaLayout> {
