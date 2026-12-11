@@ -430,6 +430,110 @@ fn playing(app: &App) -> bool {
 }
 
 pub fn face(app: &mut App) -> Build<SkiaLayout> {
+    let editor = editor(app);
+    // The browser has no title bar: the page says what it is around the editor.
+    #[cfg(target_os = "emscripten")]
+    return web_page(editor);
+    #[allow(unreachable_code)]
+    editor
+}
+
+#[cfg(target_os = "emscripten")]
+const SCISSORS: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12"/></svg>"##;
+#[cfg(target_os = "emscripten")]
+const LOCK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>"##;
+const FILM: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 8h4M3 12h4M3 16h4M17 8h4M17 12h4M17 16h4"/></svg>"##;
+/// The web page's header and footer, a little darker than the editor.
+#[cfg(target_os = "emscripten")]
+const PAGE_BAR: Color = Color::from_rgb(20, 22, 28);
+
+/// The page around the editor: what this is and that nothing leaves the computer, then the
+/// editor, then who made it.
+#[cfg(target_os = "emscripten")]
+fn web_page(editor: Build<SkiaLayout>) -> Build<SkiaLayout> {
+    SkiaGrid::new()
+        .row_definitions(vec![GridLength::Auto, GridLength::STAR, GridLength::Auto])
+        .column_definitions(vec![GridLength::STAR])
+        .fill()
+        .background_color(app::SURFACE)
+        .children((
+            SkiaRow::new()
+                .fill_x()
+                .padding((20, 12))
+                .spacing(12)
+                .background_color(PAGE_BAR)
+                .children((
+                    SkiaShape::new()
+                        .width_request(36)
+                        .height_request(36)
+                        .corner_radius(9)
+                        .background_color(ACCENT)
+                        .vertical_options(LayoutOptions::Center)
+                        .children(SkiaSvg::from_string(SCISSORS).width_request(20).height_request(20).center().tint_color(Color::from_rgb(40, 30, 10))),
+                    SkiaStack::new().spacing(1).vertical_options(LayoutOptions::Center).children((
+                        SkiaLabel::new("DrawnCut").font_size(19).text_color(app::TEXT).accessibility_role(Aria::HEADING),
+                        SkiaLabel::new(tr("Trim videos right in your browser")).font_size(13).text_color(app::MUTED),
+                    )),
+                    SkiaLayer::new().fill_x(),
+                    SkiaShape::new()
+                        .corner_radius(14)
+                        .background_color(Color::from_argb(22, 120, 220, 140))
+                        .padding((12, 6))
+                        .vertical_options(LayoutOptions::Center)
+                        .children(SkiaRow::new().spacing(7).children((
+                            SkiaSvg::from_string(LOCK).width_request(14).height_request(14).vertical_options(LayoutOptions::Center).tint_color(Color::from_rgb(120, 220, 140)),
+                            SkiaLabel::new(tr("Your video never leaves your computer")).font_size(12).text_color(Color::from_rgb(170, 230, 180)).vertical_options(LayoutOptions::Center),
+                        ))),
+                )),
+            editor.row(1),
+            SkiaLayer::new().row(2).fill_x().padding((20, 8)).background_color(PAGE_BAR).children(
+                SkiaLabel::new(tr("Made with DrawnUI for Rust"))
+                    .font_size(12)
+                    .text_color(app::MUTED)
+                    .horizontal_options(LayoutOptions::Center)
+                    .accessibility_role(Aria::LINK)
+                    .on_hovered(|me, _app: &mut App, _cx, on| me.set_text_color(if on { app::TEXT } else { app::MUTED }))
+                    .on_tapped(|_me, _app: &mut App, cx| cx.open_url("https://drawnui.net")),
+            ),
+        ))
+}
+
+/// What shows before a video is open: a place to drop one and a button to choose one.
+fn empty_state() -> Build<SkiaShape> {
+    SkiaShape::new()
+        .fill()
+        .corner_radius(12)
+        .background_color(Color::from_argb(6, 255, 255, 255))
+        .stroke_color(Color::from_argb(60, 255, 255, 255))
+        .stroke_width(2)
+        .stroke_path(vec![10.0, 8.0])
+        .observe(|me, app: &App| me.set_is_visible(app.cutter.cut.is_none()))
+        .children(
+            SkiaStack::new().spacing(14).center().children((
+                SkiaSvg::from_string(FILM).width_request(56).height_request(56).horizontal_options(LayoutOptions::Center).tint_color(ACCENT),
+                SkiaLabel::new(tr("Drop a video here")).font_size(24).text_color(app::TEXT).horizontal_options(LayoutOptions::Center),
+                SkiaLabel::new(tr("or")).font_size(14).text_color(app::MUTED).horizontal_options(LayoutOptions::Center),
+                SkiaShape::new()
+                    .corner_radius(8)
+                    .background_color(app::CHOSEN)
+                    .padding((22, 11))
+                    .horizontal_options(LayoutOptions::Center)
+                    .accessibility_role(Aria::BUTTON)
+                    .accessibility_label(tr("Choose a video"))
+                    .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { app::CHOSEN_HOVER } else { app::CHOSEN }))
+                    .on_tapped(|_me, app: &mut App, _cx| choose(app))
+                    .children(SkiaLabel::new(tr("Choose a video")).font_size(15).text_color(Color::WHITE)),
+                SkiaLabel::new(tr("MP4, MOV or WebM. Cut it frame exact, save it as MP4."))
+                    .font_size(13)
+                    .text_color(app::MUTED)
+                    .horizontal_options(LayoutOptions::Center)
+                    .margin((0, 6, 0, 0)),
+            )),
+        )
+}
+
+fn editor(app: &mut App) -> Build<SkiaLayout> {
+    let ready = |me: &mut Mut<SkiaLayout>, app: &App| me.set_is_visible(app.cutter.cut.is_some());
     // The video takes what the rows below leave: the window can be resized.
     SkiaGrid::new()
         .row_definitions(vec![GridLength::STAR, GridLength::Absolute(ROW), GridLength::Absolute(TIMELINE), GridLength::Absolute(ROW)])
@@ -446,16 +550,12 @@ pub fn face(app: &mut App) -> Build<SkiaLayout> {
                 .background_color(Color::BLACK)
                 .accessibility_role(Aria::IMG)
                 .accessibility_label(tr("Preview"))
-                .children((
-                    Build::new(VideoView::default()).fill().assign(&mut app.cutter.view),
-                    SkiaLabel::new(tr("Drop a video here, or press Open video…"))
-                        .font_size(16)
-                        .text_color(app::MUTED)
-                        .center()
-                        .observe(|me, app: &App| me.set_is_visible(app.cutter.cut.is_none())),
-                )),
+                .observe(|me, app: &App| me.set_is_visible(app.cutter.cut.is_some()))
+                .children(Build::new(VideoView::default()).fill().assign(&mut app.cutter.view)),
+            // Before a video is open it takes the whole editor.
+            empty_state().row_span(4),
             // Play, where it is, what is kept.
-            SkiaRow::new().row(1).fill_x().height_request(ROW).spacing(10).children((
+            SkiaRow::new().row(1).fill_x().height_request(ROW).spacing(10).observe(ready).children((
                 app::icon_button(
                     SkiaLayer::new().width_request(16).height_request(16).center().children((
                         SkiaSvg::from_string(PLAY).fill().tint_color(app::TEXT).observe(|me, app: &App| me.set_is_visible(!playing(app))),
@@ -487,9 +587,9 @@ pub fn face(app: &mut App) -> Build<SkiaLayout> {
                         }))
                     }),
             )),
-            Build::new(Timeline::default()).row(2).fill_x().height_request(TIMELINE).assign(&mut app.cutter.timeline),
+            Build::new(Timeline::default()).row(2).fill_x().height_request(TIMELINE).assign(&mut app.cutter.timeline).observe(|me, app: &App| me.set_is_visible(app.cutter.cut.is_some())),
             // Open, mark, what happens, save.
-            SkiaRow::new().row(3).fill_x().height_request(ROW).spacing(8).children((
+            SkiaRow::new().row(3).fill_x().height_request(ROW).spacing(8).observe(ready).children((
                 app::text_button(tr("Open video…"), tr("Open another video"), |app| choose(app)),
                 app::text_button(tr("Set start"), tr("Start the cut at this frame (I)"), |_| post(Event::CutKey("KeyI"))),
                 app::text_button(tr("Set end"), tr("End the cut at this frame (O)"), |_| post(Event::CutKey("KeyO"))),
