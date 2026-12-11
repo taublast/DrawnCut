@@ -23,5 +23,6 @@ Prototype first: test recording quality. Items found on the way, one line each, 
 - The bar is a non-activating panel (the window's class becomes an NSPanel subclass at start): a click on it leaves the recorded app in front. Once, right after System Settings' "Quit & Reopen", a click on the bar went through to the window below; not seen again in later runs.
 - macOS 15+ asks again from time to time (monthly) whether DrawnCut may keep bypassing the system's window picker: SCContentSharingPicker would avoid it but cannot do our own frozen-screen picker.
 - Starting a recording waits about 0.3 s for ScreenCaptureKit (shareable content + stream start); the clock starts at the first frame, so nothing is lost, but the bar's timer starts late by that much.
+- Unexplained 6 s take of the old area after a tray Record click, not reproduced (2026-12-11).
 - Retina: an area is recorded in the display's backing pixels (2× points); option for point size (smaller files)?
 - Windows: tests save Settings into the user's real settings file (`app::tests::the_language_menu_switches_the_window`); macOS uses a temp file under cfg(test).
