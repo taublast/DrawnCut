@@ -664,7 +664,6 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: crate::menu::Action
             return;
         }
         Action::About => return show_panel(app, cx, Mode::About, PANEL),
-        Action::HireMe => return cx.open_url(HIRE_ME),
         Action::Settings => return show_panel(app, cx, Mode::Settings, SETTINGS_PANEL),
         #[cfg(target_os = "emscripten")]
         Action::GetTheApp => return cx.open_url("download.html"),
@@ -1660,7 +1659,7 @@ mod tests {
         let r = h.rect(h.ui.state.menu.titles[crate::menu::HELP_MENU]);
         h.tap(r.center_x(), r.center_y());
         assert_eq!(h.ui.state.menu.open, Some(crate::menu::HELP_MENU));
-        let about = h.ui.state.menu.items[h.ui.state.menu.items.len() - 2];
+        let about = *h.ui.state.menu.items.last().unwrap();
         let r = h.rect(about);
         h.tap(r.center_x(), r.center_y());
         assert_eq!(h.ui.state.overlay, Some(Mode::About), "a click on About opens it");
@@ -1679,7 +1678,7 @@ mod tests {
         h.settle();
         let r = h.rect(h.ui.state.menu.titles[crate::menu::HELP_MENU]);
         h.tap(r.center_x(), r.center_y());
-        let about = h.ui.state.menu.items[h.ui.state.menu.items.len() - 2];
+        let about = *h.ui.state.menu.items.last().unwrap();
         let r = h.rect(about);
         h.tap(r.center_x(), r.center_y());
         h.frame_after(drawnui::ACCESSIBILITY_INTERVAL_MS);
@@ -1726,9 +1725,7 @@ mod tests {
             h.key_down("KeyH", Modifiers { alt: true, ..Default::default() });
         }
         h.settle();
-        // About sits just above the last line, Hire Me.
         h.press_key("End");
-        h.press_key("ArrowUp");
         h.press_key("Enter");
         h.settle();
         assert_eq!((h.ui.state.mode, h.ui.state.overlay), (Mode::Cutter, Some(Mode::About)));

@@ -67,8 +67,6 @@ pub enum Action {
     /// The web page: the app for Windows and macOS.
     #[cfg(target_os = "emscripten")]
     GetTheApp,
-    /// Nick's LinkedIn page.
-    HireMe,
 }
 
 #[derive(Clone)]
@@ -211,11 +209,11 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             if let Some(update) = &app.update {
                 help.push(Entry::Line { text: crate::i18n::trf("Download DrawnCut {version}…", &[("version", &update.version)]), shortcut: String::new(), action: Some(Action::Download), checked: None });
             }
-            help.extend([line(tr("Check for updates"), "", Action::CheckForUpdates), Entry::Separator, line(tr("About"), "", Action::About), line(tr("Hire Me"), "", Action::HireMe)]);
+            help.extend([line(tr("Check for updates"), "", Action::CheckForUpdates), Entry::Separator, line(tr("About"), "", Action::About)]);
             help
         }
         #[cfg(target_os = "emscripten")]
-        HELP_MENU => vec![line(tr("DrawnCut for Windows and macOS"), "", Action::GetTheApp), Entry::Separator, line(tr("About"), "", Action::About), line(tr("Hire Me"), "", Action::HireMe)],
+        HELP_MENU => vec![line(tr("DrawnCut for Windows and macOS"), "", Action::GetTheApp), Entry::Separator, line(tr("About"), "", Action::About)],
         _ => Vec::new(),
     }
 }
