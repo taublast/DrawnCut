@@ -138,6 +138,11 @@ fn first_style(window: &NSWindow) {
     CLOSER.with_borrow_mut(|c| *c = Some(closer));
 }
 
+/// The trim window's size grip: none on macOS (its windows resize from every edge), so nothing
+/// calls this; here for the same names as Windows.
+#[allow(dead_code)]
+pub fn start_resize() {}
+
 /// The window's title (a panel's, after a language change).
 pub fn set_title(title: &str) {
     if let Some(w) = main_window() {

@@ -354,7 +354,17 @@ pub fn key(app: &mut App, cx: &mut Cx, e: &KeyEvent) -> bool {
         }
         return true;
     }
-    act(app, cx, e.key, m.shift)
+    // Play and the frame steps are on the keys Settings gives them; their default keys do
+    // nothing once moved elsewhere.
+    let s = &app.settings;
+    let key = match e.key {
+        k if k == s.key_play => "Space",
+        k if k == s.key_previous => "ArrowLeft",
+        k if k == s.key_next => "ArrowRight",
+        "Space" | "ArrowLeft" | "ArrowRight" => return false,
+        k => k,
+    };
+    act(app, cx, key, m.shift)
 }
 
 /// What a key does, also for the buttons that do the same; Shift steps a second.
@@ -428,6 +438,8 @@ fn image(f: &Frame) -> Option<skia::Image> {
 // ---------------------------------------------------------------- the face
 
 const PLAY: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z" fill="#000"/></svg>"##;
+const STEP_BACK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="4" y="5" width="2.5" height="14" rx="1" fill="#000"/><path d="M20 6v12a1 1 0 0 1-1.5.86L9 13a1.15 1.15 0 0 1 0-2l9.5-5.86A1 1 0 0 1 20 6z" fill="#000"/></svg>"##;
+const STEP_ON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="17.5" y="5" width="2.5" height="14" rx="1" fill="#000"/><path d="M4 6v12a1 1 0 0 0 1.5.86L15 13a1.15 1.15 0 0 0 0-2L5.5 5.14A1 1 0 0 0 4 6z" fill="#000"/></svg>"##;
 const PAUSE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1" fill="#000"/><rect x="14" y="4" width="4" height="16" rx="1" fill="#000"/></svg>"##;
 
 /// The Undo and Redo buttons' hints, with the keys of this system.
@@ -449,7 +461,32 @@ pub fn face(app: &mut App) -> Build<SkiaLayout> {
     #[cfg(target_os = "emscripten")]
     return web_page(editor);
     #[allow(unreachable_code)]
-    editor
+    SkiaLayer::new().fill().children((editor, size_grip()))
+}
+
+/// The size grip in the bottom right corner: dots that drag the window bigger or smaller.
+/// macOS shows none: its windows resize from every edge and corner.
+#[cfg(not(any(target_os = "emscripten", target_os = "macos")))]
+fn size_grip() -> Build<SkiaShape> {
+    const GRIP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="#000"><circle cx="10" cy="2" r="1.1"/><circle cx="10" cy="6" r="1.1"/><circle cx="6" cy="6" r="1.1"/><circle cx="10" cy="10" r="1.1"/><circle cx="6" cy="10" r="1.1"/><circle cx="2" cy="10" r="1.1"/></svg>"##;
+    SkiaShape::new()
+        .width_request(18)
+        .height_request(18)
+        .margin((0, 0, 2, 2))
+        .horizontal_options(LayoutOptions::End)
+        .vertical_options(LayoutOptions::End)
+        .accessibility_role(Aria::PRESENTATION)
+        .tooltip(tr("Drag to resize"))
+        .on_hovered(|me, _app: &mut App, _cx, on| me.set_opacity(if on { 1.0 } else { 0.6 }))
+        .opacity(0.6)
+        .on_down(|_me, _app: &mut App, _cx, _g| {
+            crate::platform::start_resize();
+        })
+        .children(SkiaSvg::from_string(GRIP).width_request(12).height_request(12).tint_color(app::MUTED).center())
+}
+#[cfg(any(target_os = "emscripten", target_os = "macos"))]
+fn size_grip() -> Build<SkiaShape> {
+    SkiaShape::new()
 }
 
 #[cfg(target_os = "emscripten")]
@@ -503,7 +540,7 @@ fn web_page(editor: Build<SkiaLayout>) -> Build<SkiaLayout> {
             SkiaLayer::new().row(2).fill_x().padding((20, 8)).background_color(PAGE_BAR).children(
                 SkiaRow::new()
                     .spacing(6)
-                    .horizontal_options(LayoutOptions::Center)
+                    .horizontal_options(LayoutOptions::End)
                     .accessibility_role(Aria::LINK)
                     .accessibility_label(tr("Made with DrawnUI"))
                     .on_hovered(|_me, app: &mut App, _cx, on| app.cutter.footer_hover = on)
@@ -589,30 +626,43 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                 .children(Build::new(VideoView::default()).fill().assign(&mut app.cutter.view)),
             // Before a video is open it takes the whole editor.
             empty_state().row(1).row_span(4),
-            // Play, where it is, what is kept.
-            SkiaRow::new().row(2).fill_x().height_request(ROW).spacing(10).observe(ready).children((
-                app::icon_button(
-                    SkiaLayer::new().width_request(16).height_request(16).center().children((
-                        SkiaSvg::from_string(PLAY).fill().tint_color(app::TEXT).observe(|me, app: &App| me.set_is_visible(!playing(app))),
-                        SkiaSvg::from_string(PAUSE).fill().tint_color(app::TEXT).observe(|me, app: &App| me.set_is_visible(playing(app))),
-                    )),
-                    tr("Play or pause"),
-                    |_| post(Event::CutKey("Space")),
-                )
-                .observe(|me, app: &App| me.set_accessibility_label(if playing(app) { tr("Pause") } else { tr("Play") })),
+            // Where it is at the left, play in the middle, what is kept at the right.
+            SkiaLayer::new().row(2).fill_x().height_request(ROW).observe(ready).children((
                 SkiaLabel::new("")
                     .font_size(14)
                     .text_color(app::TEXT)
                     .vertical_options(LayoutOptions::Center)
+                    .horizontal_options(LayoutOptions::Start)
                     .observe(|me, app: &App| {
                         me.set_text(app.cutter.cut.as_ref().map_or(String::new(), |c| {
                             format!("{} / {}", time_text(c.position), time_text(c.info.duration))
                         }))
                     }),
+                SkiaRow::new().spacing(6).center().children((
+                    app::icon_button(
+                        SkiaSvg::from_string(STEP_BACK).width_request(16).height_request(16).center().tint_color(app::TEXT),
+                        tr("Previous frame"),
+                        |_| post(Event::CutKey("ArrowLeft")),
+                    ),
+                    app::icon_button(
+                        SkiaLayer::new().width_request(16).height_request(16).center().children((
+                            SkiaSvg::from_string(PLAY).fill().tint_color(app::TEXT).observe(|me, app: &App| me.set_is_visible(!playing(app))),
+                            SkiaSvg::from_string(PAUSE).fill().tint_color(app::TEXT).observe(|me, app: &App| me.set_is_visible(playing(app))),
+                        )),
+                        tr("Play or pause"),
+                        |_| post(Event::CutKey("Space")),
+                    )
+                    .observe(|me, app: &App| me.set_accessibility_label(if playing(app) { tr("Pause") } else { tr("Play") })),
+                    app::icon_button(
+                        SkiaSvg::from_string(STEP_ON).width_request(16).height_request(16).center().tint_color(app::TEXT),
+                        tr("Next frame"),
+                        |_| post(Event::CutKey("ArrowRight")),
+                    ),
+                )),
                 SkiaLabel::new("")
                     .font_size(13)
                     .text_color(app::MUTED)
-                    .fill_x()
+                    .horizontal_options(LayoutOptions::End)
                     .horizontal_text_alignment(TextAlignment::End)
                     .vertical_options(LayoutOptions::Center)
                     .observe(|me, app: &App| {
@@ -643,8 +693,12 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                     .vertical_options(LayoutOptions::Center)
                     .accessibility_live(Aria::LIVE_POLITE)
                     .observe(|me, app: &App| {
+                        let s = &app.settings;
+                        let key = |k: &str| crate::settings::key_label(k);
                         me.set_text(if app.cutter.note.is_empty() {
-                            tr("Space plays · ← → step a frame · I start · O end").to_string()
+                            let keys = [("play", key(&s.key_play)), ("previous", key(&s.key_previous)), ("next", key(&s.key_next))];
+                            let keys: Vec<(&str, &str)> = keys.iter().map(|(n, k)| (*n, k.as_str())).collect();
+                            trf("{play} plays · {previous} {next} step a frame · I start · O end", &keys)
                         } else {
                             app.cutter.note.clone()
                         })

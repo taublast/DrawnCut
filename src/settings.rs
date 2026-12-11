@@ -27,6 +27,31 @@ pub struct Settings {
     pub last_area: Option<RectI>,
     /// Asks GitHub for a newer version at start and once a day.
     pub updates: bool,
+    /// The trim window's keys (key codes, "Space"): play / pause, a frame back, a frame on.
+    pub key_play: String,
+    pub key_previous: String,
+    pub key_next: String,
+}
+
+/// A key code as people read it: "Space", "←", "P", "5".
+pub fn key_label(code: &str) -> String {
+    match code {
+        "Space" => crate::i18n::tr("Space").to_string(),
+        "ArrowLeft" => "←".into(),
+        "ArrowRight" => "→".into(),
+        "ArrowUp" => "↑".into(),
+        "ArrowDown" => "↓".into(),
+        "Comma" => ",".into(),
+        "Period" => ".".into(),
+        "Slash" => "/".into(),
+        "Semicolon" => ";".into(),
+        "Quote" => "'".into(),
+        "BracketLeft" => "[".into(),
+        "BracketRight" => "]".into(),
+        "Minus" => "-".into(),
+        "Equal" => "=".into(),
+        _ => code.strip_prefix("Key").or_else(|| code.strip_prefix("Digit")).or_else(|| code.strip_prefix("Numpad")).unwrap_or(code).into(),
+    }
 }
 
 impl Default for Settings {
@@ -40,6 +65,9 @@ impl Default for Settings {
             folder: platform::videos_folder(),
             keep_bar: false,
             updates: true,
+            key_play: "Space".into(),
+            key_previous: "ArrowLeft".into(),
+            key_next: "ArrowRight".into(),
             aspect: None,
             language: String::new(),
             last_area: None,
@@ -87,6 +115,9 @@ impl Settings {
                 }
                 "language" => s.language = value.into(),
                 "updates" => s.updates = flag(value, s.updates),
+                "key_play" if !value.is_empty() => s.key_play = value.into(),
+                "key_previous" if !value.is_empty() => s.key_previous = value.into(),
+                "key_next" if !value.is_empty() => s.key_next = value.into(),
                 "last_area" => {
                     let n: Vec<i32> = value.split(',').filter_map(|v| v.trim().parse().ok()).collect();
                     if let [x, y, w, h] = n[..] {
@@ -101,7 +132,7 @@ impl Settings {
 
     fn to_text(&self) -> String {
         format!(
-            "hotkey={}\ncountdown={}\nsound={}\ncursor={}\nfolder={}\nkeep_bar={}\naspect={}\nlanguage={}\nlast_area={}\nupdates={}\n",
+            "hotkey={}\ncountdown={}\nsound={}\ncursor={}\nfolder={}\nkeep_bar={}\naspect={}\nlanguage={}\nlast_area={}\nupdates={}\nkey_play={}\nkey_previous={}\nkey_next={}\n",
             self.hotkey,
             self.countdown,
             self.sound,
@@ -111,7 +142,10 @@ impl Settings {
             selection::ratio_name(self.aspect),
             self.language,
             self.last_area.map_or(String::new(), |r| format!("{},{},{},{}", r.x, r.y, r.w, r.h)),
-            self.updates
+            self.updates,
+            self.key_play,
+            self.key_previous,
+            self.key_next
         )
     }
 }
@@ -157,6 +191,9 @@ mod tests {
             language: "sr".into(),
             last_area: Some(RectI::new(-1920, 40, 800, 450)),
             updates: false,
+            key_play: "KeyP".into(),
+            key_previous: "Comma".into(),
+            key_next: "Period".into(),
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         let d = Settings::parse("sound=maybe\nnonsense\nhotkey=\n");
