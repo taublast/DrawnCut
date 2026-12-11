@@ -519,7 +519,7 @@ pub(crate) fn show_cutter(app: &mut App, cx: &mut Cx) {
         app,
         cx,
         RectI::new(m.rect.x + (m.rect.w - w) / 2, m.rect.y + (m.rect.h - h) / 2, w, h),
-        WindowMode::Window(tr("Cut video")),
+        WindowMode::Window(tr("DrawnCut - Trim video")),
     );
 }
 
