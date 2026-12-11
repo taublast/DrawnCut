@@ -152,14 +152,14 @@
   "sr": "Preuzmite za Windows",
   "ru": "Скачать для Windows"
  },
- "Download for macOS": {
+ "Download for Mac": {
   "de": "Für macOS herunterladen",
-  "es": "Descargar para macOS",
-  "fr": "Télécharger pour macOS",
-  "it": "Scarica per macOS",
-  "pt": "Baixar para macOS",
-  "sr": "Preuzmite za macOS",
-  "ru": "Скачать для macOS"
+  "es": "Descargar para Mac",
+  "fr": "Télécharger pour Mac",
+  "it": "Scarica per Mac",
+  "pt": "Baixar para Mac",
+  "sr": "Preuzmite za Mac",
+  "ru": "Скачать для Mac"
  },
  "data-soon=\"Free. First release coming soon.\"": {
   "de": "data-soon=\"Kostenlos. Erste Version kommt bald.\"",
