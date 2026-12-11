@@ -251,22 +251,22 @@
   "sr": "Prva verzija stiže uskoro.",
   "ru": "Первая версия уже в пути."
  },
- "Desktop Screen Recorder": {
-  "de": "Desktop-Bildschirmrekorder",
-  "es": "Grabador de pantalla de escritorio",
-  "fr": "Enregistreur d'écran pour ordinateur",
-  "it": "Registratore dello schermo per desktop",
-  "pt": "Gravador de tela para desktop",
-  "sr": "Snimač ekrana za računar",
-  "ru": "Запись экрана для компьютера"
+ "DrawnCut for Desktop": {
+  "de": "DrawnCut für den Desktop",
+  "es": "DrawnCut para escritorio",
+  "fr": "DrawnCut pour ordinateur",
+  "it": "DrawnCut per desktop",
+  "pt": "DrawnCut para desktop",
+  "sr": "DrawnCut za računar",
+  "ru": "DrawnCut для компьютера"
  },
- "Record any area of your screen at a smooth 60 fps with your computer's sound. One key starts and stops it, and the MP4 is ready a second later. Free for Windows and macOS.": {
-  "de": "Nimm jeden Bereich deines Bildschirms flüssig mit 60 fps und dem Ton deines Computers auf. Eine Taste startet und stoppt, und das MP4 ist eine Sekunde später fertig. Kostenlos für Windows und macOS.",
-  "es": "Graba cualquier área de tu pantalla a 60 fps fluidos con el sonido de tu ordenador. Una tecla empieza y para, y el MP4 está listo un segundo después. Gratis para Windows y macOS.",
-  "fr": "Enregistrez n'importe quelle zone de l'écran à 60 i/s fluides avec le son de votre ordinateur. Une touche démarre et arrête, et le MP4 est prêt une seconde plus tard. Gratuit pour Windows et macOS.",
-  "it": "Registra qualsiasi area dello schermo a 60 fps fluidi con l'audio del computer. Un tasto avvia e ferma, e l'MP4 è pronto un secondo dopo. Gratis per Windows e macOS.",
-  "pt": "Grave qualquer área da tela a 60 fps suaves com o som do computador. Uma tecla inicia e para, e o MP4 fica pronto um segundo depois. Grátis para Windows e macOS.",
-  "sr": "Snimajte bilo koji deo ekrana u glatkih 60 fps sa zvukom računara. Jedan taster pokreće i zaustavlja, a MP4 je spreman sekundu kasnije. Besplatno za Windows i macOS.",
-  "ru": "Записывайте любую область экрана с плавными 60 fps и звуком компьютера. Одна клавиша запускает и останавливает запись, а MP4 готов через секунду. Бесплатно для Windows и macOS."
+ "Record any area of your screen at max FPS with audio, trim after, and get a hi-quality MP4 video ready to be shared. Free for Mac and Windows.": {
+  "de": "Nimm jeden Bereich deines Bildschirms mit maximalen FPS und Ton auf, schneide danach und erhalte ein hochwertiges MP4-Video, bereit zum Teilen. Kostenlos für Mac und Windows.",
+  "es": "Graba cualquier área de tu pantalla a los máximos FPS con audio, recórtala después y obtén un vídeo MP4 de alta calidad listo para compartir. Gratis para Mac y Windows.",
+  "fr": "Enregistrez n'importe quelle zone de l'écran au maximum d'images par seconde avec le son, coupez ensuite et obtenez une vidéo MP4 de haute qualité prête à partager. Gratuit pour Mac et Windows.",
+  "it": "Registra qualsiasi area dello schermo al massimo degli FPS con l'audio, taglia dopo e ottieni un video MP4 di alta qualità pronto da condividere. Gratis per Mac e Windows.",
+  "pt": "Grave qualquer área da tela no máximo de FPS com áudio, corte depois e tenha um vídeo MP4 de alta qualidade pronto para compartilhar. Grátis para Mac e Windows.",
+  "sr": "Snimajte bilo koji deo ekrana sa maksimalnim FPS-om i zvukom, isecite posle i dobijte MP4 video visokog kvaliteta spreman za deljenje. Besplatno za Mac i Windows.",
+  "ru": "Записывайте любую область экрана с максимальным FPS и звуком, обрезайте после и получайте качественное MP4-видео, готовое к отправке. Бесплатно для Mac и Windows."
  }
 }
