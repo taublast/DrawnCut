@@ -17,7 +17,7 @@ use crate::selection::RectI;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{AnyThread, DefinedClass, define_class, msg_send};
-use objc2_core_foundation::{CFRetained, CFString, CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_media::{CMClock, CMSampleBuffer, CMSampleTimingInfo, CMTime};
 use objc2_core_video::{CVPixelBuffer, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange};
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSNumber, NSObject, NSObjectProtocol, NSString};
@@ -48,18 +48,31 @@ pub struct Recorder {
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
-/// The recording's start: when the first frame counts (host clock, seconds), and when that was.
+/// The recording's start. Capture begins with the first frame after `go` (its time is the origin
+/// of every timestamp); an armed recording holds the newest frame meanwhile, and `go` starts the
+/// clock at once from it, so a still screen starts too.
 #[derive(Default)]
 struct Clock {
+    go: AtomicBool,
+    /// A frame is held for an armed start.
+    held: AtomicBool,
+    /// Host clock, seconds.
     origin: Mutex<Option<f64>>,
     started: Mutex<Option<Instant>>,
 }
 
 impl Clock {
     fn go(&self) {
+        self.go.store(true, Relaxed);
+        if self.held.load(Relaxed) {
+            self.begin(host_now());
+        }
+    }
+
+    fn begin(&self, at: f64) {
         let mut origin = self.origin.lock().unwrap();
         if origin.is_none() {
-            *origin = Some(host_now());
+            *origin = Some(at);
             *self.started.lock().unwrap() = Some(Instant::now());
         }
     }
@@ -85,7 +98,7 @@ impl Recorder {
             .name("recording".into())
             .spawn(move || {
                 if !armed {
-                    k.go();
+                    k.go.store(true, Relaxed);
                 }
                 let result = match super::av::catching(|| record(&monitor, area, options, &k, &path, &s)) {
                     Ok(()) if c.load(Relaxed) => Err("cancelled".to_string()),
@@ -173,12 +186,15 @@ impl Pipe {
             return;
         }
         let Some(buffer) = (unsafe { sample.image_buffer() }) else { return };
-        let Some(origin) = self.clock.origin() else {
-            // Not started yet (armed): the newest picture becomes the first frame.
-            self.pending = Some((0, buffer));
-            return;
-        };
         let at = unsafe { sample.presentation_time_stamp().seconds() };
+        if !self.clock.go.load(Relaxed) {
+            // Armed: the newest picture becomes the first frame.
+            self.pending = Some((0, buffer));
+            self.clock.held.store(true, Relaxed);
+            return;
+        }
+        self.clock.begin(at);
+        let Some(origin) = self.clock.origin() else { return };
         let tick = (((at - origin) * FPS as f64).floor() as i64).max(0);
         match self.pending.take() {
             Some((t, old)) if tick > t => {
@@ -313,7 +329,8 @@ fn record(monitor: &Monitor, area: RectI, options: RecordOptions, clock: &Arc<Cl
         config.setScalesToFit(false);
         config.setMinimumFrameInterval(CMTime::new(1, FPS as i32));
         config.setPixelFormat(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
-        config.setColorMatrix(&CFString::from_static_str("ITU_R_709_2"));
+        // The framework's own constant: the configuration keeps the pointer without retaining it.
+        config.setColorMatrix(objc2_core_graphics::kCGDisplayStreamYCbCrMatrix_ITU_R_709_2);
         config.setShowsCursor(options.cursor);
         // The encoder holds a few frames; the stream needs room for new ones meanwhile.
         config.setQueueDepth(8);
