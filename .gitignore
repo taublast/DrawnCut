@@ -1,3 +1,4 @@
 /target
 /dist
 /dist-installer
+/mac-signing.properties

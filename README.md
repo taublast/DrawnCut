@@ -15,7 +15,7 @@ Records part of your screen at a true 60 fps with sound, into an MP4 ready to sh
 
 ## Why it stays smooth
 
-- Frames come straight from the Windows compositor (Windows.Graphics.Capture) as GPU textures.
+- Frames come straight from the Windows compositor (Windows.Graphics.Capture) as GPU textures; on macOS from ScreenCaptureKit, already cropped and in the encoder's format (NV12), into VideoToolbox's H.264 encoder.
 - Cropping and color conversion run on the GPU, H.264 encoding on its media engine (NVENC, Quick Sync, AMF). No frame passes through the CPU, so the app you record keeps its frame rate.
 - Video is a constant 60 fps on an exact 1/60 s grid; sound (what your speakers play) is stamped on the same clock.
 - The recorder's own bar never shows in the video.
@@ -26,7 +26,9 @@ Records part of your screen at a true 60 fps with sound, into an MP4 ready to sh
 cargo build --release
 ```
 
-Windows 10 2004 or newer, Windows 11 recommended (no yellow capture border). macOS version planned.
+Windows 10 2004 or newer, Windows 11 recommended (no yellow capture border).
+
+macOS 14 or newer: `./mac.sh dev` builds `DrawnCut.app` for this Mac (it asks for the Screen Recording permission once); `./mac.sh` builds the release, universal, signed with Developer ID, notarized, as `drawncut-<version>-macos.dmg`.
 
 Built with [DrawnUI for Rust](https://crates.io/crates/drawnui).
 
