@@ -511,8 +511,9 @@ fn title(index: usize, handle: &mut Handle<SkiaShape>) -> Build<SkiaShape> {
                 .spans({
                     // The access letter underlined, wherever it sits in the title.
                     let (at, letter) = title_letter(index);
-                    // A title with no ASCII letter (Russian) has none: nothing underlined.
-                    let end = if letter == '?' { at } else { at + letter.len_utf8() };
+                    // A title with no ASCII letter (Russian) has none: nothing underlined. macOS
+                    // underlines none (its menus have no access letters).
+                    let end = if letter == '?' || cfg!(target_os = "macos") { at } else { at + letter.len_utf8() };
                     (TextSpan::new(&text[..at]), TextSpan::new(&text[at..end]).underline(true), TextSpan::new(&text[end..]))
                 }),
         )
@@ -1068,7 +1069,9 @@ pub fn key(app: &mut App, event: &KeyEvent, cx: &mut Cx) -> bool {
         return false;
     }
     // Alt + a title's letter, from anywhere: that menu, its first line lit (narrow: the drawer there).
+    // Not on macOS: Option + a letter types a character there.
     if m.alt
+        && !cfg!(target_os = "macos")
         && !m.ctrl
         && let Some(index) = (0..TITLES).position(|i| title_key(i) == event.key)
     {

@@ -1423,7 +1423,9 @@ mod tests {
         assert_eq!(h.ui.state.menu.open, None);
         h.key_down("KeyE", Modifiers { alt: true, ..Default::default() });
         h.settle();
-        assert_eq!(h.ui.state.menu.open, Some(crate::menu::EDIT_MENU), "Alt+E opens Edit");
+        // macOS: Option + a letter types a character, menus have no access letters.
+        let by_letter = |menu| if cfg!(target_os = "macos") { None } else { Some(menu) };
+        assert_eq!(h.ui.state.menu.open, by_letter(crate::menu::EDIT_MENU), "Alt+E opens Edit (not on macOS)");
         h.press_key("Escape");
         h.settle();
         // A title with no ASCII letter (Russian "Файл") builds.
@@ -1431,7 +1433,7 @@ mod tests {
         let mut ru = host(Mode::Cutter, cutter::SIZE, 1.0);
         ru.key_down("KeyA", Modifiers { alt: true, ..Default::default() });
         ru.settle();
-        assert_eq!(ru.ui.state.menu.open, Some(crate::menu::FILE_MENU), "Alt+Ф (the A key) opens Файл");
+        assert_eq!(ru.ui.state.menu.open, by_letter(crate::menu::FILE_MENU), "Alt+Ф (the A key) opens Файл (not on macOS)");
         i18n::set("en");
         let mut h = host(Mode::Cutter, (500.0, 600.0), 1.0);
         assert_eq!(h.ui.state.menu.narrow, Some(true));
