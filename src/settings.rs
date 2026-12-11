@@ -31,6 +31,8 @@ pub struct Settings {
     pub key_play: String,
     pub key_previous: String,
     pub key_next: String,
+    /// The one-time Hire Me note after the first saved cut was shown.
+    pub hire_shown: bool,
 }
 
 /// A key code as people read it: "Space", "←", "P", "5".
@@ -68,6 +70,7 @@ impl Default for Settings {
             key_play: "Space".into(),
             key_previous: "ArrowLeft".into(),
             key_next: "ArrowRight".into(),
+            hire_shown: false,
             aspect: None,
             language: String::new(),
             last_area: None,
@@ -125,6 +128,7 @@ impl Settings {
                 "key_play" if !value.is_empty() => s.key_play = value.into(),
                 "key_previous" if !value.is_empty() => s.key_previous = value.into(),
                 "key_next" if !value.is_empty() => s.key_next = value.into(),
+                "hire_shown" => s.hire_shown = flag(value, s.hire_shown),
                 "last_area" => {
                     let n: Vec<i32> = value.split(',').filter_map(|v| v.trim().parse().ok()).collect();
                     if let [x, y, w, h] = n[..] {
@@ -139,7 +143,7 @@ impl Settings {
 
     fn to_text(&self) -> String {
         format!(
-            "hotkey={}\ncountdown={}\nsound={}\ncursor={}\nfolder={}\nkeep_bar={}\naspect={}\nlanguage={}\nlast_area={}\nupdates={}\nkey_play={}\nkey_previous={}\nkey_next={}\n",
+            "hotkey={}\ncountdown={}\nsound={}\ncursor={}\nfolder={}\nkeep_bar={}\naspect={}\nlanguage={}\nlast_area={}\nupdates={}\nkey_play={}\nkey_previous={}\nkey_next={}\nhire_shown={}\n",
             self.hotkey,
             self.countdown,
             self.sound,
@@ -152,7 +156,8 @@ impl Settings {
             self.updates,
             self.key_play,
             self.key_previous,
-            self.key_next
+            self.key_next,
+            self.hire_shown
         )
     }
 }
@@ -201,6 +206,7 @@ mod tests {
             key_play: "KeyP".into(),
             key_previous: "Comma".into(),
             key_next: "Period".into(),
+            hire_shown: true,
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         let d = Settings::parse("sound=maybe\nnonsense\nhotkey=\n");

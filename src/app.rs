@@ -33,7 +33,7 @@ const FRAME_WAITING: (u8, u8, u8) = (140, 146, 158);
 
 /// Recording bar and About panel sizes, points.
 const BAR: (f32, f32) = (340.0, 44.0);
-const PANEL: (f32, f32) = (420.0, 300.0);
+const PANEL: (f32, f32) = (420.0, 360.0);
 const SETTINGS_PANEL: (f32, f32) = (540.0, 600.0);
 /// The language menu's width, points.
 const LANGUAGE_MENU_WIDTH: f32 = 200.0;
@@ -252,7 +252,17 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
         }
         Event::Thumbs(path, frames) => cutter::thumbs(app, cx, path, frames),
         Event::CutProgress(done) => cutter::progress(app, done),
-        Event::CutSaved(result) => cutter::saved(app, result),
+        Event::CutSaved(result) => {
+            let ok = result.is_ok();
+            cutter::saved(app, result);
+            // Once ever, after the first cut saved: a quiet note that hides by itself.
+            if ok && !app.settings.hire_shown {
+                app.settings.hire_shown = true;
+                app.settings.save();
+                app.cutter.hire_note = true;
+                cx.after(app.mailbox, 12_000.0, |app: &mut App, _cx| app.cutter.hire_note = false);
+            }
+        }
     }
 }
 
@@ -654,6 +664,7 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: crate::menu::Action
             return;
         }
         Action::About => return show_panel(app, cx, Mode::About, PANEL),
+        Action::HireMe => return cx.open_url(HIRE_ME),
         Action::Settings => return show_panel(app, cx, Mode::Settings, SETTINGS_PANEL),
         #[cfg(target_os = "emscripten")]
         Action::GetTheApp => return cx.open_url("download.html"),
@@ -864,6 +875,9 @@ pub(crate) fn text_button(text: &'static str, label: &'static str, run: impl Fn(
         .children(SkiaLabel::new(text).font_size(13).text_color(TEXT))
 }
 
+/// Where Hire Me leads.
+pub(crate) const HIRE_ME: &str = "https://taublast.github.io/about/";
+
 fn about_face() -> Build<SkiaLayout> {
     panel_host(Mode::About, PANEL, tr("About DrawnCut"), SkiaLayer::new().fill().children(
             SkiaStack::new().fill().spacing(10).padding(28).children((
@@ -900,6 +914,19 @@ fn about_face() -> Build<SkiaLayout> {
                     .accessibility_role(Aria::LINK)
                     .on_hovered(|me, _app: &mut App, _cx, on| me.set_text_color(if on { Color::from_rgb(160, 195, 255) } else { LINK }))
                     .on_tapped(|_me, _app: &mut App, cx| cx.open_url("https://github.com/taublast/DrawnCut.Releases/releases")),
+                SkiaStack::new().spacing(8).margin((0, 6, 0, 0)).children((
+                    SkiaLabel::new("Made by Nick Kovalsky").font_size(13).text_color(MUTED),
+                    SkiaShape::new()
+                        .corner_radius(6)
+                        .background_color(CHIP)
+                        .padding((12, 6))
+                        .accessibility_role(Aria::LINK)
+                        .accessibility_label(tr("Hire Nick Kovalsky"))
+                        .horizontal_options(LayoutOptions::Start)
+                        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { CHIP_HOVER } else { CHIP }))
+                        .on_tapped(|_me, _app: &mut App, cx| cx.open_url(HIRE_ME))
+                        .children(SkiaLabel::new("Hire Me").font_size(13).text_color(TEXT)),
+                )),
                 // A newer version: what it is and its download.
                 SkiaRow::new()
                     .fill_x()
@@ -1633,7 +1660,7 @@ mod tests {
         let r = h.rect(h.ui.state.menu.titles[crate::menu::HELP_MENU]);
         h.tap(r.center_x(), r.center_y());
         assert_eq!(h.ui.state.menu.open, Some(crate::menu::HELP_MENU));
-        let about = *h.ui.state.menu.items.last().unwrap();
+        let about = h.ui.state.menu.items[h.ui.state.menu.items.len() - 2];
         let r = h.rect(about);
         h.tap(r.center_x(), r.center_y());
         assert_eq!(h.ui.state.overlay, Some(Mode::About), "a click on About opens it");
@@ -1652,7 +1679,7 @@ mod tests {
         h.settle();
         let r = h.rect(h.ui.state.menu.titles[crate::menu::HELP_MENU]);
         h.tap(r.center_x(), r.center_y());
-        let about = *h.ui.state.menu.items.last().unwrap();
+        let about = h.ui.state.menu.items[h.ui.state.menu.items.len() - 2];
         let r = h.rect(about);
         h.tap(r.center_x(), r.center_y());
         h.frame_after(drawnui::ACCESSIBILITY_INTERVAL_MS);
@@ -1699,7 +1726,9 @@ mod tests {
             h.key_down("KeyH", Modifiers { alt: true, ..Default::default() });
         }
         h.settle();
+        // About sits just above the last line, Hire Me.
         h.press_key("End");
+        h.press_key("ArrowUp");
         h.press_key("Enter");
         h.settle();
         assert_eq!((h.ui.state.mode, h.ui.state.overlay), (Mode::Cutter, Some(Mode::About)));

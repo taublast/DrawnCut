@@ -56,7 +56,7 @@ def page(name, lang):
                     f'onclick="try{{localStorage.setItem(\'dc-lang\',\'{c}\')}}catch(e){{}}">{flag(c)}{n}</a>' for c, n in LANGS)
     menu = (f'<details class="lang-menu"><summary title="Language">{flag(lang)}{dict(LANGS)[lang]}</summary>'
             f'<div class="lang-list">{items}</div></details>')
-    s = s.replace("</nav>", menu + "</nav>", 1)
+    s = s.replace('<a class="hire-btn"', menu + '<a class="hire-btn"', 1)
     out = os.path.join(dist, pre.rstrip("/"), name) if pre else os.path.join(dist, name)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     open(out, "w", encoding="utf-8", newline="\n").write(s)

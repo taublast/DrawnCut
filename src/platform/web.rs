@@ -264,7 +264,7 @@ pub fn open_path(_path: &Path) {}
 pub fn reveal(_path: &Path) {}
 /// The browser can hand a video file to the system's share sheet.
 pub fn can_share() -> bool {
-    js_text("Trim.canShare()") == "1"
+    js_text("(window.Trim && Trim.canShare ? Trim.canShare() : \"0\")") == "1"
 }
 pub fn share(_path: &Path) {
     js("Trim.share()");
