@@ -17,23 +17,23 @@
   "sr": "Isecite video u pregledaču tačno na kadar. Ništa se ne otprema: video ostaje na vašem računaru.",
   "ru": "Обрежьте видео в браузере точно по кадру. Ничего не загружается: видео остаётся на вашем компьютере."
  },
- "Download DrawnCut for Windows and macOS": {
-  "de": "DrawnCut für Windows und macOS herunterladen",
-  "es": "Descarga DrawnCut para Windows y macOS",
-  "fr": "Télécharger DrawnCut pour Windows et macOS",
-  "it": "Scarica DrawnCut per Windows e macOS",
-  "pt": "Baixe o DrawnCut para Windows e macOS",
-  "sr": "Preuzmite DrawnCut za Windows i macOS",
-  "ru": "Скачать DrawnCut для Windows и macOS"
+ "Download DrawnCut for Windows and Mac": {
+  "de": "DrawnCut für Windows und Mac herunterladen",
+  "es": "Descarga DrawnCut para Windows y Mac",
+  "fr": "Télécharger DrawnCut pour Windows et Mac",
+  "it": "Scarica DrawnCut per Windows e Mac",
+  "pt": "Baixe o DrawnCut para Windows e Mac",
+  "sr": "Preuzmite DrawnCut za Windows i Mac",
+  "ru": "Скачать DrawnCut для Windows и Mac"
  },
- "DrawnCut records part of your screen at 60 fps with sound, then trims it to the exact frame. For Windows and macOS.": {
-  "de": "DrawnCut nimmt einen Teil des Bildschirms mit 60 fps und Ton auf und schneidet ihn aufs Bild genau. Für Windows und macOS.",
-  "es": "DrawnCut graba parte de tu pantalla a 60 fps con sonido y la recorta al fotograma exacto. Para Windows y macOS.",
-  "fr": "DrawnCut enregistre une partie de l'écran à 60 i/s avec le son, puis la coupe à l'image près. Pour Windows et macOS.",
-  "it": "DrawnCut registra parte dello schermo a 60 fps con audio e la taglia al fotogramma esatto. Per Windows e macOS.",
-  "pt": "O DrawnCut grava parte da tela a 60 fps com som e corta no quadro exato. Para Windows e macOS.",
-  "sr": "DrawnCut snima deo ekrana u 60 fps sa zvukom i seče ga tačno na kadar. Za Windows i macOS.",
-  "ru": "DrawnCut записывает часть экрана в 60 fps со звуком и обрезает запись точно по кадру. Для Windows и macOS."
+ "DrawnCut records part of your screen at 60 fps with sound, then trims it to the exact frame. For Windows and Mac.": {
+  "de": "DrawnCut nimmt einen Teil des Bildschirms mit 60 fps und Ton auf und schneidet ihn aufs Bild genau. Für Windows und Mac.",
+  "es": "DrawnCut graba parte de tu pantalla a 60 fps con sonido y la recorta al fotograma exacto. Para Windows y Mac.",
+  "fr": "DrawnCut enregistre une partie de l'écran à 60 i/s avec le son, puis la coupe à l'image près. Pour Windows et Mac.",
+  "it": "DrawnCut registra parte dello schermo a 60 fps con audio e la taglia al fotogramma esatto. Per Windows e Mac.",
+  "pt": "O DrawnCut grava parte da tela a 60 fps com som e corta no quadro exato. Para Windows e Mac.",
+  "sr": "DrawnCut snima deo ekrana u 60 fps sa zvukom i seče ga tačno na kadar. Za Windows i Mac.",
+  "ru": "DrawnCut записывает часть экрана в 60 fps со звуком и обрезает запись точно по кадру. Для Windows и Mac."
  },
  ">Screen recorder<": {
   "de": ">Bildschirmrekorder<",
@@ -215,14 +215,14 @@
   "sr": ">Napravljeno uz DrawnUI<",
   "ru": ">Сделано на DrawnUI<"
  },
- "DrawnCut for <em>Windows and macOS</em>": {
-  "de": "DrawnCut für <em>Windows und macOS</em>",
-  "es": "DrawnCut para <em>Windows y macOS</em>",
-  "fr": "DrawnCut pour <em>Windows et macOS</em>",
-  "it": "DrawnCut per <em>Windows e macOS</em>",
-  "pt": "DrawnCut para <em>Windows e macOS</em>",
-  "sr": "DrawnCut za <em>Windows i macOS</em>",
-  "ru": "DrawnCut для <em>Windows и macOS</em>"
+ "DrawnCut for <em>Windows and Mac</em>": {
+  "de": "DrawnCut für <em>Windows und Mac</em>",
+  "es": "DrawnCut para <em>Windows y Mac</em>",
+  "fr": "DrawnCut pour <em>Windows et Mac</em>",
+  "it": "DrawnCut per <em>Windows e Mac</em>",
+  "pt": "DrawnCut para <em>Windows e Mac</em>",
+  "sr": "DrawnCut za <em>Windows i Mac</em>",
+  "ru": "DrawnCut для <em>Windows и Mac</em>"
  },
  "Record part of your screen with one key, then trim it to the exact frame.": {
   "de": "Nimm einen Teil des Bildschirms mit einer Taste auf und schneide ihn aufs Bild genau.",

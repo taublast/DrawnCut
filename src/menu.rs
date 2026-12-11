@@ -213,7 +213,7 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             help
         }
         #[cfg(target_os = "emscripten")]
-        HELP_MENU => vec![line(tr("DrawnCut for Windows and macOS"), "", Action::GetTheApp), Entry::Separator, line(tr("About"), "", Action::About)],
+        HELP_MENU => vec![line(tr("DrawnCut for Windows and Mac"), "", Action::GetTheApp), Entry::Separator, line(tr("About"), "", Action::About)],
         _ => Vec::new(),
     }
 }
