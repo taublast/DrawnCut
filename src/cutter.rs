@@ -450,13 +450,13 @@ pub fn face(app: &mut App) -> Build<SkiaLayout> {
     let editor = editor(app);
     // The browser has no title bar: the page says what it is around the editor.
     #[cfg(target_os = "emscripten")]
-    return web_page(editor);
+    return SkiaLayer::new().fill().children((web_page(editor), size_grip()));
     #[allow(unreachable_code)]
     SkiaLayer::new().fill().children((editor, size_grip()))
 }
 
-/// The size grip in the bottom right corner: dots that drag the window bigger or smaller.
-#[cfg(not(target_os = "emscripten"))]
+/// The size grip in the bottom right corner: dots that drag the window bigger or smaller. In the
+/// browser it marks the corner; the browser window resizes from its own edge.
 fn size_grip() -> Build<SkiaShape> {
     const GRIP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="#000"><circle cx="10" cy="2" r="1.1"/><circle cx="10" cy="6" r="1.1"/><circle cx="6" cy="6" r="1.1"/><circle cx="10" cy="10" r="1.1"/><circle cx="6" cy="10" r="1.1"/><circle cx="2" cy="10" r="1.1"/></svg>"##;
     SkiaShape::new()
@@ -466,17 +466,13 @@ fn size_grip() -> Build<SkiaShape> {
         .horizontal_options(LayoutOptions::End)
         .vertical_options(LayoutOptions::End)
         .accessibility_role(Aria::PRESENTATION)
-        .tooltip(tr("Drag to resize"))
+        .tooltip(if cfg!(target_os = "emscripten") { "" } else { tr("Drag to resize") })
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_opacity(if on { 1.0 } else { 0.6 }))
         .opacity(0.6)
         .on_down(|_me, _app: &mut App, _cx, _g| {
             crate::platform::start_resize();
         })
         .children(SkiaSvg::from_string(GRIP).width_request(12).height_request(12).tint_color(app::MUTED).center())
-}
-#[cfg(target_os = "emscripten")]
-fn size_grip() -> Build<SkiaShape> {
-    SkiaShape::new()
 }
 
 #[cfg(target_os = "emscripten")]
