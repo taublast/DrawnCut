@@ -37,7 +37,7 @@ nav a.link:hover, nav a.link:focus-visible { color:var(--text); background:#ffff
 .note { color:var(--muted); font-size:13px; margin-top:12px; }
 .mock { border-radius:16px; border:1px solid var(--line); background:var(--panel); padding:22px; box-shadow:0 30px 80px -30px #000; }
 .mock .screen { height:220px; border-radius:10px; background:linear-gradient(135deg,#2a3142,#1d2230); position:relative; overflow:hidden; }
-.mock .area { position:absolute; left:18%; top:20%; width:58%; height:56%; border:2px dashed var(--yellow); border-radius:6px; background:#f5b93a10; }
+.mock .area { position:absolute; left:21%; top:20%; width:58%; height:56%; border:2px dashed var(--yellow); border-radius:6px; background:#f5b93a10; }
 .mock .bar { position:absolute; left:50%; bottom:14px; transform:translateX(-50%); display:flex; gap:10px; align-items:center; padding:8px 14px; border-radius:10px; background:#12141aee; font-size:13px; border:1px solid var(--line); }
 .mock .dot { width:10px; height:10px; border-radius:50%; background:var(--red); animation:blink 1.2s infinite; }
 @keyframes blink { 50% { opacity:.3; } }
