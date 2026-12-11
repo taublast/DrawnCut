@@ -27,9 +27,6 @@ const SECOND: i64 = 10_000_000;
 
 #[derive(Default)]
 pub struct Cutter {
-    /// The web page's "Made with DrawnUI" under the mouse.
-    #[cfg_attr(not(target_os = "emscripten"), allow(dead_code))]
-    pub(crate) footer_hover: bool,
     pub(crate) cut: Option<Cut>,
     view: Handle<VideoView>,
     timeline: Handle<Timeline>,
@@ -457,10 +454,7 @@ fn playing(app: &App) -> bool {
 
 pub fn face(app: &mut App) -> Build<SkiaLayout> {
     let editor = editor(app);
-    // The browser has no title bar: the page says what it is around the editor.
-    #[cfg(target_os = "emscripten")]
-    return SkiaLayer::new().fill().children((web_page(editor), size_grip()));
-    #[allow(unreachable_code)]
+    // On the web the HTML page around the canvas says what it is.
     SkiaLayer::new().fill().children((editor, size_grip()))
 }
 
@@ -490,79 +484,7 @@ fn size_grip() -> Build<SkiaShape> {
     SkiaShape::new()
 }
 
-#[cfg(target_os = "emscripten")]
-const SCISSORS: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12"/></svg>"##;
-#[cfg(target_os = "emscripten")]
-const LOCK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>"##;
 const FILM: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 8h4M3 12h4M3 16h4M17 8h4M17 12h4M17 16h4"/></svg>"##;
-/// The web page's header and footer, a little darker than the editor.
-#[cfg(target_os = "emscripten")]
-const PAGE_BAR: Color = Color::from_rgb(20, 22, 28);
-
-/// The page around the editor: what this is and that nothing leaves the computer, then the
-/// editor, then who made it.
-#[cfg(target_os = "emscripten")]
-fn web_page(editor: Build<SkiaLayout>) -> Build<SkiaLayout> {
-    SkiaGrid::new()
-        .row_definitions(vec![GridLength::Auto, GridLength::STAR, GridLength::Auto])
-        .column_definitions(vec![GridLength::STAR])
-        .fill()
-        .background_color(app::SURFACE)
-        .children((
-            SkiaRow::new()
-                .fill_x()
-                .padding((20, 12))
-                .spacing(12)
-                .background_color(PAGE_BAR)
-                .children((
-                    // The web trimmer's icon (the desktop app has its own).
-                    SkiaSvg::from_string(include_str!("../brand/icon-web.svg"))
-                        .width_request(38)
-                        .height_request(38)
-                        .vertical_options(LayoutOptions::Center)
-                        .accessibility_role(Aria::PRESENTATION),
-                    SkiaStack::new().spacing(1).vertical_options(LayoutOptions::Center).children((
-                        SkiaLabel::new("DrawnCut").font_size(19).text_color(app::TEXT).accessibility_role(Aria::HEADING),
-                        SkiaLabel::new(tr("Trim videos right in your browser")).font_size(13).text_color(app::MUTED),
-                    )),
-                    SkiaLayer::new().fill_x(),
-                    SkiaShape::new()
-                        .corner_radius(14)
-                        .background_color(Color::from_argb(22, 120, 220, 140))
-                        .padding((12, 6))
-                        .vertical_options(LayoutOptions::Center)
-                        .children(SkiaRow::new().spacing(7).children((
-                            SkiaSvg::from_string(LOCK).width_request(14).height_request(14).vertical_options(LayoutOptions::Center).tint_color(Color::from_rgb(120, 220, 140)),
-                            SkiaLabel::new(tr("Your video never leaves your computer")).font_size(12).text_color(Color::from_rgb(170, 230, 180)).vertical_options(LayoutOptions::Center),
-                        ))),
-                )),
-            editor.row(1),
-            SkiaLayer::new().row(2).fill_x().padding((20, 8)).background_color(PAGE_BAR).children(
-                SkiaRow::new()
-                    .spacing(6)
-                    .horizontal_options(LayoutOptions::End)
-                    .accessibility_role(Aria::LINK)
-                    .accessibility_label(tr("Made with DrawnUI"))
-                    .on_hovered(|_me, app: &mut App, _cx, on| app.cutter.footer_hover = on)
-                    .on_tapped(|_me, _app: &mut App, cx| cx.open_url("https://drawnui.net"))
-                    .children((
-                        // The DrawnUI logo, in the label's color.
-                        SkiaSvg::from_string(include_str!("../assets/drawnui.svg"))
-                            .width_request(18)
-                            .height_request(18)
-                            .vertical_options(LayoutOptions::Center)
-                            .accessibility_role(Aria::PRESENTATION)
-                            .observe(|me, app: &App| me.set_tint_color(if app.cutter.footer_hover { app::TEXT } else { app::MUTED })),
-                        SkiaLabel::new(tr("Made with DrawnUI"))
-                            .font_size(12)
-                            .vertical_options(LayoutOptions::Center)
-                            .accessibility_role(Aria::PRESENTATION)
-                            .observe(|me, app: &App| me.set_text_color(if app.cutter.footer_hover { app::TEXT } else { app::MUTED })),
-                    )),
-            ),
-        ))
-}
-
 /// What shows before a video is open: a place to drop one and a button to choose one.
 fn empty_state() -> Build<SkiaShape> {
     SkiaShape::new()

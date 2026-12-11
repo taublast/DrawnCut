@@ -1,24 +1,60 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Trim video online, without uploading</title>
-    <meta name="description" content="Trim a video in your browser, frame exact. Nothing is uploaded: the video stays on your computer." />
-    <link rel="icon" href="favicon.ico" />
-    <style>
-      html, body { margin: 0; height: 100%; background: #16181d; overflow: hidden; }
-      canvas { width: 100vw; height: 100vh; height: 100dvh; display: block; touch-action: none; }
-    </style>
-  </head>
-  <body>
-    <canvas id="canvas"></canvas>
-    <script src="DrawnCut.js"></script>
-    <script src="drawnui_host.js"></script>
-    <script type="module">
-      import "./trim.js";
-      const started = await DrawnUi.start({ canvas: document.getElementById("canvas"), create: createDrawnUi });
-      Trim.attach(started);
-    </script>
-  </body>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Trim video online, without uploading | DrawnCut</title>
+<meta name="description" content="Trim a video in your browser to the exact frame. Nothing is uploaded: your video stays on your computer." />
+<link rel="icon" href="favicon.ico" />
+<link rel="stylesheet" href="site.css" />
+</head>
+<body>
+<header class="wrap"><nav aria-label="Site">
+<a href="./" style="display:contents"><img src="icon-web.svg" alt="" /><b>DrawnCut</b></a>
+<span class="sp"></span>
+<a class="link" href="./#desktop">Screen recorder</a>
+<a class="link" href="download.html">Download</a>
+</nav></header>
+<main>
+<section class="wrap hero">
+<h1>Trim any video <em>to the exact frame</em></h1>
+<p>Right in your browser. Drop a video, set start and end, save.</p>
+<div class="pill"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Your video never leaves your computer</div>
+</section>
+<section class="wrap" aria-label="Video trimmer">
+<div class="stage"><canvas id="canvas"></canvas></div>
+</section>
+<section class="desk" id="desktop"><div class="wrap deskgrid">
+<div>
+<h2><img src="icon-desktop.svg" alt="" />Record your screen too</h2>
+<p class="lead">DrawnCut for Windows and macOS records any part of your screen, then trims it in the same window.</p>
+<ul class="points">
+<li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><div><b>One key to record</b><span>Press <kbd>Alt</kbd>+<kbd>4</kbd> (<kbd>⌘</kbd>+<kbd>4</kbd> on Mac), drag an area or click a window. Press it again to stop.</span></div></li>
+<li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><div><b>Smooth 60 fps with sound</b><span>A small MP4, ready to share. The mouse cursor shows if you want it.</span></div></li>
+<li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><div><b>Trim right after recording</b><span>Cut to the exact frame and save. The same trimmer as on this page.</span></div></li>
+</ul>
+<div class="btns">
+<a class="btn" data-os="win" href="#"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.5 10.5 4.4v7.1H3zM11.5 4.3 21 3v8.5h-9.5zM3 12.5h7.5v7.1L3 18.5zM11.5 12.5H21V21l-9.5-1.3z"/></svg>Download for Windows</a>
+<a class="btn" data-os="mac" href="#"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.4 12.6c0-2.4 2-3.6 2.1-3.7-1.1-1.7-2.9-1.9-3.5-1.9-1.5-.2-2.9.9-3.7.9s-1.9-.9-3.2-.8c-1.6 0-3.1 1-4 2.4-1.7 3-.4 7.4 1.2 9.8.8 1.2 1.8 2.5 3 2.4 1.2 0 1.7-.8 3.1-.8s1.9.8 3.2.8 2.1-1.2 2.9-2.4c.9-1.3 1.3-2.6 1.3-2.7 0 0-2.5-1-2.4-4zM14 5.4c.7-.8 1.1-1.9 1-3-1 0-2.1.7-2.8 1.5-.6.7-1.2 1.8-1 2.9 1.1.1 2.1-.6 2.8-1.4z"/></svg>Download for macOS</a>
+</div>
+<div class="note" data-version></div>
+</div>
+<div class="mock" aria-hidden="true"><div class="screen"><div class="area"></div><div class="bar"><span class="dot"></span>00:07 · Stop</div></div>
+<div class="keys"><kbd>Alt</kbd> + <kbd>4</kbd> starts · again stops</div></div>
+</div></section>
+</main>
+<footer><div class="wrap">
+<span>© 2026 AppoMobi</span><span class="sp"></span>
+<a href="https://github.com/taublast/DrawnCut.Releases/releases">Releases</a>
+<a href="https://drawnui.net"><img src="assets/drawnui.svg" alt="" />Made with DrawnUI</a>
+</div></footer>
+<script src="downloads.js"></script>
+<script src="DrawnCut.js"></script>
+<script src="drawnui_host.js"></script>
+<script type="module">
+import "./trim.js";
+const started = await DrawnUi.start({ canvas: document.getElementById("canvas"), create: createDrawnUi, history: false });
+Trim.attach(started);
+</script>
+</body>
 </html>
