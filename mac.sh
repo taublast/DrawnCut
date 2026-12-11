@@ -110,9 +110,20 @@ cat > "$contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+if [ -f mac-signing.properties ] && [ -z "${MAC_TEAM:-}" ]; then
+    MAC_TEAM=$(sed -n 's/^MAC_TEAM=//p' mac-signing.properties | head -1)
+fi
 if [ "$action" = dev ]; then
     identity=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -1)
-    codesign --force --options runtime --sign "${identity:--}" "$app"
+    if [ -n "$identity" ] && [ -n "${MAC_TEAM:-}" ]; then
+        # The requirement macOS keys its permissions (Screen Recording) to: this bundle id from this
+        # team, whatever the certificate. The Developer ID release meets it too, so one Allow
+        # serves the dev builds and the release.
+        codesign --force --options runtime --sign "$identity" \
+            -r="designated => anchor apple generic and identifier \"$bundle_id\" and certificate leaf[subject.OU] = \"$MAC_TEAM\"" "$app"
+    else
+        codesign --force --options runtime --sign "${identity:--}" "$app"
+    fi
     echo "built: $app"
     exit 0
 fi
@@ -123,9 +134,6 @@ echo "built: $app"
 
 # 3. Developer ID and notarization through Xcode's account: a hand-made archive is all
 # `xcodebuild -exportArchive` needs.
-if [ -f mac-signing.properties ] && [ -z "${MAC_TEAM:-}" ]; then
-    MAC_TEAM=$(sed -n 's/^MAC_TEAM=//p' mac-signing.properties | head -1)
-fi
 # The team is never guessed: a keychain can hold certificates of several teams.
 team="${MAC_TEAM:-}"
 [ -n "$team" ] || { echo "set MAC_TEAM (the team to sign for) in the environment or mac-signing.properties"; exit 1; }
