@@ -61,3 +61,6 @@ footer img { width:20px; height:20px; opacity:.85; }
 .lang-list span { color:var(--text); }
 .lang-list a::before, .lang-list span::before { content:""; width:6px; height:6px; border-radius:50%; flex:none; }
 .lang-list span::before { background:var(--yellow); }
+.flag { flex:none; border-radius:3px; box-shadow:0 0 0 1px #ffffff26; }
+.lang-list a::before, .lang-list span::before { content:none; }
+.lang-list span { font-weight:600; background:#ffffff0a; }

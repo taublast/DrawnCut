@@ -11,6 +11,27 @@ dist = sys.argv[1]
 texts = json.load(open(os.path.join(here, "site-i18n.json"), encoding="utf-8"))
 codes = "|".join(c for c, _ in LANGS[1:])
 
+# Small flags left of the language names (3:2, simple shapes, no coats of arms).
+def _bands(colors, vertical=False):
+    n = len(colors)
+    if vertical:
+        return "".join(f'<rect x="{i*30/n:g}" width="{30/n:g}" height="20" fill="{c}"/>' for i, c in enumerate(colors))
+    return "".join(f'<rect y="{i*20/n:g}" width="30" height="{20/n:g}" fill="{c}"/>' for i, c in enumerate(colors))
+FLAGS = {
+    "en": '<rect width="30" height="20" fill="#012169"/><path d="M0 0L30 20M30 0L0 20" stroke="#fff" stroke-width="4"/>'
+          '<path d="M0 0L30 20M30 0L0 20" stroke="#C8102E" stroke-width="1.6"/><path d="M15 0V20M0 10H30" stroke="#fff" stroke-width="6"/>'
+          '<path d="M15 0V20M0 10H30" stroke="#C8102E" stroke-width="3.4"/>',
+    "de": _bands(["#000", "#DD0000", "#FFCE00"]),
+    "es": '<rect width="30" height="20" fill="#AA151B"/><rect y="5" width="30" height="10" fill="#F1BF00"/>',
+    "fr": _bands(["#0055A4", "#fff", "#EF4135"], True),
+    "it": _bands(["#009246", "#fff", "#CE2B37"], True),
+    "pt": '<rect width="30" height="20" fill="#FF0000"/><rect width="12" height="20" fill="#006600"/><circle cx="12" cy="10" r="4.2" fill="#FFCC00"/>',
+    "sr": _bands(["#C6363C", "#0C4076", "#fff"]),
+    "ru": _bands(["#fff", "#0039A6", "#D52B1E"]),
+}
+def flag(c):
+    return f'<svg class="flag" viewBox="0 0 30 20" width="21" height="14" aria-hidden="true">{FLAGS[c]}</svg>'
+
 def page(name, lang):
     s = open(os.path.join(here, name), encoding="utf-8").read()
     if lang != "en":
@@ -30,10 +51,10 @@ def page(name, lang):
           f'.match(/^({codes})\\b/);if(l)location.replace("/"+l[1]+location.pathname+location.search+location.hash)}})();</script>\n'
           if lang == "en" else "")
     s = s.replace("<head>\n", f'<head>\n<base href="/" />\n{go}<link rel="canonical" href="{SITE}/{pre}{path}" />\n{alt}', 1)
-    items = "".join(f'<span lang="{c}" aria-current="true">{n}</span>' if c == lang else
+    items = "".join(f'<span lang="{c}" aria-current="true">{flag(c)}{n}</span>' if c == lang else
                     f'<a href="/{"" if c == "en" else c + "/"}{path}" hreflang="{c}" lang="{c}" '
-                    f'onclick="try{{localStorage.setItem(\'dc-lang\',\'{c}\')}}catch(e){{}}">{n}</a>' for c, n in LANGS)
-    menu = (f'<details class="lang-menu"><summary title="Language">{dict(LANGS)[lang]}</summary>'
+                    f'onclick="try{{localStorage.setItem(\'dc-lang\',\'{c}\')}}catch(e){{}}">{flag(c)}{n}</a>' for c, n in LANGS)
+    menu = (f'<details class="lang-menu"><summary title="Language">{flag(lang)}{dict(LANGS)[lang]}</summary>'
             f'<div class="lang-list">{items}</div></details>')
     s = s.replace("</nav>", menu + "</nav>", 1)
     out = os.path.join(dist, pre.rstrip("/"), name) if pre else os.path.join(dist, name)
