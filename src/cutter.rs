@@ -27,21 +27,24 @@ const SECOND: i64 = 10_000_000;
 
 #[derive(Default)]
 pub struct Cutter {
-    cut: Option<Cut>,
+    /// The web page's "Made with DrawnUI" under the mouse.
+    #[cfg_attr(not(target_os = "emscripten"), allow(dead_code))]
+    pub(crate) footer_hover: bool,
+    pub(crate) cut: Option<Cut>,
     view: Handle<VideoView>,
     timeline: Handle<Timeline>,
     /// What the status line says: progress, the saved file, an error; empty = the key hints.
-    note: String,
-    saving: bool,
-    saved: Option<PathBuf>,
+    pub(crate) note: String,
+    pub(crate) saving: bool,
+    pub(crate) saved: Option<PathBuf>,
     /// The start and end before each change, newest last.
-    undo: Vec<(i64, i64)>,
+    pub(crate) undo: Vec<(i64, i64)>,
     /// What Undo took back, newest last; a new change empties it.
-    redo: Vec<(i64, i64)>,
+    pub(crate) redo: Vec<(i64, i64)>,
 }
 
 /// The video open in the cutter. Times in 100 ns units; `end` is the time after the last frame kept.
-struct Cut {
+pub(crate) struct Cut {
     path: PathBuf,
     info: VideoInfo,
     player: Player,
@@ -290,7 +293,7 @@ fn toggle_play(app: &mut App, cx: &mut Cx) {
 }
 
 /// Writes the kept part as "<name> cut.mp4" (or "cut 2", ...) next to the original.
-fn save(app: &mut App) {
+pub fn save(app: &mut App) {
     let c = &mut app.cutter;
     let Some(cut) = &c.cut else { return };
     if c.saving {
@@ -343,6 +346,8 @@ pub fn key(app: &mut App, cx: &mut Cx, e: &KeyEvent) -> bool {
     let m = e.keyboard.modifiers;
     if m.ctrl || m.meta {
         match e.key {
+            "KeyO" => choose(app),
+            "KeyS" => save(app),
             "KeyZ" => undo(app, cx, !m.shift),
             "KeyY" => undo(app, cx, false),
             _ => return false,
@@ -487,13 +492,27 @@ fn web_page(editor: Build<SkiaLayout>) -> Build<SkiaLayout> {
                 )),
             editor.row(1),
             SkiaLayer::new().row(2).fill_x().padding((20, 8)).background_color(PAGE_BAR).children(
-                SkiaLabel::new(tr("Made with DrawnUI for Rust"))
-                    .font_size(12)
-                    .text_color(app::MUTED)
+                SkiaRow::new()
+                    .spacing(6)
                     .horizontal_options(LayoutOptions::Center)
                     .accessibility_role(Aria::LINK)
-                    .on_hovered(|me, _app: &mut App, _cx, on| me.set_text_color(if on { app::TEXT } else { app::MUTED }))
-                    .on_tapped(|_me, _app: &mut App, cx| cx.open_url("https://drawnui.net")),
+                    .accessibility_label(tr("Made with DrawnUI"))
+                    .on_hovered(|_me, app: &mut App, _cx, on| app.cutter.footer_hover = on)
+                    .on_tapped(|_me, _app: &mut App, cx| cx.open_url("https://drawnui.net"))
+                    .children((
+                        // The DrawnUI logo, in the label's color.
+                        SkiaSvg::from_string(include_str!("../assets/drawnui.svg"))
+                            .width_request(18)
+                            .height_request(18)
+                            .vertical_options(LayoutOptions::Center)
+                            .accessibility_role(Aria::PRESENTATION)
+                            .observe(|me, app: &App| me.set_tint_color(if app.cutter.footer_hover { app::TEXT } else { app::MUTED })),
+                        SkiaLabel::new(tr("Made with DrawnUI"))
+                            .font_size(12)
+                            .vertical_options(LayoutOptions::Center)
+                            .accessibility_role(Aria::PRESENTATION)
+                            .observe(|me, app: &App| me.set_text_color(if app.cutter.footer_hover { app::TEXT } else { app::MUTED })),
+                    )),
             ),
         ))
 }
@@ -536,7 +555,7 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
     let ready = |me: &mut Mut<SkiaLayout>, app: &App| me.set_is_visible(app.cutter.cut.is_some());
     // The video takes what the rows below leave: the window can be resized.
     SkiaGrid::new()
-        .row_definitions(vec![GridLength::STAR, GridLength::Absolute(ROW), GridLength::Absolute(TIMELINE), GridLength::Absolute(ROW)])
+        .row_definitions(vec![GridLength::Auto, GridLength::STAR, GridLength::Absolute(ROW), GridLength::Absolute(TIMELINE), GridLength::Absolute(ROW)])
         .column_definitions(vec![GridLength::STAR])
         .fill()
         .padding(PADDING)
@@ -544,7 +563,14 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
         .background_color(app::SURFACE)
         .observe(|me, app: &App| me.set_is_visible(app.mode == Mode::Cutter))
         .children((
+            // The menus: titles when the window is wide, the hamburger when narrow.
+            SkiaRow::new()
+                .fill_x()
+                .spacing(4)
+                .margin((-6, -6, 0, 0))
+                .children((crate::menu::hamburger(app), crate::menu::titles(app))),
             SkiaShape::new()
+                .row(1)
                 .fill()
                 .corner_radius(8)
                 .background_color(Color::BLACK)
@@ -553,9 +579,9 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                 .observe(|me, app: &App| me.set_is_visible(app.cutter.cut.is_some()))
                 .children(Build::new(VideoView::default()).fill().assign(&mut app.cutter.view)),
             // Before a video is open it takes the whole editor.
-            empty_state().row_span(4),
+            empty_state().row(1).row_span(4),
             // Play, where it is, what is kept.
-            SkiaRow::new().row(1).fill_x().height_request(ROW).spacing(10).observe(ready).children((
+            SkiaRow::new().row(2).fill_x().height_request(ROW).spacing(10).observe(ready).children((
                 app::icon_button(
                     SkiaLayer::new().width_request(16).height_request(16).center().children((
                         SkiaSvg::from_string(PLAY).fill().tint_color(app::TEXT).observe(|me, app: &App| me.set_is_visible(!playing(app))),
@@ -587,9 +613,9 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                         }))
                     }),
             )),
-            Build::new(Timeline::default()).row(2).fill_x().height_request(TIMELINE).assign(&mut app.cutter.timeline).observe(|me, app: &App| me.set_is_visible(app.cutter.cut.is_some())),
+            Build::new(Timeline::default()).row(3).fill_x().height_request(TIMELINE).assign(&mut app.cutter.timeline).observe(|me, app: &App| me.set_is_visible(app.cutter.cut.is_some())),
             // Open, mark, what happens, save.
-            SkiaRow::new().row(3).fill_x().height_request(ROW).spacing(8).observe(ready).children((
+            SkiaRow::new().row(4).fill_x().height_request(ROW).spacing(8).observe(ready).children((
                 app::text_button(tr("Open video…"), tr("Open another video"), |app| choose(app)),
                 app::text_button(tr("Set start"), tr("Start the cut at this frame (I)"), |_| post(Event::CutKey("KeyI"))),
                 app::text_button(tr("Set end"), tr("End the cut at this frame (O)"), |_| post(Event::CutKey("KeyO"))),

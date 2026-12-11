@@ -10,6 +10,10 @@ use windows::core::{HSTRING, w};
 
 /// `%APPDATA%\DrawnCut\settings.txt`.
 pub fn settings_file() -> PathBuf {
+    // Tests save settings too: never over the user's own.
+    #[cfg(test)]
+    return std::env::temp_dir().join("drawncut-tests").join("settings.txt");
+    #[allow(unreachable_code)]
     PathBuf::from(std::env::var("APPDATA").unwrap_or_default())
         .join("DrawnCut")
         .join("settings.txt")

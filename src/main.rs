@@ -6,6 +6,7 @@
 mod app;
 mod cutter;
 mod i18n;
+mod menu;
 mod picker;
 mod platform;
 mod selection;

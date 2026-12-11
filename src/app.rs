@@ -109,7 +109,10 @@ pub fn post(event: Event) {
 pub struct App {
     pub mode: Mode,
     /// A newer version on GitHub, None while there is none (or the checks are off).
-    update: Option<crate::update::Update>,
+    pub(crate) update: Option<crate::update::Update>,
+    /// Help > Check for updates asked: the answer shows in the trim window.
+    update_asked: bool,
+    pub(crate) menu: crate::menu::MenuState,
     mailbox: Handle<Mailbox>,
     placer: Handle<Placer>,
     /// The ring that ripples out of the record dot when the bar appears.
@@ -141,7 +144,7 @@ pub struct App {
     /// Bumps with every recording, so an old timer never acts on a newer one.
     round: u32,
     /// Holds the faces; a language change builds them again in it.
-    faces: Handle<SkiaLayout>,
+    pub(crate) faces: Handle<SkiaLayout>,
     /// The Language row's chip, where its menu opens.
     language_chip: Handle<SkiaShape>,
     popup: Option<PopupId>,
@@ -196,6 +199,13 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
             if !json.is_empty() {
                 app.update = crate::update::newer(&json, env!("CARGO_PKG_VERSION"), crate::update::ASSET);
                 tray::show_update(app.update.as_ref().map(|u| u.version.as_str()));
+            }
+            if std::mem::take(&mut app.update_asked) {
+                app.cutter.note = match &app.update {
+                    _ if json.is_empty() => tr("Could not reach GitHub").to_string(),
+                    Some(update) => trf("DrawnCut {version} is out: Help, Download", &[("version", &update.version)]),
+                    None => tr("DrawnCut is up to date").to_string(),
+                };
             }
         }
         Event::GetUpdate => {
@@ -552,7 +562,11 @@ fn show_panel(app: &mut App, cx: &mut Cx, mode: Mode, size: (f32, f32)) {
 // ---------------------------------------------------------------- the window's content
 
 fn build(app: &mut App) -> Build<SkiaLayout> {
-    SkiaLayer::new().fill().children((
+    SkiaLayer::new()
+        .fill()
+        // Real mouse moves and presses reach the menus before anything else sees them.
+        .consume_gestures(|_me, app: &mut App, cx, g| crate::menu::note_pointer(app, g) || crate::menu::note_press(app, cx, g))
+        .children((
         Build::new(Mailbox).assign(&mut app.mailbox),
         SkiaLayer::new().fill().assign(&mut app.faces).children(faces(app)),
         Build::new(Placer).fill().assign(&mut app.placer),
@@ -561,7 +575,57 @@ fn build(app: &mut App) -> Build<SkiaLayout> {
 
 /// Everything with text in it, built in the current language.
 fn faces(app: &mut App) -> Build<SkiaLayout> {
-    SkiaLayer::new().fill().children((picker_face(app), bar_face(app), settings_face(app), about_face(), cutter::face(app)))
+    SkiaLayer::new()
+        .fill()
+        .children((picker_face(app), bar_face(app), settings_face(app), about_face(), cutter::face(app), crate::menu::drawer_layer(app)))
+}
+
+/// What a line of the trim window's menus does.
+pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: crate::menu::Action) {
+    use crate::menu::Action;
+    let key = match action {
+        Action::OpenVideo => return cutter::choose(app),
+        Action::Save => return cutter::save(app),
+        #[cfg(not(target_os = "emscripten"))]
+        Action::ShowInFolder => {
+            if let Some(p) = &app.cutter.saved {
+                platform::reveal(p);
+            }
+            return;
+        }
+        #[cfg(not(target_os = "emscripten"))]
+        Action::Close => return close_cutter(app, cx),
+        Action::Undo => "Undo",
+        Action::Redo => "Redo",
+        Action::SetStart => "KeyI",
+        Action::SetEnd => "KeyO",
+        Action::PlayPause => "Space",
+        Action::PreviousFrame => "ArrowLeft",
+        Action::NextFrame => "ArrowRight",
+        Action::GoToStart => "Home",
+        Action::GoToEnd => "End",
+        #[cfg(not(target_os = "emscripten"))]
+        Action::CheckForUpdates => {
+            app.update_asked = true;
+            app.cutter.note = tr("Checking for updates…").to_string();
+            app.settings.updates = true;
+            app.settings.save();
+            crate::update::check(true);
+            return;
+        }
+        #[cfg(not(target_os = "emscripten"))]
+        Action::Download => {
+            if let Some(update) = &app.update {
+                cx.open_url(&update.url);
+            }
+            return;
+        }
+        #[cfg(not(target_os = "emscripten"))]
+        Action::About => return show_panel(app, cx, Mode::About, PANEL),
+        #[cfg(target_os = "emscripten")]
+        Action::GetTheApp => return cx.open_url("https://github.com/taublast/DrawnCut.Releases/releases"),
+    };
+    cutter::act(app, cx, key, false);
 }
 
 fn shown_in(modes: &'static [Mode]) -> impl Fn(&mut Mut<'_, SkiaLayout>, &App) + 'static {
@@ -1237,7 +1301,7 @@ fn make_ui(app: App, font: Option<&[u8]>) -> Ui<App> {
             return true;
         }
         if app.mode == Mode::Cutter {
-            return !e.handled && cutter::key(app, cx, e);
+            return crate::menu::key(app, e, cx) || (!e.handled && cutter::key(app, cx, e));
         }
         // Escape the canvas used already (it closed the open language list) leaves the panel open.
         if e.key != "Escape" || e.handled {
@@ -1250,6 +1314,15 @@ fn make_ui(app: App, font: Option<&[u8]>) -> Ui<App> {
         }
         true
     });
+    let ui = ui
+        .on_key_up(|app: &mut App, e, cx| app.mode == Mode::Cutter && crate::menu::key(app, e, cx))
+        .on_popup_window_closed(|app: &mut App, id, cx| crate::menu::popup_closed(app, id, cx))
+        .on_window_focus(|app: &mut App, focused, cx| {
+            if !focused {
+                crate::menu::window_unfocused(app, cx);
+            }
+        })
+        .on_canvas_resized(|app: &mut App, size, cx| crate::menu::set_narrow(app, cx, size.width < crate::menu::NARROW));
     // Arrows for the key hints: Open Sans has none, and the browser has no system fonts.
     // A subset of Noto Sans Math (SIL Open Font License).
     let ui = ui.font_fallback("Arrows", "assets/Arrows.ttf");
@@ -1309,6 +1382,41 @@ mod tests {
         let mut host = Headless::new(make_ui(app, Some(&font)), (size.0 * scale) as i32, (size.1 * scale) as i32, scale);
         host.settle();
         host
+    }
+
+    /// The trim window's menus from the keyboard: F10 onto the bar, Down opens File, Right Edit,
+    /// Escape closes; Alt + E opens Edit; a narrow window shows the hamburger and a drawer.
+    #[test]
+    fn the_trim_windows_menus_work_from_the_keyboard() {
+        i18n::set("en");
+        let mut h = host(Mode::Cutter, cutter::SIZE, 1.0);
+        assert_eq!(h.ui.state.menu.narrow, Some(false));
+        h.press_key("F10");
+        assert_eq!(h.ui.state.menu.bar_title, Some(0), "F10 lights File");
+        h.press_key("ArrowDown");
+        h.settle();
+        assert_eq!(h.ui.state.menu.open, Some(crate::menu::FILE_MENU));
+        assert_eq!(h.ui.state.menu.highlighted, Some(0), "Open video… lit");
+        h.press_key("ArrowRight");
+        h.settle();
+        assert_eq!(h.ui.state.menu.open, Some(crate::menu::EDIT_MENU));
+        h.press_key("Escape");
+        h.settle();
+        assert_eq!(h.ui.state.menu.open, None);
+        h.key_down("KeyE", Modifiers { alt: true, ..Default::default() });
+        h.settle();
+        assert_eq!(h.ui.state.menu.open, Some(crate::menu::EDIT_MENU), "Alt+E opens Edit");
+        h.press_key("Escape");
+        h.settle();
+        // A title with no ASCII letter (Russian "Файл") builds.
+        i18n::set("ru");
+        drop(host(Mode::Cutter, cutter::SIZE, 1.0));
+        i18n::set("en");
+        let mut h = host(Mode::Cutter, (500.0, 600.0), 1.0);
+        assert_eq!(h.ui.state.menu.narrow, Some(true));
+        h.press_key("F10");
+        h.settle();
+        assert_eq!(h.ui.state.menu.open, Some(crate::menu::HAMBURGER), "narrow: F10 opens the drawer");
     }
 
     /// Close sits whole in the bottom right corner of each panel, and it and Esc close the panel.
