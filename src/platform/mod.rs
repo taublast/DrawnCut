@@ -1,12 +1,16 @@
 //! Everything that differs per operating system, behind one set of functions and types:
 //! monitors, the frozen picture of the screen, the windows to snap to, the app window's modes,
-//! folders, and the `Recorder` (capture + encode + sound). Windows lives in `win`; a macOS port
-//! adds a `mac` module with the same names (ScreenCaptureKit + AVAssetWriter for the recorder).
+//! folders, and the `Recorder` (capture + encode + sound). Windows lives in `win`, macOS in `mac`
+//! (ScreenCaptureKit + AVAssetWriter for the recorder), the browser in `web`: the same names in each.
 
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]
 pub use win::*;
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(target_os = "macos")]
+pub use mac::*;
 #[cfg(target_os = "emscripten")]
 mod web;
 #[cfg(target_os = "emscripten")]
