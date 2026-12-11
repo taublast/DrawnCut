@@ -67,18 +67,19 @@ mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "$binary" "$contents/MacOS/$name"
 cp -R "$root/assets" "$contents/Resources/assets"
 
-# The icon: the .ico's PNG pictures at the iconset's sizes.
+# The icon: the .ico's PNG pictures at the iconset's sizes; the 512 px brand picture for the big ones.
 iconset="$work/$name.iconset"
 rm -rf "$iconset"
 mkdir -p "$iconset"
-python3 - "$root/icon.ico" "$iconset" <<'PY'
+python3 - "$root/icon.ico" "$iconset" "$root/brand/icon-desktop-512.png" <<'PY'
 import struct, sys
 d = open(sys.argv[1], 'rb').read()
 pics = {}
 for i in range(struct.unpack('<H', d[4:6])[0]):
     w, h, c, r, p, b, size, off = struct.unpack('<BBBBHHII', d[6 + 16 * i:22 + 16 * i])
     pics[w or 256] = d[off:off + size]
-names = {16: ['16x16'], 32: ['16x16@2x', '32x32'], 64: ['32x32@2x'], 128: ['128x128'], 256: ['128x128@2x', '256x256', '512x512']}
+pics[512] = open(sys.argv[3], 'rb').read()
+names = {16: ['16x16'], 32: ['16x16@2x', '32x32'], 64: ['32x32@2x'], 128: ['128x128'], 256: ['128x128@2x', '256x256'], 512: ['256x256@2x', '512x512']}
 for size, list in names.items():
     for name in list:
         if size in pics:
@@ -209,13 +210,19 @@ echo "app notarized, stapled, and Gatekeeper accepts it"
 # 4. The disk image: the app and a link to Applications to drag it onto. There is no Developer ID
 # key on this Mac to sign the image with (cloud signing covers apps only), so the image is
 # notarized and stapled as it is: the app inside carries its own signature and ticket.
+# The mounted volume shows the app's icon (.VolumeIcon.icns and the volume's custom icon flag).
 dmg="$work/drawncut-$version-macos.dmg"
 stage="$tmp/stage"
 mkdir -p "$stage"
 ditto "$release" "$stage/$name.app"
 ln -s /Applications "$stage/Applications"
-rm -f "$dmg"
-hdiutil create -volname "$name $version" -srcfolder "$stage" -ov -format UDZO "$dmg" >/dev/null
+cp "$release/Contents/Resources/$name.icns" "$stage/.VolumeIcon.icns"
+rm -f "$dmg" "$tmp/rw.dmg"
+hdiutil create -volname "$name $version" -srcfolder "$stage" -ov -format UDRW "$tmp/rw.dmg" >/dev/null
+mount=$(hdiutil attach "$tmp/rw.dmg" -nobrowse -noautoopen | awk -F '\t' '/\/Volumes\// {print $NF}')
+xcrun SetFile -a C "$mount"
+hdiutil detach "$mount" -quiet
+hdiutil convert "$tmp/rw.dmg" -format UDZO -o "$dmg" >/dev/null
 echo "notarizing the disk image"
 xcrun notarytool submit "$dmg" --keychain-profile "${MAC_NOTARY_PROFILE:-notary}" --wait > "$work/dmg-notarize.log" 2>&1 || {
     echo "the disk image was not notarized; see $work/dmg-notarize.log" >&2
