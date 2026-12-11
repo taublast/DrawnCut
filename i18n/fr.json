@@ -1,6 +1,6 @@
 {
  "3-2-1 countdown": "Compte à rebours 3-2-1",
- "About DrawnRecorder": "À propos de DrawnRecorder",
+ "About DrawnCut": "À propos de DrawnCut",
  "Aspect ratio": "Format d'image",
  "Cancel recording": "Annuler l'enregistrement",
  "Cancelled": "Annulé",
@@ -13,7 +13,7 @@
  "Cut": "Couper",
  "Cut the recording": "Couper l'enregistrement",
  "Cut video": "Couper la vidéo",
- "DrawnRecorder: {key} records an area": "DrawnRecorder : {key} enregistre une zone",
+ "DrawnCut: {key} records an area": "DrawnCut : {key} enregistre une zone",
  "Drop a video here": "Déposez une vidéo ici",
  "End the cut at this frame (O)": "Finir la coupe à cette image (O)",
  "Exit": "Quitter",

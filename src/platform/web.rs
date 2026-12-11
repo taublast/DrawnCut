@@ -273,6 +273,7 @@ pub fn settings_file() -> PathBuf {
 pub fn videos_folder() -> PathBuf {
     PathBuf::from("/")
 }
+pub fn move_old_name() {}
 pub fn file_stamp() -> String {
     String::new()
 }

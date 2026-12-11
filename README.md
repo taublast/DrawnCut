@@ -1,4 +1,4 @@
-# DrawnRecorder
+# DrawnCut
 
 Records part of your screen at a true 60 fps with sound, into an MP4 ready to share. Made for showing smooth apps and games as smooth as they run.
 
@@ -6,10 +6,11 @@ Records part of your screen at a true 60 fps with sound, into an MP4 ready to sh
 
 - **Alt+4** (or the hotkey set in Settings), or **Record area** in the tray menu: the screen freezes, click a window or drag an area. Edges snap to windows on screen. Esc or right click cancels.
 - Recording starts at once. A small bar beside the area shows the time, **Stop** and **Cancel**. Alt+4 again stops too.
-- Recordings go to your Videos folder (or the one set in Settings): `DrawnRecorder 2026-12-03 14-05-33.mp4`.
+- Recordings go to your Videos folder (or the one set in Settings): `DrawnCut 2026-12-03 14-05-33.mp4`.
 - **Settings** in the tray menu: record hotkey, aspect ratio (free, 16:9, 9:16, 1:1, 4:5, 4:3), 3-2-1 countdown, sound, mouse cursor, folder for recordings, keep the bar after recording, language, start with Windows. Changes apply at once.
 - **Takes of the same area**: with *Keep the bar after recording* on, the bar stays after Stop with **Rec**: it, or the hotkey, records exactly the same area again. A gray frame shows the area between takes.
 - **Cut**: after a take, **Cut** on the bar opens the recording in the cutter; **Trim video…** in the tray menu opens any video from disk. Drag the two handles on the timeline (or press I and O) to keep the part you want, **Save cut** writes it next to the original as `… cut.mp4`, frame exact. Space plays, the arrow keys step one frame, Shift + arrow one second. The original stays as it was.
+- **In the browser**: the trimmer also runs as a web page (`web.ps1` builds it into `dist\`). Drop a video, trim it, save it as MP4. The video stays on the computer: the page plays it, and encodes the trim with [Mediabunny](https://mediabunny.dev) (WebCodecs).
 - **Languages**: English, Deutsch, Español, Français, Italiano, Português, Srpski, Русский. Follows the Windows language until you pick one in Settings.
 
 ## Why it stays smooth

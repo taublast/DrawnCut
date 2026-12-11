@@ -1,6 +1,6 @@
 {
  "3-2-1 countdown": "Обратный отсчёт 3-2-1",
- "About DrawnRecorder": "О программе DrawnRecorder",
+ "About DrawnCut": "О программе DrawnCut",
  "Aspect ratio": "Соотношение сторон",
  "Cancel recording": "Отменить запись",
  "Cancelled": "Отменено",
@@ -13,7 +13,7 @@
  "Cut": "Обрезать",
  "Cut the recording": "Обрезать запись",
  "Cut video": "Обрезка видео",
- "DrawnRecorder: {key} records an area": "DrawnRecorder: {key} записывает область",
+ "DrawnCut: {key} records an area": "DrawnCut: {key} записывает область",
  "Drop a video here": "Перетащите видео сюда",
  "End the cut at this frame (O)": "Закончить фрагмент на этом кадре (O)",
  "Exit": "Выход",

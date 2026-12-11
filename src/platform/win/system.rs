@@ -8,10 +8,10 @@ use windows::Win32::UI::Shell::{
 };
 use windows::core::{HSTRING, w};
 
-/// `%APPDATA%\DrawnRecorder\settings.txt`.
+/// `%APPDATA%\DrawnCut\settings.txt`.
 pub fn settings_file() -> PathBuf {
     PathBuf::from(std::env::var("APPDATA").unwrap_or_default())
-        .join("DrawnRecorder")
+        .join("DrawnCut")
         .join("settings.txt")
 }
 
@@ -63,8 +63,28 @@ fn pick(start: &Path, title: &str, kind: Option<String>, done: impl FnOnce(Optio
     });
 }
 
+/// The app was called DrawnRecorder before: its settings move to DrawnCut's folder once, and a
+/// startup entry under the old name becomes one under the new name, pointing at this exe.
+pub fn move_old_name() {
+    let appdata = PathBuf::from(std::env::var("APPDATA").unwrap_or_default());
+    let (old, new) = (appdata.join("DrawnRecorder").join("settings.txt"), settings_file());
+    if !new.exists() && old.exists() {
+        if let Some(dir) = new.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::copy(&old, &new);
+    }
+    const OLD_RUN_NAME: windows::core::PCWSTR = w!("DrawnRecorder");
+    unsafe {
+        if RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, OLD_RUN_NAME, RRF_RT_REG_SZ, None, None, None).is_ok() {
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, OLD_RUN_NAME);
+            let _ = set_starts_with_os(true);
+        }
+    }
+}
+
 const RUN_KEY: windows::core::PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const RUN_NAME: windows::core::PCWSTR = w!("DrawnRecorder");
+const RUN_NAME: windows::core::PCWSTR = w!("DrawnCut");
 
 /// This exe is in the user's startup list.
 pub fn starts_with_os() -> bool {

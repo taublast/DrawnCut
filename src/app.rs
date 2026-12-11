@@ -13,7 +13,7 @@ use drawnui::prelude::*;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-pub const TITLE: &str = "DrawnRecorder";
+pub const TITLE: &str = "DrawnCut";
 
 // Palette: dark surface, light text, the record red.
 pub(crate) const SURFACE: Color = Color::from_rgb(28, 31, 38);
@@ -527,7 +527,7 @@ fn show_panel(app: &mut App, cx: &mut Cx, mode: Mode, size: (f32, f32)) {
         app,
         cx,
         RectI::new(m.rect.x + (m.rect.w - w) / 2, m.rect.y + (m.rect.h - h) / 2, w, h),
-        WindowMode::Panel(if mode == Mode::Settings { tr("Settings") } else { tr("About DrawnRecorder") }),
+        WindowMode::Panel(if mode == Mode::Settings { tr("Settings") } else { tr("About DrawnCut") }),
     );
 }
 
@@ -748,7 +748,7 @@ fn about_face() -> Build<SkiaLayout> {
         .background_color(SURFACE)
         .observe(shown_in(&[Mode::About]))
         .accessibility_modal(true)
-        .accessibility_label(tr("About DrawnRecorder"))
+        .accessibility_label(tr("About DrawnCut"))
         .children(
             SkiaStack::new().fill().spacing(10).padding(28).children((
                 SkiaLabel::new(TITLE).font_size(24).text_color(TEXT).accessibility_role(Aria::HEADING),
@@ -761,12 +761,12 @@ fn about_face() -> Build<SkiaLayout> {
                     let key = settings::shown(&app.settings.hotkey);
                     me.set_text(trf("{key} starts a recording, {key} again stops it. Settings in the tray menu.", &[("key", &key)]))
                 }),
-                SkiaLabel::new("github.com/taublast/DrawnRecorder")
+                SkiaLabel::new("github.com/taublast/DrawnCut")
                     .font_size(13)
                     .text_color(LINK)
                     .accessibility_role(Aria::LINK)
                     .on_hovered(|me, _app: &mut App, _cx, on| me.set_text_color(if on { Color::from_rgb(160, 195, 255) } else { LINK }))
-                    .on_tapped(|_me, _app: &mut App, cx| cx.open_url("https://github.com/taublast/DrawnRecorder")),
+                    .on_tapped(|_me, _app: &mut App, cx| cx.open_url("https://github.com/taublast/DrawnCut")),
                 // The rest of the panel's height, the button in its bottom right corner.
                 SkiaLayer::new().fill_x().fill_y().children(
                     text_button(tr("Close"), tr("Close"), dismiss)
@@ -1215,6 +1215,7 @@ fn make_ui(app: App, font: Option<&[u8]>) -> Ui<App> {
 pub fn run() {
     platform::install_create_hook(TITLE);
     drawnui::run_sized(TITLE, BAR.0 as f64, BAR.1 as f64, || {
+        platform::move_old_name();
         let settings = Settings::load();
         i18n::set(&settings.language);
         tray::install(&settings.hotkey);
@@ -1281,7 +1282,7 @@ mod tests {
     #[test]
     fn checkboxes_toggle_from_the_box_and_the_row() {
         // Saves go to a scratch folder, never to the user's settings.
-        unsafe { std::env::set_var("APPDATA", std::env::temp_dir().join("drawnrecorder-tests")) };
+        unsafe { std::env::set_var("APPDATA", std::env::temp_dir().join("drawncut-tests")) };
         let mut h = host(Mode::Settings, SETTINGS_PANEL, 1.25);
         assert!(h.ui.state.settings.sound);
         // "Record sound": its box at the right, its title at the left (pixels at 125 %).
@@ -1297,7 +1298,7 @@ mod tests {
     /// still on Settings.
     #[test]
     fn the_language_menu_switches_the_window() {
-        unsafe { std::env::set_var("APPDATA", std::env::temp_dir().join("drawnrecorder-tests")) };
+        unsafe { std::env::set_var("APPDATA", std::env::temp_dir().join("drawncut-tests")) };
         let mut h = host(Mode::Settings, SETTINGS_PANEL, 1.0);
         let label = |h: &Headless<App>| h.ui.accessibility_nodes().iter().map(|n| n.label.clone()).collect::<Vec<_>>();
         h.ui.set_accessibility_enabled(true);
@@ -1327,11 +1328,11 @@ mod tests {
     }
 
     /// Draws Settings, About and the bars at 125 % in every language into the folder
-    /// DRAWNRECORDER_TEST_PNG, to look at them: `cargo test panel_pictures -- --ignored`.
+    /// DRAWNCUT_TEST_PNG, to look at them: `cargo test panel_pictures -- --ignored`.
     #[test]
     #[ignore]
     fn panel_pictures() {
-        let dir = std::env::var("DRAWNRECORDER_TEST_PNG").unwrap_or_else(|_| ".".into());
+        let dir = std::env::var("DRAWNCUT_TEST_PNG").unwrap_or_else(|_| ".".into());
         for (lang, _) in i18n::LANGUAGES {
             i18n::set(lang);
             for (mode, size, name) in [
@@ -1350,14 +1351,14 @@ mod tests {
         i18n::set("en");
     }
 
-    /// Opens DRAWNRECORDER_TEST_IN in the cutter, moves through it with the keys, sets the kept
-    /// part, and draws the window in English, German and Russian into DRAWNRECORDER_TEST_PNG.
+    /// Opens DRAWNCUT_TEST_IN in the cutter, moves through it with the keys, sets the kept
+    /// part, and draws the window in English, German and Russian into DRAWNCUT_TEST_PNG.
     /// Real decoder: `cargo test cutter_pictures -- --ignored`.
     #[test]
     #[ignore]
     fn cutter_pictures() {
-        let dir = std::env::var("DRAWNRECORDER_TEST_PNG").unwrap_or_else(|_| ".".into());
-        let video = PathBuf::from(std::env::var("DRAWNRECORDER_TEST_IN").expect("DRAWNRECORDER_TEST_IN"));
+        let dir = std::env::var("DRAWNCUT_TEST_PNG").unwrap_or_else(|_| ".".into());
+        let video = PathBuf::from(std::env::var("DRAWNCUT_TEST_IN").expect("DRAWNCUT_TEST_IN"));
         let wait = |h: &mut Headless<App>, ms: f64| {
             for _ in 0..(ms / 50.0) as u32 {
                 std::thread::sleep(std::time::Duration::from_millis(50));

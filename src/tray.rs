@@ -61,7 +61,7 @@ pub fn install(hotkey: &str) {
 
     let icon = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
-        .with_tooltip("DrawnRecorder")
+        .with_tooltip("DrawnCut")
         .with_icon(icon())
         .build()
         .map_err(|e| eprintln!("no tray icon: {e}"))
@@ -92,10 +92,10 @@ pub fn show_texts() {
         t.items[2].set_text(tr("Trim video…"));
         t.items[3].set_text(tr("Open recordings folder"));
         t.items[4].set_text(tr("Settings…"));
-        t.items[5].set_text(tr("About DrawnRecorder"));
+        t.items[5].set_text(tr("About DrawnCut"));
         t.items[6].set_text(tr("Exit"));
         if let Some(icon) = &t.icon {
-            let tip = shown.map_or("DrawnRecorder".to_string(), |key| trf("DrawnRecorder: {key} records an area", &[("key", &key)]));
+            let tip = shown.map_or("DrawnCut".to_string(), |key| trf("DrawnCut: {key} records an area", &[("key", &key)]));
             let _ = icon.set_tooltip(Some(tip));
         }
     });

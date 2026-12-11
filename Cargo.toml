@@ -1,14 +1,14 @@
 [package]
-name = "drawnrecorder"
+name = "drawncut"
 version = "0.1.0"
 edition = "2024"
 description = "Records a part of the screen at 60 fps with sound, as a smooth MP4 ready to share."
 license = "MIT"
-repository = "https://github.com/taublast/DrawnRecorder"
+repository = "https://github.com/taublast/DrawnCut"
 publish = false
 
 [[bin]]
-name = "DrawnRecorder"
+name = "DrawnCut"
 path = "src/main.rs"
 
 [dependencies]

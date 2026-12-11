@@ -1,4 +1,4 @@
-# The browser trimmer: dist\ holds the page, DrawnRecorder.js / .wasm, the assets, trim.js,
+# The browser trimmer: dist\ holds the page, DrawnCut.js / .wasm, the assets, trim.js,
 # Mediabunny and drawnui_host.js. Serve dist\ over http.
 $ErrorActionPreference = "Stop"
 Push-Location $PSScriptRoot
@@ -8,7 +8,7 @@ try {
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     $built = "target\wasm32-unknown-emscripten\release"
     New-Item -ItemType Directory -Force dist | Out-Null
-    Copy-Item "$built\DrawnRecorder.js", "$built\DrawnRecorder.wasm" dist -Force
+    Copy-Item "$built\DrawnCut.js", "$built\DrawnCut.wasm" dist -Force
     Copy-Item web\*, assets dist -Recurse -Force
     # The page script of the drawnui version this build linked: it and the wasm speak one protocol.
     $drawnui = (cargo metadata --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq "drawnui"

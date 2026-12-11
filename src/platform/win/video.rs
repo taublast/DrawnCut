@@ -634,15 +634,15 @@ fn video_index(reader: &IMFSourceReader) -> u32 {
 mod tests {
     use super::*;
 
-    /// Cuts 0.5 s to 2 s out of DRAWNRECORDER_TEST_IN (default: the recorder test's output) and
+    /// Cuts 0.5 s to 2 s out of DRAWNCUT_TEST_IN (default: the recorder test's output) and
     /// reads frames back. Real decoder and encoder: `cargo test cuts_a_video -- --ignored`.
     #[test]
     #[ignore]
     fn cuts_a_video() {
-        let src = std::env::var_os("DRAWNRECORDER_TEST_IN")
+        let src = std::env::var_os("DRAWNCUT_TEST_IN")
             .map(PathBuf::from)
-            .unwrap_or_else(|| std::env::temp_dir().join("drawnrecorder-test.mp4"));
-        let dst = std::env::temp_dir().join("drawnrecorder-cut.mp4");
+            .unwrap_or_else(|| std::env::temp_dir().join("drawncut-test.mp4"));
+        let dst = std::env::temp_dir().join("drawncut-cut.mp4");
         let (player, info) = Player::open(&src, (640, 360), || {}).expect("open");
         let mut sound = with_com(|| Sound::open(&src)).expect("sound");
         sound.start(SECOND);

@@ -26,7 +26,7 @@ fn frame_window() -> Option<HWND> {
         let class = WNDCLASSW {
             lpfnWndProc: Some(frame_proc),
             hInstance: instance.into(),
-            lpszClassName: w!("DrawnRecorderFrame"),
+            lpszClassName: w!("DrawnCutFrame"),
             // The record red, as RGB(229, 72, 77).
             hbrBackground: CreateSolidBrush(COLORREF(229 | (72 << 8) | (77 << 16))),
             ..Default::default()
@@ -35,7 +35,7 @@ fn frame_window() -> Option<HWND> {
         let ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
         let hwnd = CreateWindowExW(
             ex,
-            w!("DrawnRecorderFrame"),
+            w!("DrawnCutFrame"),
             w!(""),
             WS_POPUP,
             0,

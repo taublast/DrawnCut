@@ -1,6 +1,6 @@
 {
  "3-2-1 countdown": "Odbrojavanje 3-2-1",
- "About DrawnRecorder": "O aplikaciji DrawnRecorder",
+ "About DrawnCut": "O aplikaciji DrawnCut",
  "Aspect ratio": "Odnos stranica",
  "Cancel recording": "Otkaži snimanje",
  "Cancelled": "Otkazano",
@@ -13,7 +13,7 @@
  "Cut": "Iseci",
  "Cut the recording": "Iseci snimak",
  "Cut video": "Isecanje videa",
- "DrawnRecorder: {key} records an area": "DrawnRecorder: {key} snima oblast",
+ "DrawnCut: {key} records an area": "DrawnCut: {key} snima oblast",
  "Drop a video here": "Prevucite video ovde",
  "End the cut at this frame (O)": "Isečak se završava na ovom kadru (O)",
  "Exit": "Izađi",

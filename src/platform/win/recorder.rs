@@ -157,7 +157,7 @@ impl Recorder {
     /// a small encoder: the first one of an app run loads the hardware encoder (about a second).
     pub fn warm_up() {
         let _ = std::thread::Builder::new().name("encoder warm-up".into()).spawn(|| unsafe {
-            let path = std::env::temp_dir().join(format!("DrawnRecorder warm-up {}.mp4", std::process::id()));
+            let path = std::env::temp_dir().join(format!("DrawnCut warm-up {}.mp4", std::process::id()));
             if let Ok((device, _context)) = shared_device() {
                 drop(Encoder::new(&device, &path, 640, 360, (FPS as u32, 1), Some((audio::RATE, audio::CHANNELS))));
             }
@@ -749,23 +749,23 @@ mod tests {
     use super::*;
 
     /// Records 3 s of a 640 x 360 area of the monitor under the mouse (the whole monitor with
-    /// DRAWNRECORDER_TEST_FULL=1) into DRAWNRECORDER_TEST_OUT (or the temp folder), then checks the file. Real capture and encoder: run by hand with
+    /// DRAWNCUT_TEST_FULL=1) into DRAWNCUT_TEST_OUT (or the temp folder), then checks the file. Real capture and encoder: run by hand with
     /// `cargo test -- --ignored`, then look at the file with ffprobe.
     #[test]
     #[ignore]
     fn records_three_seconds() {
-        let out = std::env::var_os("DRAWNRECORDER_TEST_OUT")
+        let out = std::env::var_os("DRAWNCUT_TEST_OUT")
             .map(PathBuf::from)
-            .unwrap_or_else(|| std::env::temp_dir().join("drawnrecorder-test.mp4"));
+            .unwrap_or_else(|| std::env::temp_dir().join("drawncut-test.mp4"));
         let monitor = super::super::monitor_at_cursor();
         let (tx, rx) = channel();
-        let area = if std::env::var_os("DRAWNRECORDER_TEST_FULL").is_some() {
+        let area = if std::env::var_os("DRAWNCUT_TEST_FULL").is_some() {
             RectI::new(0, 0, monitor.rect.w & !1, monitor.rect.h & !1)
         } else {
             RectI::new(0, 0, 640, 360)
         };
-        // DRAWNRECORDER_TEST_WARM: as the app does, warm the encoder up first.
-        if std::env::var_os("DRAWNRECORDER_TEST_WARM").is_some() {
+        // DRAWNCUT_TEST_WARM: as the app does, warm the encoder up first.
+        if std::env::var_os("DRAWNCUT_TEST_WARM").is_some() {
             Recorder::warm_up();
             std::thread::sleep(Duration::from_secs(3));
         }

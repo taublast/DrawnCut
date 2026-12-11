@@ -1,4 +1,4 @@
-// The browser side of the trimmer. The Rust app (DrawnRecorder.wasm) draws the whole page and asks
+// The browser side of the trimmer. The Rust app (DrawnCut.wasm) draws the whole page and asks
 // through `Trim.*`; this file plays the video in a hidden <video> (the browser decodes it, with
 // sound), uploads each picture into a WebGL texture of the app's canvas, makes the timeline's
 // pictures, and saves the trim with Mediabunny (WebCodecs). Nothing leaves the computer.
