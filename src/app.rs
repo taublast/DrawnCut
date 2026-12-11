@@ -861,8 +861,17 @@ pub(crate) fn text_button(text: &'static str, label: &'static str, run: impl Fn(
 fn about_face() -> Build<SkiaLayout> {
     panel_host(Mode::About, PANEL, tr("About DrawnCut"), SkiaLayer::new().fill().children(
             SkiaStack::new().fill().spacing(10).padding(28).children((
-                SkiaLabel::new(TITLE).font_size(24).text_color(TEXT).accessibility_role(Aria::HEADING),
-                SkiaLabel::new(trf("Version {version}", &[("version", env!("CARGO_PKG_VERSION"))])).font_size(13).text_color(MUTED),
+                SkiaRow::new().spacing(16).children((
+                    // The web trimmer's icon on the web, the recorder's on the desktop.
+                    SkiaSvg::from_string(if cfg!(target_os = "emscripten") { include_str!("../brand/icon-web.svg") } else { include_str!("../brand/icon-desktop.svg") })
+                        .width_request(64)
+                        .height_request(64)
+                        .accessibility_role(Aria::PRESENTATION),
+                    SkiaStack::new().spacing(4).vertical_options(LayoutOptions::Center).children((
+                        SkiaLabel::new(TITLE).font_size(24).text_color(TEXT).accessibility_role(Aria::HEADING),
+                        SkiaLabel::new(trf("Version {version}", &[("version", env!("CARGO_PKG_VERSION"))])).font_size(13).text_color(MUTED),
+                    )),
+                )),
                 SkiaLabel::new(if cfg!(target_os = "emscripten") {
                     tr("Cuts a video to the exact frame. On the web, your video never leaves your computer.")
                 } else {
@@ -1171,11 +1180,16 @@ fn panel_host(mode: Mode, size: (f32, f32), label: &'static str, content: Build<
         .fill()
         .observe(move |me, app: &App| {
             me.set_is_visible(app.mode == mode || app.overlay == Some(mode));
-            me.set_background_color(if app.overlay.is_some() { Color::from_argb(150, 0, 0, 0) } else { SURFACE });
+            me.set_background_color(if app.overlay.is_some() { Color::TRANSPARENT } else { SURFACE });
         })
         .accessibility_modal(true)
         .accessibility_label(label)
-        .children(
+        .children((
+            // Over the trim window: what is under the card goes frosted.
+            SkiaBackdrop::new()
+                .blur(14)
+                .background_color(Color::from_argb(110, 0, 0, 0))
+                .observe(|me, app: &App| me.set_is_visible(app.overlay.is_some())),
             SkiaShape::new()
                 .width_request(size.0)
                 .height_request(size.1)
@@ -1183,7 +1197,7 @@ fn panel_host(mode: Mode, size: (f32, f32), label: &'static str, content: Build<
                 .background_color(SURFACE)
                 .observe(|me, app: &App| me.set_corner_radius(if app.overlay.is_some() { 12.0 } else { 0.0 }))
                 .children(content),
-        )
+        ))
 }
 
 /// A setting's row: lit under the mouse, the whole row is the control.
