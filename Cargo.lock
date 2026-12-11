@@ -916,6 +916,7 @@ dependencies = [
  "sys-locale",
  "tray-icon",
  "windows",
+ "windows-collections",
  "windows-core",
 ]
 

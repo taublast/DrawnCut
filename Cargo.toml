@@ -29,11 +29,15 @@ drawnui-audio = { version = "0.1", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
+    "ApplicationModel_DataTransfer",
     "Foundation",
+    "Foundation_Collections",
     "Graphics",
     "Graphics_Capture",
     "Graphics_DirectX",
     "Graphics_DirectX_Direct3D11",
+    "Storage",
+    "Storage_Streams",
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
@@ -62,6 +66,8 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+windows-collections = "0.3"
 
 [target.'cfg(windows)'.dependencies.windows-core]
 version = "0.62"

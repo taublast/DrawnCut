@@ -300,6 +300,12 @@ pub fn open_path(path: &Path) {
 }
 
 /// Opens Finder with the file selected.
+/// The macOS share menu (drawncut-mac fills it in).
+pub fn can_share() -> bool {
+    false
+}
+pub fn share(_path: &Path) {}
+
 pub fn reveal(path: &Path) {
     let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
 }

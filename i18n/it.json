@@ -127,5 +127,8 @@
  "{key} starts a recording, {key} again stops it. Settings in the tray menu.": "{key} avvia una registrazione, {key} di nuovo la ferma. Le impostazioni sono nel menu dell'icona sulla barra delle applicazioni.",
  "{key}. Press to change it": "{key}. Premi per cambiarla",
  "{play} plays · {previous} {next} step a frame · I start · O end": "{play} riproduce · {previous} {next} un fotogramma · I inizio · O fine",
- "MP4 or MOV. Cut it frame exact, save it as MP4.": "MP4 o MOV. Taglio al fotogramma esatto, salvataggio in MP4."
+ "MP4 or MOV. Cut it frame exact, save it as MP4.": "MP4 o MOV. Taglio al fotogramma esatto, salvataggio in MP4.",
+ "Share": "Condividi",
+ "Share the recording": "Condividi la registrazione",
+ "Share the cut": "Condividi il taglio"
 }

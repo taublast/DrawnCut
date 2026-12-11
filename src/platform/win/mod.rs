@@ -181,6 +181,46 @@ pub fn reveal(path: &Path) {
         .spawn();
 }
 
+pub fn can_share() -> bool {
+    true
+}
+
+/// Opens the Windows share sheet for a file, over the app's window.
+pub fn share(path: &Path) {
+    if let Err(e) = share_file(path) {
+        eprintln!("share: {e}");
+    }
+}
+
+thread_local! {
+    /// The handler of the last share: one at a time on the window.
+    static SHARING: std::cell::Cell<Option<(windows::ApplicationModel::DataTransfer::DataTransferManager, i64)>> = const { std::cell::Cell::new(None) };
+}
+
+fn share_file(path: &Path) -> windows::core::Result<()> {
+    use windows::ApplicationModel::DataTransfer::{DataRequestedEventArgs, DataTransferManager};
+    use windows::Foundation::TypedEventHandler;
+    use windows::Storage::{IStorageItem, StorageFile};
+    use windows::Win32::UI::Shell::IDataTransferManagerInterop;
+    use windows::core::Interface;
+    let Some(hwnd) = window::main_window() else { return Ok(()) };
+    let interop = windows::core::factory::<DataTransferManager, IDataTransferManagerInterop>()?;
+    let manager: DataTransferManager = unsafe { interop.GetForWindow(hwnd)? };
+    if let Some((old, token)) = SHARING.take() {
+        let _ = old.RemoveDataRequested(token);
+    }
+    let (path, name) = (HSTRING::from(path), HSTRING::from(path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+    let token = manager.DataRequested(&TypedEventHandler::new(move |_, args: windows::core::Ref<DataRequestedEventArgs>| {
+        let data = args.ok()?.Request()?.Data()?;
+        data.Properties()?.SetTitle(&name)?;
+        let file = StorageFile::GetFileFromPathAsync(&path)?.join()?;
+        let items: windows_collections::IIterable<IStorageItem> = vec![Some(file.cast::<IStorageItem>()?)].into();
+        data.SetStorageItemsReadOnly(&items)
+    }))?;
+    SHARING.set(Some((manager, token)));
+    unsafe { interop.ShowShareUIForWindow(hwnd) }
+}
+
 /// The window in front now, to give the keyboard back to it after the picker.
 pub fn foreground() -> isize {
     unsafe { GetForegroundWindow().0 as isize }

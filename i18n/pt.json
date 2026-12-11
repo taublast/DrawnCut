@@ -127,5 +127,8 @@
  "{key} starts a recording, {key} again stops it. Settings in the tray menu.": "{key} começa a gravar e {key} de novo para. As configurações ficam no menu do ícone na barra de tarefas.",
  "{key}. Press to change it": "{key}. Pressione para alterar",
  "{play} plays · {previous} {next} step a frame · I start · O end": "{play} reproduz · {previous} {next} um quadro · I início · O fim",
- "MP4 or MOV. Cut it frame exact, save it as MP4.": "MP4 ou MOV. Corte no quadro exato e salve em MP4."
+ "MP4 or MOV. Cut it frame exact, save it as MP4.": "MP4 ou MOV. Corte no quadro exato e salve em MP4.",
+ "Share": "Compartilhar",
+ "Share the recording": "Compartilhar a gravação",
+ "Share the cut": "Compartilhar o corte"
 }

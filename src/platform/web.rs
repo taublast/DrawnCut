@@ -262,6 +262,13 @@ pub fn set_title(_title: &str) {}
 pub fn show_window(_rect: RectI, _mode: WindowMode) {}
 pub fn open_path(_path: &Path) {}
 pub fn reveal(_path: &Path) {}
+/// The browser can hand a video file to the system's share sheet.
+pub fn can_share() -> bool {
+    js_text("Trim.canShare()") == "1"
+}
+pub fn share(_path: &Path) {
+    js("Trim.share()");
+}
 pub fn pick_folder(_start: &Path, _title: &str, _done: impl FnOnce(Option<PathBuf>) + Send + 'static) {}
 pub fn set_starts_with_os(_on: bool) -> Result<(), String> {
     Ok(())

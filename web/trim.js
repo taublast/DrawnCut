@@ -10,6 +10,7 @@ let file = null;
 let url = "";
 let error = "";
 let savedName = "";
+let savedFile = null;
 let texture = null;
 let textureId = 0;
 let loopStart = 0;
@@ -177,7 +178,8 @@ async function save(start, end) {
     const stem = file.name.replace(/\.[^.]+$/, "");
     savedName = `${stem} trim.mp4`;
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([output.target.buffer], { type: "video/mp4" }));
+    savedFile = new File([output.target.buffer], savedName, { type: "video/mp4" });
+    a.href = URL.createObjectURL(savedFile);
     a.download = savedName;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
@@ -196,6 +198,8 @@ window.Trim = {
     wake = started.requestFrame;
   },
   pick: () => picker.click(),
+  canShare: () => (savedFile && navigator.canShare?.({ files: [savedFile] }) ? "1" : "0"),
+  share: () => savedFile && navigator.share({ files: [savedFile], title: savedFile.name }).catch(() => {}),
   seek(s) {
     video.pause();
     loopEnd = null;

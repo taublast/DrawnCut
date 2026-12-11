@@ -794,6 +794,12 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                         platform::reveal(p);
                     }
                 }),
+                text_button(tr("Share"), tr("Share the recording"), |app| {
+                    if let Some(p) = &app.saved {
+                        platform::share(p);
+                    }
+                })
+                .observe(|me, _app: &App| me.set_is_visible(platform::can_share())),
                 icon_button(cross(), tr("Close"), dismiss),
             )),
             bar_row(&[Mode::Failed]).children((
@@ -817,7 +823,7 @@ fn bar_width() -> f32 {
     let pill = |t: &str| chars(t) * 7.2 + 20.0;
     let note = chars(tr("Saved")).max(chars(tr("Cancelled"))) * 8.3;
     // Padding, the two square buttons and the spacing between seven items.
-    (134.0 + note + pill(tr("New area")) + pill(tr("Play")) + pill(tr("Cut")) + pill(show_in_folder())).max(BAR.0)
+    (134.0 + note + pill(tr("New area")) + pill(tr("Play")) + pill(tr("Cut")) + pill(show_in_folder()) + pill(tr("Share"))).max(BAR.0)
 }
 
 fn bar_row(modes: &'static [Mode]) -> Build<SkiaLayout> {

@@ -127,5 +127,8 @@
  "{key} starts a recording, {key} again stops it. Settings in the tray menu.": "{key} lance un enregistrement, {key} à nouveau l'arrête. Les paramètres sont dans le menu de l'icône de la barre des tâches.",
  "{key}. Press to change it": "{key}. Appuyez pour le modifier",
  "{play} plays · {previous} {next} step a frame · I start · O end": "{play} lit · {previous} {next} image par image · I début · O fin",
- "MP4 or MOV. Cut it frame exact, save it as MP4.": "MP4 ou MOV. Coupe à l'image près, enregistrement en MP4."
+ "MP4 or MOV. Cut it frame exact, save it as MP4.": "MP4 ou MOV. Coupe à l'image près, enregistrement en MP4.",
+ "Share": "Partager",
+ "Share the recording": "Partager l'enregistrement",
+ "Share the cut": "Partager l'extrait"
 }

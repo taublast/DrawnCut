@@ -649,6 +649,12 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                     }
                 })
                 .observe(|me, app: &App| me.set_is_visible(app.cutter.saved.is_some() && cfg!(not(target_os = "emscripten")))),
+                app::text_button(tr("Share"), tr("Share the cut"), |app| {
+                    if let Some(p) = &app.cutter.saved {
+                        platform::share(p);
+                    }
+                })
+                .observe(|me, app: &App| me.set_is_visible(app.cutter.saved.is_some() && platform::can_share())),
                 SkiaShape::new()
                     .corner_radius(6)
                     .background_color(app::CHOSEN)
