@@ -471,7 +471,7 @@ fn hire_note() -> Build<SkiaShape> {
         .horizontal_options(LayoutOptions::End)
         .vertical_options(LayoutOptions::End)
         // Over the video's bottom right, clear of the timeline and the buttons.
-        .margin((0, 0, 28, 170))
+        .margin((0, 0, 32, 196))
         .accessibility_live(Aria::LIVE_POLITE)
         .observe(|me, app: &App| me.set_is_visible(app.cutter.hire_note))
         .children(SkiaRow::new().spacing(10).children((
