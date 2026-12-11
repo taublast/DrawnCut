@@ -4,7 +4,7 @@ Records part of your screen at a true 60 fps with sound, into an MP4 ready to sh
 
 ## Use
 
-- **Alt+4** (or the hotkey set in Settings), or **Record area** in the tray menu: the screen freezes, click a window or drag an area. Edges snap to windows on screen. Esc or right click cancels.
+- **Alt+4** (**⌘4** on macOS, or the hotkey set in Settings), or **Record area** in the tray menu: the screen freezes, click a window or drag an area. Edges snap to windows on screen. Esc or right click cancels.
 - Recording starts at once. A small bar beside the area shows the time, **Stop** and **Cancel**. Alt+4 again stops too.
 - Recordings go to your Videos folder (or the one set in Settings): `DrawnCut 2026-12-03 14-05-33.mp4`.
 - **Settings** in the tray menu: record hotkey, aspect ratio (free, 16:9, 9:16, 1:1, 4:5, 4:3), 3-2-1 countdown, sound, mouse cursor, folder for recordings, keep the bar after recording, language, start with Windows. Changes apply at once.
@@ -15,7 +15,7 @@ Records part of your screen at a true 60 fps with sound, into an MP4 ready to sh
 
 ## Why it stays smooth
 
-- Frames come straight from the Windows compositor (Windows.Graphics.Capture) as GPU textures.
+- Frames come straight from the Windows compositor (Windows.Graphics.Capture) as GPU textures; on macOS from ScreenCaptureKit, already cropped and in the encoder's format (NV12), into VideoToolbox's H.264 encoder.
 - Cropping and color conversion run on the GPU, H.264 encoding on its media engine (NVENC, Quick Sync, AMF). No frame passes through the CPU, so the app you record keeps its frame rate.
 - Video is a constant 60 fps on an exact 1/60 s grid; sound (what your speakers play) is stamped on the same clock.
 - The recorder's own bar never shows in the video.
@@ -26,7 +26,9 @@ Records part of your screen at a true 60 fps with sound, into an MP4 ready to sh
 cargo build --release
 ```
 
-Windows 10 2004 or newer, Windows 11 recommended (no yellow capture border). macOS version planned.
+Windows 10 2004 or newer, Windows 11 recommended (no yellow capture border).
+
+macOS 14 or newer: `./mac.sh dev` builds `DrawnCut.app` for this Mac (it asks for the Screen Recording permission once); `./mac.sh` builds the release, universal, signed with Developer ID, notarized, as `drawncut-<version>-macos.dmg`.
 
 Built with [DrawnUI for Rust](https://crates.io/crates/drawnui).
 

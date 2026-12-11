@@ -95,13 +95,21 @@ pub fn show_texts() {
         let Some(t) = t else { return };
         let shown = t.hotkey.as_ref().map(|(_, text)| crate::settings::shown(text));
         let record = tr("Record area");
+        // macOS shows the hotkey as the menu's own key symbols (⌥4); Windows after a tab.
+        #[cfg(target_os = "macos")]
+        {
+            t.items[0].set_text(record);
+            let key = t.hotkey.as_ref().and_then(|(_, text)| text.parse::<tray_icon::menu::accelerator::Accelerator>().ok());
+            let _ = t.items[0].set_accelerator(key);
+        }
+        #[cfg(not(target_os = "macos"))]
         t.items[0].set_text(shown.as_ref().map_or(record.to_string(), |key| format!("{record}\t{key}")));
         t.items[1].set_text(tr("Last area again"));
         t.items[2].set_text(tr("Trim video…"));
         t.items[3].set_text(tr("Open recordings folder"));
         t.items[4].set_text(tr("Settings…"));
         t.items[5].set_text(tr("About DrawnCut"));
-        t.items[6].set_text(tr("Exit"));
+        t.items[6].set_text(if cfg!(target_os = "macos") { tr("Quit DrawnCut") } else { tr("Exit") });
         if let Some(version) = &t.update_version {
             t.update.0.set_text(trf("Download DrawnCut {version}…", &[("version", version)]));
         }
@@ -168,6 +176,27 @@ fn icon() -> Icon {
     }
     #[cfg(not(windows))]
     {
-        unimplemented!("macOS: Icon::from_rgba of icon.ico")
+        // The menu bar is 22 points high: the 44 pixel picture would be best, 48 is the nearest.
+        let (rgba, w, h) = ico_rgba(include_bytes!("../icon.ico"), 48).expect("icon.ico");
+        Icon::from_rgba(rgba, w, h).expect("icon pixels")
     }
+}
+
+/// The picture nearest `size` pixels in an .ico of PNG pictures, as RGBA (decoded by Skia).
+#[cfg(not(windows))]
+fn ico_rgba(ico: &[u8], size: u32) -> Option<(Vec<u8>, u32, u32)> {
+    use drawnui::skia::{AlphaType, ColorType, Data, Image, ImageInfo};
+    let u16_at = |i: usize| u16::from_le_bytes([ico[i], ico[i + 1]]) as usize;
+    let u32_at = |i: usize| u32::from_le_bytes([ico[i], ico[i + 1], ico[i + 2], ico[i + 3]]) as usize;
+    let count = u16_at(4);
+    let entry = (0..count)
+        .map(|i| 6 + 16 * i)
+        .min_by_key(|&e| (if ico[e] == 0 { 256 } else { ico[e] as i32 } - size as i32).abs())?;
+    let (len, offset) = (u32_at(entry + 8), u32_at(entry + 12));
+    let image = Image::from_encoded(Data::new_copy(ico.get(offset..offset + len)?))?;
+    let (w, h) = (image.width(), image.height());
+    let info = ImageInfo::new((w, h), ColorType::RGBA8888, AlphaType::Unpremul, None);
+    let mut rgba = vec![0u8; (w * h * 4) as usize];
+    image.read_pixels(&info, &mut rgba, (w * 4) as usize, (0, 0), drawnui::skia::image::CachingHint::Disallow).then_some(())?;
+    Some((rgba, w as u32, h as u32))
 }

@@ -780,7 +780,7 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                         post(Event::Cut(p.clone()));
                     }
                 }),
-                text_button(tr("Show in folder"), tr("Show the recording in its folder"), |app| {
+                text_button(show_in_folder(), tr("Show the recording in its folder"), |app| {
                     if let Some(p) = &app.saved {
                         platform::reveal(p);
                     }
@@ -808,7 +808,7 @@ fn bar_width() -> f32 {
     let pill = |t: &str| chars(t) * 7.2 + 20.0;
     let note = chars(tr("Saved")).max(chars(tr("Cancelled"))) * 8.3;
     // Padding, the two square buttons and the spacing between six items.
-    (124.0 + note + pill(tr("Play")) + pill(tr("Cut")) + pill(tr("Show in folder"))).max(BAR.0)
+    (124.0 + note + pill(tr("Play")) + pill(tr("Cut")) + pill(show_in_folder())).max(BAR.0)
 }
 
 fn bar_row(modes: &'static [Mode]) -> Build<SkiaLayout> {
@@ -862,7 +862,8 @@ fn about_face() -> Build<SkiaLayout> {
                     .font_size(15)
                     .text_color(TEXT)
                     .fill_x(),
-                SkiaLabel::new("").font_size(13).text_color(MUTED).fill_x().observe(|me, app: &App| {
+                // Hotkeys may show symbols Open Sans lacks (macOS: ⌘⌥⇧⌃): the system's fonts have them.
+                SkiaLabel::new("").font_size(13).text_color(MUTED).fill_x().system_font_fallback(true).observe(|me, app: &App| {
                     #[cfg(target_os = "emscripten")]
                     return me.set_text(tr("Trim videos right in your browser"));
                     #[allow(unreachable_code)]
@@ -975,11 +976,12 @@ fn settings_face(app: &mut App) -> Build<SkiaLayout> {
                 ),
                 language_row(app),
                 check_row(
-                    tr("Start with Windows"),
+                    if cfg!(target_os = "macos") { tr("Open at login") } else { tr("Start with Windows") },
                     "",
                     |a| a.starts_with_os,
                     |a| match platform::set_starts_with_os(!a.starts_with_os) {
                         Ok(()) => a.starts_with_os = !a.starts_with_os,
+                        Err(e) if cfg!(target_os = "macos") => a.settings_error = trf("Open at login not changed: {error}", &[("error", &e)]),
                         Err(e) => a.settings_error = trf("Start with Windows not changed: {error}", &[("error", &e)]),
                     },
                 ),
@@ -1017,7 +1019,7 @@ fn settings_face(app: &mut App) -> Build<SkiaLayout> {
                                 .padding((10, 6))
                                 .vertical_options(LayoutOptions::Center)
                                 .accessibility_role(Aria::PRESENTATION)
-                                .children(SkiaLabel::new("").font_size(13).text_color(TEXT).observe(|me, app: &App| {
+                                .children(SkiaLabel::new("").font_size(13).text_color(TEXT).system_font_fallback(true).observe(|me, app: &App| {
                                     me.set_text(if app.capturing {
                                         tr("Press keys…").to_string()
                                     } else {
@@ -1041,6 +1043,7 @@ fn settings_face(app: &mut App) -> Build<SkiaLayout> {
                         .font_size(13)
                         .text_color(RED)
                         .fill_x()
+                        .system_font_fallback(true)
                         .vertical_options(LayoutOptions::Center)
                         .accessibility_live(Aria::LIVE_POLITE)
                         .observe(|me, app: &App| me.set_text(app.settings_error.clone())),
@@ -1399,6 +1402,11 @@ impl Control for Placer {
     }
 }
 
+/// "Show in folder" as this system says it (macOS: the Finder).
+pub(crate) fn show_in_folder() -> &'static str {
+    if cfg!(target_os = "macos") { tr("Show in Finder") } else { tr("Show in folder") }
+}
+
 /// Shows the window and makes sure a frame comes to place it.
 fn show(app: &App, cx: &mut Cx, rect: RectI, mode: WindowMode) {
     platform::show_window(rect, mode);
@@ -1442,7 +1450,12 @@ fn capture_hotkey(app: &mut App, e: &KeyEvent) {
     let m = e.keyboard.modifiers;
     let function_key = key.len() > 1 && key.starts_with('F') && key[1..].chars().all(|c| c.is_ascii_digit());
     if !(m.ctrl || m.alt || m.shift || m.meta) && !function_key {
-        app.settings_error = tr("Hold Ctrl, Alt, Shift or Win with the key").into();
+        app.settings_error = if cfg!(target_os = "macos") {
+            tr("Hold Cmd, Option, Control or Shift with the key")
+        } else {
+            tr("Hold Ctrl, Alt, Shift or Win with the key")
+        }
+        .into();
         return;
     }
     let name = key.strip_prefix("Key").or_else(|| key.strip_prefix("Digit")).unwrap_or(key);
@@ -1468,6 +1481,15 @@ fn make_ui(app: App, font: Option<&[u8]>) -> Ui<App> {
         }
         if let Some(which) = app.capturing_key {
             capture_cut_key(app, which, e);
+            return true;
+        }
+        // macOS: Cmd+W closes what is up, as the close button does (an overlay first).
+        if cfg!(target_os = "macos") && e.keyboard.modifiers.meta && e.key == "KeyW" && !e.repeat {
+            if app.overlay.is_some() {
+                dismiss(app);
+            } else {
+                handle(app, cx, Event::CloseAsked);
+            }
             return true;
         }
         // About or Settings over the trim window: Esc closes it, the video gets no keys meanwhile.
@@ -1582,11 +1604,22 @@ mod tests {
         assert_eq!(h.ui.state.menu.open, None);
         h.key_down("KeyE", Modifiers { alt: true, ..Default::default() });
         h.settle();
-        assert_eq!(h.ui.state.menu.open, Some(crate::menu::EDIT_MENU), "Alt+E opens Edit");
-        h.press_key("Escape");
-        h.settle();
+        // macOS: Option + a letter types a character, menus have no access letters.
+        let by_letter = |menu| if cfg!(target_os = "macos") { None } else { Some(menu) };
+        assert_eq!(h.ui.state.menu.open, by_letter(crate::menu::EDIT_MENU), "Alt+E opens Edit (not on macOS)");
+        // Closes Edit; with no menu open (macOS) Esc would close the trim window.
+        if !cfg!(target_os = "macos") {
+            h.press_key("Escape");
+            h.settle();
+        }
         // Help > About opens over the trim window, which stays; Esc closes only the card.
-        h.key_down("KeyH", Modifiers { alt: true, ..Default::default() });
+        if cfg!(target_os = "macos") {
+            // No Option + letter there: F10 onto the bar, then the title's letter.
+            h.press_key("F10");
+            h.press_key("KeyH");
+        } else {
+            h.key_down("KeyH", Modifiers { alt: true, ..Default::default() });
+        }
         h.settle();
         h.press_key("End");
         h.press_key("Enter");
@@ -1600,7 +1633,7 @@ mod tests {
         let mut ru = host(Mode::Cutter, cutter::SIZE, 1.0);
         ru.key_down("KeyA", Modifiers { alt: true, ..Default::default() });
         ru.settle();
-        assert_eq!(ru.ui.state.menu.open, Some(crate::menu::FILE_MENU), "Alt+Ф (the A key) opens Файл");
+        assert_eq!(ru.ui.state.menu.open, by_letter(crate::menu::FILE_MENU), "Alt+Ф (the A key) opens Файл (not on macOS)");
         i18n::set("en");
         let mut h = host(Mode::Cutter, (500.0, 600.0), 1.0);
         assert_eq!(h.ui.state.menu.narrow, Some(true));

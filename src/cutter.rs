@@ -442,6 +442,15 @@ const STEP_BACK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" h
 const STEP_ON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="17.5" y="5" width="2.5" height="14" rx="1" fill="#000"/><path d="M4 6v12a1 1 0 0 0 1.5.86L15 13a1.15 1.15 0 0 0 0-2L5.5 5.14A1 1 0 0 0 4 6z" fill="#000"/></svg>"##;
 const PAUSE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1" fill="#000"/><rect x="14" y="4" width="4" height="16" rx="1" fill="#000"/></svg>"##;
 
+/// The Undo and Redo buttons' hints, with the keys of this system.
+fn undo_hint() -> &'static str {
+    if cfg!(target_os = "macos") { tr("Undo the last change of the start or end (Cmd+Z)") } else { tr("Undo the last change of the start or end (Ctrl+Z)") }
+}
+
+fn redo_hint() -> &'static str {
+    if cfg!(target_os = "macos") { tr("Redo what Undo took back (Cmd+Shift+Z)") } else { tr("Redo what Undo took back (Ctrl+Y)") }
+}
+
 fn playing(app: &App) -> bool {
     app.cutter.cut.as_ref().is_some_and(|c| c.player.playing())
 }
@@ -457,6 +466,8 @@ pub fn face(app: &mut App) -> Build<SkiaLayout> {
 
 /// The size grip in the bottom right corner: dots that drag the window bigger or smaller. In the
 /// browser it marks the corner; the browser window resizes from its own edge.
+/// macOS shows none: its windows resize from every edge and corner.
+#[cfg(not(target_os = \"macos\"))]
 fn size_grip() -> Build<SkiaShape> {
     const GRIP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="#000"><circle cx="10" cy="2" r="1.1"/><circle cx="10" cy="6" r="1.1"/><circle cx="6" cy="6" r="1.1"/><circle cx="10" cy="10" r="1.1"/><circle cx="6" cy="10" r="1.1"/><circle cx="2" cy="10" r="1.1"/></svg>"##;
     SkiaShape::new()
@@ -473,6 +484,10 @@ fn size_grip() -> Build<SkiaShape> {
             crate::platform::start_resize();
         })
         .children(SkiaSvg::from_string(GRIP).width_request(12).height_request(12).tint_color(app::MUTED).center())
+}
+#[cfg(target_os = "macos")]
+fn size_grip() -> Build<SkiaShape> {
+    SkiaShape::new()
 }
 
 #[cfg(target_os = "emscripten")]
@@ -664,9 +679,9 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                 app::text_button(tr("Open video…"), tr("Open another video"), |app| choose(app)),
                 app::text_button(tr("Set start"), tr("Start the cut at this frame (I)"), |_| post(Event::CutKey("KeyI"))),
                 app::text_button(tr("Set end"), tr("End the cut at this frame (O)"), |_| post(Event::CutKey("KeyO"))),
-                app::text_button(tr("Undo"), tr("Undo the last change of the start or end (Ctrl+Z)"), |_| post(Event::CutKey("Undo")))
+                app::text_button(tr("Undo"), undo_hint(), |_| post(Event::CutKey("Undo")))
                     .observe(|me, app: &App| me.set_opacity(if app.cutter.undo.is_empty() { 0.5 } else { 1.0 })),
-                app::text_button(tr("Redo"), tr("Redo what Undo took back (Ctrl+Y)"), |_| post(Event::CutKey("Redo")))
+                app::text_button(tr("Redo"), redo_hint(), |_| post(Event::CutKey("Redo")))
                     .observe(|me, app: &App| me.set_opacity(if app.cutter.redo.is_empty() { 0.5 } else { 1.0 })),
                 SkiaLabel::new("")
                     .font_size(12)
@@ -689,7 +704,7 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                             app.cutter.note.clone()
                         })
                     }),
-                app::text_button(tr("Show in folder"), tr("Show the cut in its folder"), |app| {
+                app::text_button(app::show_in_folder(), tr("Show the cut in its folder"), |app| {
                     if let Some(p) = &app.cutter.saved {
                         platform::reveal(p);
                     }

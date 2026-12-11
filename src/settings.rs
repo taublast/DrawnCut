@@ -57,7 +57,8 @@ pub fn key_label(code: &str) -> String {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            hotkey: "Alt+4".into(),
+            // macOS: Cmd+4 (Nick's choice; Cmd+Shift+4 stays the system's screenshot).
+            hotkey: if cfg!(target_os = "macos") { "Super+4" } else { "Alt+4" }.into(),
             countdown: false,
             sound: true,
             cursor: true,
@@ -149,10 +150,25 @@ impl Settings {
     }
 }
 
-/// A hotkey as people say it on this system: Win for the Super key on Windows.
+/// A hotkey as people say it on this system: Win for the Super key on Windows; Cmd, Option and
+/// Control on macOS.
 pub fn shown(text: &str) -> String {
     if cfg!(windows) {
         text.replace("Super", "Win")
+    } else if cfg!(target_os = "macos") {
+        // The menu's symbols in the Mac's order: ⌃⌥⇧⌘ then the key ("⌘4", "⌥⇧R").
+        let parts: Vec<&str> = text.split('+').collect();
+        let (mods, key) = parts.split_at(parts.len().saturating_sub(1));
+        let symbol = |name: &str| match name {
+            "Ctrl" => Some(('⌃', 0)),
+            "Alt" => Some(('⌥', 1)),
+            "Shift" => Some(('⇧', 2)),
+            "Super" => Some(('⌘', 3)),
+            _ => None,
+        };
+        let mut held: Vec<(char, i32)> = mods.iter().filter_map(|m| symbol(m)).collect();
+        held.sort_by_key(|(_, order)| *order);
+        held.iter().map(|(c, _)| *c).collect::<String>() + key.first().copied().unwrap_or("")
     } else {
         text.replace("Super", "Cmd")
     }
