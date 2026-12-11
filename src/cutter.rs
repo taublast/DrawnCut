@@ -494,6 +494,7 @@ fn empty_state() -> Build<SkiaShape> {
         .stroke_color(Color::from_argb(60, 255, 255, 255))
         .stroke_width(2)
         .stroke_path(vec![10.0, 8.0])
+        .padding(32)
         .observe(|me, app: &App| me.set_is_visible(app.cutter.cut.is_none()))
         .children(
             SkiaStack::new().spacing(14).center().children((

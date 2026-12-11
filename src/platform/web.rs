@@ -39,7 +39,8 @@ fn seconds(t: i64) -> f64 {
 
 /// The browser's language ("de").
 pub fn system_language() -> String {
-    js_text("navigator.language || 'en'")
+    // The page's own language first: drawncut.com/de/ shows the trimmer in German.
+    js_text("document.documentElement.lang || navigator.language || 'en'")
 }
 
 // ---------------------------------------------------------------- the video

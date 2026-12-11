@@ -1,0 +1,272 @@
+{
+ "Trim video online, without uploading | DrawnCut": {
+  "de": "Video online schneiden, ohne Upload | DrawnCut",
+  "es": "Recortar vídeo online, sin subirlo | DrawnCut",
+  "fr": "Couper une vidéo en ligne, sans l'envoyer | DrawnCut",
+  "it": "Tagliare video online, senza caricarli | DrawnCut",
+  "pt": "Cortar vídeo online, sem enviar | DrawnCut",
+  "sr": "Sečenje videa onlajn, bez otpremanja | DrawnCut",
+  "ru": "Обрезать видео онлайн без загрузки | DrawnCut"
+ },
+ "Trim a video in your browser to the exact frame. Nothing is uploaded: your video stays on your computer.": {
+  "de": "Schneide ein Video im Browser aufs Bild genau. Nichts wird hochgeladen: Dein Video bleibt auf deinem Computer.",
+  "es": "Recorta un vídeo en el navegador al fotograma exacto. No se sube nada: tu vídeo se queda en tu ordenador.",
+  "fr": "Coupez une vidéo dans le navigateur à l'image près. Rien n'est envoyé : votre vidéo reste sur votre ordinateur.",
+  "it": "Taglia un video nel browser al fotogramma esatto. Nessun caricamento: il video resta sul tuo computer.",
+  "pt": "Corte um vídeo no navegador no quadro exato. Nada é enviado: seu vídeo fica no seu computador.",
+  "sr": "Isecite video u pregledaču tačno na kadar. Ništa se ne otprema: video ostaje na vašem računaru.",
+  "ru": "Обрежьте видео в браузере точно по кадру. Ничего не загружается: видео остаётся на вашем компьютере."
+ },
+ "Download DrawnCut for Windows and macOS": {
+  "de": "DrawnCut für Windows und macOS herunterladen",
+  "es": "Descarga DrawnCut para Windows y macOS",
+  "fr": "Télécharger DrawnCut pour Windows et macOS",
+  "it": "Scarica DrawnCut per Windows e macOS",
+  "pt": "Baixe o DrawnCut para Windows e macOS",
+  "sr": "Preuzmite DrawnCut za Windows i macOS",
+  "ru": "Скачать DrawnCut для Windows и macOS"
+ },
+ "DrawnCut records part of your screen at 60 fps with sound, then trims it to the exact frame. For Windows and macOS.": {
+  "de": "DrawnCut nimmt einen Teil des Bildschirms mit 60 fps und Ton auf und schneidet ihn aufs Bild genau. Für Windows und macOS.",
+  "es": "DrawnCut graba parte de tu pantalla a 60 fps con sonido y la recorta al fotograma exacto. Para Windows y macOS.",
+  "fr": "DrawnCut enregistre une partie de l'écran à 60 i/s avec le son, puis la coupe à l'image près. Pour Windows et macOS.",
+  "it": "DrawnCut registra parte dello schermo a 60 fps con audio e la taglia al fotogramma esatto. Per Windows e macOS.",
+  "pt": "O DrawnCut grava parte da tela a 60 fps com som e corta no quadro exato. Para Windows e macOS.",
+  "sr": "DrawnCut snima deo ekrana u 60 fps sa zvukom i seče ga tačno na kadar. Za Windows i macOS.",
+  "ru": "DrawnCut записывает часть экрана в 60 fps со звуком и обрезает запись точно по кадру. Для Windows и macOS."
+ },
+ ">Screen recorder<": {
+  "de": ">Bildschirmrekorder<",
+  "es": ">Grabador de pantalla<",
+  "fr": ">Enregistreur d'écran<",
+  "it": ">Registratore schermo<",
+  "pt": ">Gravador de tela<",
+  "sr": ">Snimač ekrana<",
+  "ru": ">Запись экрана<"
+ },
+ ">Download<": {
+  "de": ">Download<",
+  "es": ">Descargar<",
+  "fr": ">Télécharger<",
+  "it": ">Scarica<",
+  "pt": ">Baixar<",
+  "sr": ">Preuzimanje<",
+  "ru": ">Скачать<"
+ },
+ "Trim any video <em>to the exact frame</em>": {
+  "de": "Schneide jedes Video <em>aufs Bild genau</em>",
+  "es": "Recorta cualquier vídeo <em>al fotograma exacto</em>",
+  "fr": "Coupez n'importe quelle vidéo <em>à l'image près</em>",
+  "it": "Taglia qualsiasi video <em>al fotogramma esatto</em>",
+  "pt": "Corte qualquer vídeo <em>no quadro exato</em>",
+  "sr": "Isecite bilo koji video <em>tačno na kadar</em>",
+  "ru": "Обрезайте любое видео <em>точно по кадру</em>"
+ },
+ "Right in your browser. Drop a video, set start and end, save.": {
+  "de": "Direkt im Browser. Video ablegen, Anfang und Ende setzen, speichern.",
+  "es": "En tu navegador. Suelta un vídeo, marca inicio y fin, guarda.",
+  "fr": "Directement dans le navigateur. Déposez une vidéo, réglez début et fin, enregistrez.",
+  "it": "Direttamente nel browser. Trascina un video, imposta inizio e fine, salva.",
+  "pt": "Direto no navegador. Solte um vídeo, marque início e fim, salve.",
+  "sr": "Pravo u pregledaču. Prevucite video, odredite početak i kraj, sačuvajte.",
+  "ru": "Прямо в браузере. Перетащите видео, задайте начало и конец, сохраните."
+ },
+ "Your video never leaves your computer": {
+  "de": "Dein Video verlässt nie deinen Computer",
+  "es": "Tu vídeo nunca sale de tu ordenador",
+  "fr": "Votre vidéo ne quitte jamais votre ordinateur",
+  "it": "Il tuo video non lascia mai il computer",
+  "pt": "Seu vídeo nunca sai do seu computador",
+  "sr": "Vaš video nikad ne napušta računar",
+  "ru": "Видео не покидает ваш компьютер"
+ },
+ "aria-label=\"Video trimmer\"": {
+  "de": "aria-label=\"Video-Schnitt\"",
+  "es": "aria-label=\"Recortador de vídeo\"",
+  "fr": "aria-label=\"Découpe vidéo\"",
+  "it": "aria-label=\"Taglio video\"",
+  "pt": "aria-label=\"Cortador de vídeo\"",
+  "sr": "aria-label=\"Sečenje videa\"",
+  "ru": "aria-label=\"Обрезка видео\""
+ },
+ "Record your screen too": {
+  "de": "Nimm auch deinen Bildschirm auf",
+  "es": "Graba también tu pantalla",
+  "fr": "Enregistrez aussi votre écran",
+  "it": "Registra anche lo schermo",
+  "pt": "Grave também sua tela",
+  "sr": "Snimajte i ekran",
+  "ru": "Записывайте и экран"
+ },
+ "DrawnCut for Windows and macOS records any part of your screen, then trims it in the same window.": {
+  "de": "DrawnCut für Windows und macOS nimmt jeden Teil deines Bildschirms auf und schneidet ihn im selben Fenster.",
+  "es": "DrawnCut para Windows y macOS graba cualquier parte de tu pantalla y la recorta en la misma ventana.",
+  "fr": "DrawnCut pour Windows et macOS enregistre n'importe quelle partie de l'écran, puis la coupe dans la même fenêtre.",
+  "it": "DrawnCut per Windows e macOS registra qualsiasi parte dello schermo e la taglia nella stessa finestra.",
+  "pt": "O DrawnCut para Windows e macOS grava qualquer parte da tela e corta na mesma janela.",
+  "sr": "DrawnCut za Windows i macOS snima bilo koji deo ekrana i seče ga u istom prozoru.",
+  "ru": "DrawnCut для Windows и macOS записывает любую часть экрана и обрезает запись в том же окне."
+ },
+ "<b>One key to record</b>": {
+  "de": "<b>Eine Taste zum Aufnehmen</b>",
+  "es": "<b>Una tecla para grabar</b>",
+  "fr": "<b>Une touche pour enregistrer</b>",
+  "it": "<b>Un tasto per registrare</b>",
+  "pt": "<b>Uma tecla para gravar</b>",
+  "sr": "<b>Jedan taster za snimanje</b>",
+  "ru": "<b>Одна клавиша для записи</b>"
+ },
+ "<span>Press <kbd>Alt</kbd>+<kbd>4</kbd> (<kbd>⌘</kbd>+<kbd>4</kbd> on Mac), drag an area or click a window. Press it again to stop.</span>": {
+  "de": "<span>Drücke <kbd>Alt</kbd>+<kbd>4</kbd> (<kbd>⌘</kbd>+<kbd>4</kbd> auf dem Mac), zieh einen Bereich auf oder klick ein Fenster an. Nochmal drücken stoppt.</span>",
+  "es": "<span>Pulsa <kbd>Alt</kbd>+<kbd>4</kbd> (<kbd>⌘</kbd>+<kbd>4</kbd> en Mac), arrastra un área o haz clic en una ventana. Púlsalo otra vez para parar.</span>",
+  "fr": "<span>Appuyez sur <kbd>Alt</kbd>+<kbd>4</kbd> (<kbd>⌘</kbd>+<kbd>4</kbd> sur Mac), tracez une zone ou cliquez une fenêtre. Appuyez à nouveau pour arrêter.</span>",
+  "it": "<span>Premi <kbd>Alt</kbd>+<kbd>4</kbd> (<kbd>⌘</kbd>+<kbd>4</kbd> su Mac), trascina un'area o clicca una finestra. Premi di nuovo per fermare.</span>",
+  "pt": "<span>Pressione <kbd>Alt</kbd>+<kbd>4</kbd> (<kbd>⌘</kbd>+<kbd>4</kbd> no Mac), arraste uma área ou clique numa janela. Pressione de novo para parar.</span>",
+  "sr": "<span>Pritisnite <kbd>Alt</kbd>+<kbd>4</kbd> (<kbd>⌘</kbd>+<kbd>4</kbd> na Mac-u), prevucite oblast ili kliknite prozor. Ponovo pritisnite za kraj.</span>",
+  "ru": "<span>Нажмите <kbd>Alt</kbd>+<kbd>4</kbd> (<kbd>⌘</kbd>+<kbd>4</kbd> на Mac), выделите область или щёлкните окно. Нажмите ещё раз, чтобы остановить.</span>"
+ },
+ "<b>Smooth 60 fps with sound</b>": {
+  "de": "<b>Flüssige 60 fps mit Ton</b>",
+  "es": "<b>60 fps fluidos con sonido</b>",
+  "fr": "<b>60 i/s fluides avec le son</b>",
+  "it": "<b>60 fps fluidi con audio</b>",
+  "pt": "<b>60 fps suaves com som</b>",
+  "sr": "<b>Glatkih 60 fps sa zvukom</b>",
+  "ru": "<b>Плавные 60 fps со звуком</b>"
+ },
+ "A small MP4, ready to share. The mouse cursor shows if you want it.": {
+  "de": "Ein kleines MP4, bereit zum Teilen. Den Mauszeiger zeigst du, wenn du willst.",
+  "es": "Un MP4 ligero, listo para compartir. El cursor se ve si quieres.",
+  "fr": "Un petit MP4, prêt à partager. Le curseur s'affiche si vous le voulez.",
+  "it": "Un MP4 leggero, pronto da condividere. Il cursore si vede se vuoi.",
+  "pt": "Um MP4 leve, pronto para compartilhar. O cursor aparece se você quiser.",
+  "sr": "Mali MP4, spreman za deljenje. Kursor se vidi ako želite.",
+  "ru": "Компактный MP4, готовый к отправке. Курсор мыши виден, если хотите."
+ },
+ "<b>Trim right after recording</b>": {
+  "de": "<b>Direkt nach der Aufnahme schneiden</b>",
+  "es": "<b>Recorta justo después de grabar</b>",
+  "fr": "<b>Coupez juste après l'enregistrement</b>",
+  "it": "<b>Taglia subito dopo la registrazione</b>",
+  "pt": "<b>Corte logo depois de gravar</b>",
+  "sr": "<b>Sečenje odmah posle snimanja</b>",
+  "ru": "<b>Обрезка сразу после записи</b>"
+ },
+ "Cut to the exact frame and save. The same trimmer as on this page.": {
+  "de": "Aufs Bild genau schneiden und speichern. Derselbe Schnitt wie auf dieser Seite.",
+  "es": "Recorta al fotograma exacto y guarda. El mismo recortador de esta página.",
+  "fr": "Coupez à l'image près et enregistrez. La même découpe que sur cette page.",
+  "it": "Taglia al fotogramma esatto e salva. Lo stesso strumento di questa pagina.",
+  "pt": "Corte no quadro exato e salve. O mesmo cortador desta página.",
+  "sr": "Isecite tačno na kadar i sačuvajte. Isti alat kao na ovoj stranici.",
+  "ru": "Обрезайте точно по кадру и сохраняйте. Тот же инструмент, что на этой странице."
+ },
+ "Download for Windows": {
+  "de": "Für Windows herunterladen",
+  "es": "Descargar para Windows",
+  "fr": "Télécharger pour Windows",
+  "it": "Scarica per Windows",
+  "pt": "Baixar para Windows",
+  "sr": "Preuzmite za Windows",
+  "ru": "Скачать для Windows"
+ },
+ "Download for macOS": {
+  "de": "Für macOS herunterladen",
+  "es": "Descargar para macOS",
+  "fr": "Télécharger pour macOS",
+  "it": "Scarica per macOS",
+  "pt": "Baixar para macOS",
+  "sr": "Preuzmite za macOS",
+  "ru": "Скачать для macOS"
+ },
+ "data-soon=\"Free. First release coming soon.\"": {
+  "de": "data-soon=\"Kostenlos. Erste Version kommt bald.\"",
+  "es": "data-soon=\"Gratis. La primera versión llega pronto.\"",
+  "fr": "data-soon=\"Gratuit. Première version bientôt.\"",
+  "it": "data-soon=\"Gratis. Prima versione in arrivo.\"",
+  "pt": "data-soon=\"Grátis. Primeira versão em breve.\"",
+  "sr": "data-soon=\"Besplatno. Prva verzija uskoro.\"",
+  "ru": "data-soon=\"Бесплатно. Первая версия скоро.\""
+ },
+ "data-ver=\"Version {v} · free\"": {
+  "de": "data-ver=\"Version {v} · kostenlos\"",
+  "es": "data-ver=\"Versión {v} · gratis\"",
+  "fr": "data-ver=\"Version {v} · gratuit\"",
+  "it": "data-ver=\"Versione {v} · gratis\"",
+  "pt": "data-ver=\"Versão {v} · grátis\"",
+  "sr": "data-ver=\"Verzija {v} · besplatno\"",
+  "ru": "data-ver=\"Версия {v} · бесплатно\""
+ },
+ "starts · again stops": {
+  "de": "startet · nochmal stoppt",
+  "es": "empieza · otra vez para",
+  "fr": "démarre · à nouveau arrête",
+  "it": "avvia · di nuovo ferma",
+  "pt": "inicia · de novo para",
+  "sr": "počinje · ponovo zaustavlja",
+  "ru": "старт · ещё раз — стоп"
+ },
+ "00:07 · Stop": {
+  "de": "00:07 · Stopp",
+  "es": "00:07 · Parar",
+  "fr": "00:07 · Arrêter",
+  "it": "00:07 · Ferma",
+  "pt": "00:07 · Parar",
+  "sr": "00:07 · Stop",
+  "ru": "00:07 · Стоп"
+ },
+ ">Releases<": {
+  "de": ">Versionen<",
+  "es": ">Versiones<",
+  "fr": ">Versions<",
+  "it": ">Versioni<",
+  "pt": ">Versões<",
+  "sr": ">Verzije<",
+  "ru": ">Релизы<"
+ },
+ ">Made with DrawnUI<": {
+  "de": ">Gemacht mit DrawnUI<",
+  "es": ">Hecho con DrawnUI<",
+  "fr": ">Fait avec DrawnUI<",
+  "it": ">Fatto con DrawnUI<",
+  "pt": ">Feito com DrawnUI<",
+  "sr": ">Napravljeno uz DrawnUI<",
+  "ru": ">Сделано на DrawnUI<"
+ },
+ "DrawnCut for <em>Windows and macOS</em>": {
+  "de": "DrawnCut für <em>Windows und macOS</em>",
+  "es": "DrawnCut para <em>Windows y macOS</em>",
+  "fr": "DrawnCut pour <em>Windows et macOS</em>",
+  "it": "DrawnCut per <em>Windows e macOS</em>",
+  "pt": "DrawnCut para <em>Windows e macOS</em>",
+  "sr": "DrawnCut za <em>Windows i macOS</em>",
+  "ru": "DrawnCut для <em>Windows и macOS</em>"
+ },
+ "Record part of your screen with one key, then trim it to the exact frame.": {
+  "de": "Nimm einen Teil des Bildschirms mit einer Taste auf und schneide ihn aufs Bild genau.",
+  "es": "Graba parte de tu pantalla con una tecla y recórtala al fotograma exacto.",
+  "fr": "Enregistrez une partie de l'écran d'une touche, puis coupez-la à l'image près.",
+  "it": "Registra parte dello schermo con un tasto e taglialo al fotogramma esatto.",
+  "pt": "Grave parte da tela com uma tecla e corte no quadro exato.",
+  "sr": "Snimite deo ekrana jednim tasterom i isecite ga tačno na kadar.",
+  "ru": "Записывайте часть экрана одной клавишей и обрезайте точно по кадру."
+ },
+ "<b>What's new</b>": {
+  "de": "<b>Neu</b>",
+  "es": "<b>Novedades</b>",
+  "fr": "<b>Nouveautés</b>",
+  "it": "<b>Novità</b>",
+  "pt": "<b>Novidades</b>",
+  "sr": "<b>Novo</b>",
+  "ru": "<b>Что нового</b>"
+ },
+ "The first release is on its way.": {
+  "de": "Die erste Version ist unterwegs.",
+  "es": "La primera versión está en camino.",
+  "fr": "La première version arrive bientôt.",
+  "it": "La prima versione è in arrivo.",
+  "pt": "A primeira versão está a caminho.",
+  "sr": "Prva verzija stiže uskoro.",
+  "ru": "Первая версия уже в пути."
+ }
+}
