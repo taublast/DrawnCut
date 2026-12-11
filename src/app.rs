@@ -34,7 +34,7 @@ const FRAME_WAITING: (u8, u8, u8) = (140, 146, 158);
 /// Recording bar and About panel sizes, points.
 const BAR: (f32, f32) = (340.0, 44.0);
 const PANEL: (f32, f32) = (420.0, 300.0);
-const SETTINGS_PANEL: (f32, f32) = (540.0, 545.0);
+const SETTINGS_PANEL: (f32, f32) = (540.0, 600.0);
 /// The language menu's width, points.
 const LANGUAGE_MENU_WIDTH: f32 = 200.0;
 
@@ -88,6 +88,10 @@ pub enum Event {
     Thumbs(PathBuf, Vec<platform::Frame>),
     CutProgress(f32),
     CutSaved(Result<PathBuf, String>),
+    /// GitHub's list of releases ("" when it could not be read).
+    Releases(String),
+    /// The tray's or About's download of the newer version.
+    GetUpdate,
 }
 
 static INBOX: Mutex<Vec<Event>> = Mutex::new(Vec::new());
@@ -104,6 +108,8 @@ pub fn post(event: Event) {
 #[derive(Default)]
 pub struct App {
     pub mode: Mode,
+    /// A newer version on GitHub, None while there is none (or the checks are off).
+    update: Option<crate::update::Update>,
     mailbox: Handle<Mailbox>,
     placer: Handle<Placer>,
     /// The ring that ripples out of the record dot when the bar appears.
@@ -185,6 +191,18 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
             _ => {}
         },
         Event::About => show_panel(app, cx, Mode::About, PANEL),
+        Event::Releases(json) => {
+            // A failed check keeps what the last one found.
+            if !json.is_empty() {
+                app.update = crate::update::newer(&json, env!("CARGO_PKG_VERSION"), crate::update::ASSET);
+                tray::show_update(app.update.as_ref().map(|u| u.version.as_str()));
+            }
+        }
+        Event::GetUpdate => {
+            if let Some(update) = &app.update {
+                cx.open_url(&update.url);
+            }
+        }
         Event::LastArea if !busy(app) => {
             if app.mode == Mode::Cutter {
                 cutter::close(app, cx);
@@ -761,12 +779,32 @@ fn about_face() -> Build<SkiaLayout> {
                     let key = settings::shown(&app.settings.hotkey);
                     me.set_text(trf("{key} starts a recording, {key} again stops it. Settings in the tray menu.", &[("key", &key)]))
                 }),
-                SkiaLabel::new("github.com/taublast/DrawnCut")
+                SkiaLabel::new("github.com/taublast/DrawnCut.Releases")
                     .font_size(13)
                     .text_color(LINK)
                     .accessibility_role(Aria::LINK)
                     .on_hovered(|me, _app: &mut App, _cx, on| me.set_text_color(if on { Color::from_rgb(160, 195, 255) } else { LINK }))
-                    .on_tapped(|_me, _app: &mut App, cx| cx.open_url("https://github.com/taublast/DrawnCut")),
+                    .on_tapped(|_me, _app: &mut App, cx| cx.open_url("https://github.com/taublast/DrawnCut.Releases/releases")),
+                // A newer version: what it is and its download.
+                SkiaRow::new()
+                    .fill_x()
+                    .spacing(12)
+                    .margin((0, 6, 0, 0))
+                    .observe(|me, app: &App| me.set_is_visible(app.update.is_some()))
+                    .children((
+                        SkiaLabel::new("")
+                            .font_size(14)
+                            .text_color(TEXT)
+                            .fill_x()
+                            .vertical_options(LayoutOptions::Center)
+                            .accessibility_live(Aria::LIVE_POLITE)
+                            .observe(|me, app: &App| {
+                                if let Some(update) = &app.update {
+                                    me.set_text(trf("DrawnCut {version} is out", &[("version", &update.version)]))
+                                }
+                            }),
+                        text_button(tr("Download"), tr("Download the new version"), |_app| post(Event::GetUpdate)),
+                    )),
                 // The rest of the panel's height, the button in its bottom right corner.
                 SkiaLayer::new().fill_x().fill_y().children(
                     text_button(tr("Close"), tr("Close"), dismiss)
@@ -878,6 +916,15 @@ fn settings_face(app: &mut App) -> Build<SkiaLayout> {
                         Err(e) => a.settings_error = trf("Start with Windows not changed: {error}", &[("error", &e)]),
                     },
                 ),
+                check_row(tr("Check for updates"), tr("Once a day, on GitHub"), |a| a.settings.updates, |a| {
+                    a.settings.updates = !a.settings.updates;
+                    #[cfg(not(target_os = "emscripten"))]
+                    crate::update::check(a.settings.updates);
+                    if !a.settings.updates {
+                        a.update = None;
+                        tray::show_update(None);
+                    }
+                }),
                 SkiaLabel::new("")
                     .font_size(13)
                     .text_color(RED)
@@ -1219,6 +1266,8 @@ pub fn run() {
         let settings = Settings::load();
         i18n::set(&settings.language);
         tray::install(&settings.hotkey);
+        #[cfg(not(target_os = "emscripten"))]
+        crate::update::check(settings.updates);
         platform::Recorder::warm_up();
         let mut app = App {
             starts_with_os: platform::starts_with_os(),

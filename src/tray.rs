@@ -8,7 +8,7 @@ use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use std::cell::RefCell;
 use std::str::FromStr;
-use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 struct Tray {
@@ -18,6 +18,10 @@ struct Tray {
     /// Record, last area, cut, folder, settings, about, exit: their texts change with the language.
     items: [MenuItem; 7],
     icon: Option<TrayIcon>,
+    menu: Menu,
+    /// "Download DrawnCut 0.2.0…" with its separator, at the top while a newer version is out.
+    update: (MenuItem, PredefinedMenuItem),
+    update_version: Option<String>,
 }
 
 thread_local! {
@@ -56,11 +60,12 @@ pub fn install(hotkey: &str) {
         "settings" => post(Event::Settings),
         "about" => post(Event::About),
         "exit" => post(Event::Exit),
+        "update" => post(Event::GetUpdate),
         _ => {}
     })));
 
     let icon = TrayIconBuilder::new()
-        .with_menu(Box::new(menu))
+        .with_menu(Box::new(menu.clone()))
         .with_tooltip("DrawnCut")
         .with_icon(icon())
         .build()
@@ -73,6 +78,9 @@ pub fn install(hotkey: &str) {
             hotkey: None,
             items,
             icon,
+            menu,
+            update: (MenuItem::with_id("update", "", true, None), PredefinedMenuItem::separator()),
+            update_version: None,
         })
     });
     if let Err(e) = set_hotkey(hotkey) {
@@ -94,11 +102,36 @@ pub fn show_texts() {
         t.items[4].set_text(tr("Settings…"));
         t.items[5].set_text(tr("About DrawnCut"));
         t.items[6].set_text(tr("Exit"));
+        if let Some(version) = &t.update_version {
+            t.update.0.set_text(trf("Download DrawnCut {version}…", &[("version", version)]));
+        }
         if let Some(icon) = &t.icon {
             let tip = shown.map_or("DrawnCut".to_string(), |key| trf("DrawnCut: {key} records an area", &[("key", &key)]));
             let _ = icon.set_tooltip(Some(tip));
         }
     });
+}
+
+/// Shows the newer version's download at the top of the menu, or takes it away (None).
+pub fn show_update(version: Option<&str>) {
+    TRAY.with_borrow_mut(|t| {
+        let Some(t) = t else { return };
+        let was = t.update_version.take();
+        t.update_version = version.map(str::to_owned);
+        let items: [&dyn IsMenuItem; 2] = [&t.update.0, &t.update.1];
+        match (was.is_some(), version.is_some()) {
+            (false, true) => {
+                let _ = t.menu.prepend_items(&items);
+            }
+            (true, false) => {
+                for item in items {
+                    let _ = t.menu.remove(item);
+                }
+            }
+            _ => {}
+        }
+    });
+    show_texts();
 }
 
 /// Registers `text` ("Ctrl+Shift+R") as the recording hotkey in place of the current one. On an

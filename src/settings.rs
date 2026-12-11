@@ -25,6 +25,8 @@ pub struct Settings {
     pub language: String,
     /// The last area recorded, desktop pixels: the tray brings the bar back on it.
     pub last_area: Option<RectI>,
+    /// Asks GitHub for a newer version at start and once a day.
+    pub updates: bool,
 }
 
 impl Default for Settings {
@@ -36,6 +38,7 @@ impl Default for Settings {
             cursor: true,
             folder: platform::videos_folder(),
             keep_bar: false,
+            updates: true,
             aspect: None,
             language: String::new(),
             last_area: None,
@@ -82,6 +85,7 @@ impl Settings {
                     }
                 }
                 "language" => s.language = value.into(),
+                "updates" => s.updates = flag(value, s.updates),
                 "last_area" => {
                     let n: Vec<i32> = value.split(',').filter_map(|v| v.trim().parse().ok()).collect();
                     if let [x, y, w, h] = n[..] {
@@ -96,7 +100,7 @@ impl Settings {
 
     fn to_text(&self) -> String {
         format!(
-            "hotkey={}\ncountdown={}\nsound={}\ncursor={}\nfolder={}\nkeep_bar={}\naspect={}\nlanguage={}\nlast_area={}\n",
+            "hotkey={}\ncountdown={}\nsound={}\ncursor={}\nfolder={}\nkeep_bar={}\naspect={}\nlanguage={}\nlast_area={}\nupdates={}\n",
             self.hotkey,
             self.countdown,
             self.sound,
@@ -105,7 +109,8 @@ impl Settings {
             self.keep_bar,
             selection::ratio_name(self.aspect),
             self.language,
-            self.last_area.map_or(String::new(), |r| format!("{},{},{},{}", r.x, r.y, r.w, r.h))
+            self.last_area.map_or(String::new(), |r| format!("{},{},{},{}", r.x, r.y, r.w, r.h)),
+            self.updates
         )
     }
 }
@@ -135,6 +140,7 @@ mod tests {
             aspect: Some((9, 16)),
             language: "sr".into(),
             last_area: Some(RectI::new(-1920, 40, 800, 450)),
+            updates: false,
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         let d = Settings::parse("sound=maybe\nnonsense\nhotkey=\n");

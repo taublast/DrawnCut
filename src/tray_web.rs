@@ -4,6 +4,8 @@ pub fn install(_hotkey: &str) {}
 
 pub fn show_texts() {}
 
+pub fn show_update(_version: Option<&str>) {}
+
 pub fn set_hotkey(_text: &str) -> Result<(), String> {
     Ok(())
 }

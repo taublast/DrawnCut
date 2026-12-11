@@ -12,6 +12,7 @@ mod selection;
 mod settings;
 #[cfg_attr(target_os = "emscripten", path = "tray_web.rs")]
 mod tray;
+mod update;
 
 fn main() {
     app::run();
