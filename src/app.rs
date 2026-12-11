@@ -1410,7 +1410,10 @@ mod tests {
         h.settle();
         // A title with no ASCII letter (Russian "Файл") builds.
         i18n::set("ru");
-        drop(host(Mode::Cutter, cutter::SIZE, 1.0));
+        let mut ru = host(Mode::Cutter, cutter::SIZE, 1.0);
+        ru.key_down("KeyA", Modifiers { alt: true, ..Default::default() });
+        ru.settle();
+        assert_eq!(ru.ui.state.menu.open, Some(crate::menu::FILE_MENU), "Alt+Ф (the A key) opens Файл");
         i18n::set("en");
         let mut h = host(Mode::Cutter, (500.0, 600.0), 1.0);
         assert_eq!(h.ui.state.menu.narrow, Some(true));
