@@ -775,7 +775,8 @@ fn about_face() -> Build<SkiaLayout> {
                     .font_size(15)
                     .text_color(TEXT)
                     .fill_x(),
-                SkiaLabel::new("").font_size(13).text_color(MUTED).fill_x().observe(|me, app: &App| {
+                // Hotkeys may show symbols Open Sans lacks (macOS: ⌘⌥⇧⌃): the system's fonts have them.
+                SkiaLabel::new("").font_size(13).text_color(MUTED).fill_x().system_font_fallback(true).observe(|me, app: &App| {
                     let key = settings::shown(&app.settings.hotkey);
                     me.set_text(trf("{key} starts a recording, {key} again stops it. Settings in the tray menu.", &[("key", &key)]))
                 }),
@@ -849,7 +850,7 @@ fn settings_face(app: &mut App) -> Build<SkiaLayout> {
                                 .padding((10, 6))
                                 .vertical_options(LayoutOptions::Center)
                                 .accessibility_role(Aria::PRESENTATION)
-                                .children(SkiaLabel::new("").font_size(13).text_color(TEXT).observe(|me, app: &App| {
+                                .children(SkiaLabel::new("").font_size(13).text_color(TEXT).system_font_fallback(true).observe(|me, app: &App| {
                                     me.set_text(if app.capturing {
                                         tr("Press keys…").to_string()
                                     } else {
@@ -908,11 +909,12 @@ fn settings_face(app: &mut App) -> Build<SkiaLayout> {
                 ),
                 language_row(app),
                 check_row(
-                    tr("Start with Windows"),
+                    if cfg!(target_os = "macos") { tr("Open at login") } else { tr("Start with Windows") },
                     "",
                     |a| a.starts_with_os,
                     |a| match platform::set_starts_with_os(!a.starts_with_os) {
                         Ok(()) => a.starts_with_os = !a.starts_with_os,
+                        Err(e) if cfg!(target_os = "macos") => a.settings_error = trf("Open at login not changed: {error}", &[("error", &e)]),
                         Err(e) => a.settings_error = trf("Start with Windows not changed: {error}", &[("error", &e)]),
                     },
                 ),
@@ -929,6 +931,7 @@ fn settings_face(app: &mut App) -> Build<SkiaLayout> {
                     .font_size(13)
                     .text_color(RED)
                     .fill_x()
+                    .system_font_fallback(true)
                     .margin((12, 6, 12, 0))
                     .accessibility_live(Aria::LIVE_POLITE)
                     .observe(|me, app: &App| me.set_text(app.settings_error.clone())),
@@ -1212,7 +1215,12 @@ fn capture_hotkey(app: &mut App, e: &KeyEvent) {
     let m = e.keyboard.modifiers;
     let function_key = key.len() > 1 && key.starts_with('F') && key[1..].chars().all(|c| c.is_ascii_digit());
     if !(m.ctrl || m.alt || m.shift || m.meta) && !function_key {
-        app.settings_error = tr("Hold Ctrl, Alt, Shift or Win with the key").into();
+        app.settings_error = if cfg!(target_os = "macos") {
+            tr("Hold Cmd, Option, Control or Shift with the key")
+        } else {
+            tr("Hold Ctrl, Alt, Shift or Win with the key")
+        }
+        .into();
         return;
     }
     let name = key.strip_prefix("Key").or_else(|| key.strip_prefix("Digit")).unwrap_or(key);
@@ -1234,6 +1242,11 @@ fn make_ui(app: App, font: Option<&[u8]>) -> Ui<App> {
     let ui = Ui::new(app, build).background(SURFACE).on_key_down(|app: &mut App, e, cx| {
         if app.capturing {
             capture_hotkey(app, e);
+            return true;
+        }
+        // macOS: Cmd+W closes what is up, as the close button does.
+        if cfg!(target_os = "macos") && e.keyboard.modifiers.meta && e.key == "KeyW" && !e.repeat {
+            handle(app, cx, Event::CloseAsked);
             return true;
         }
         if app.mode == Mode::Cutter {

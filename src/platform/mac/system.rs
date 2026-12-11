@@ -8,8 +8,12 @@ use objc2_foundation::{NSArray, NSString, NSURL};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
-/// `~/Library/Application Support/DrawnCut/settings.txt`.
+/// `~/Library/Application Support/DrawnCut/settings.txt`; tests use a file of their own, so a
+/// test run never changes the user's settings.
 pub fn settings_file() -> PathBuf {
+    if cfg!(test) {
+        return std::env::temp_dir().join("DrawnCut test").join("settings.txt");
+    }
     home().join("Library/Application Support/DrawnCut/settings.txt")
 }
 

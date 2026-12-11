@@ -95,13 +95,21 @@ pub fn show_texts() {
         let Some(t) = t else { return };
         let shown = t.hotkey.as_ref().map(|(_, text)| crate::settings::shown(text));
         let record = tr("Record area");
+        // macOS shows the hotkey as the menu's own key symbols (⌥4); Windows after a tab.
+        #[cfg(target_os = "macos")]
+        {
+            t.items[0].set_text(record);
+            let key = t.hotkey.as_ref().and_then(|(_, text)| text.parse::<tray_icon::menu::accelerator::Accelerator>().ok());
+            let _ = t.items[0].set_accelerator(key);
+        }
+        #[cfg(not(target_os = "macos"))]
         t.items[0].set_text(shown.as_ref().map_or(record.to_string(), |key| format!("{record}\t{key}")));
         t.items[1].set_text(tr("Last area again"));
         t.items[2].set_text(tr("Trim video…"));
         t.items[3].set_text(tr("Open recordings folder"));
         t.items[4].set_text(tr("Settings…"));
         t.items[5].set_text(tr("About DrawnCut"));
-        t.items[6].set_text(tr("Exit"));
+        t.items[6].set_text(if cfg!(target_os = "macos") { tr("Quit DrawnCut") } else { tr("Exit") });
         if let Some(version) = &t.update_version {
             t.update.0.set_text(trf("Download DrawnCut {version}…", &[("version", version)]));
         }

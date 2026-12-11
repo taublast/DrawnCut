@@ -170,6 +170,13 @@ pub fn show_window(rect: RectI, mode: WindowMode) {
                 button.setAction(Some(sel!(closeAsked:)));
             });
         }
+        // A panel has only the close button, as on Windows; the cutter also minimizes and zooms.
+        let panel = matches!(mode, WindowMode::Panel(_));
+        for kind in [NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
+            if let Some(button) = window.standardWindowButton(kind) {
+                button.setHidden(panel);
+            }
+        }
     }
     let (level, behavior) = match mode {
         WindowMode::Picker => (LEVEL_PICKER, NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::FullScreenAuxiliary | NSWindowCollectionBehavior::IgnoresCycle),
@@ -224,6 +231,10 @@ fn place(mode: WindowMode) {
     #[allow(deprecated)]
     app.activateIgnoringOtherApps(true);
     window.makeKeyAndOrderFront(None);
+    // A style change rebuilds the frame and drops the first responder: the keys go to drawnui's view.
+    if let Some(view) = window.contentView() {
+        window.makeFirstResponder(Some(&view));
+    }
     if mode == WindowMode::Picker {
         NSCursor::crosshairCursor().set();
     }
