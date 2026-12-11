@@ -43,6 +43,8 @@ thread_local! {
     static ROUND: Cell<u32> = const { Cell::new(0) };
     /// The app that had the keyboard when the bar showed: it gets it back after a click on the bar.
     static BAR_OWNER: Cell<i32> = const { Cell::new(0) };
+    /// The share menu is up: it keeps the keyboard, the bar does not give it back meanwhile.
+    static SHARING: Cell<bool> = const { Cell::new(false) };
     static CLOSER: RefCell<Option<Retained<Closer>>> = const { RefCell::new(None) };
     static OBSERVER: RefCell<Option<Retained<objc2::runtime::ProtocolObject<dyn objc2::runtime::NSObjectProtocol>>>> = const { RefCell::new(None) };
 }
@@ -283,6 +285,7 @@ pub fn park_window() {
     let had_keyboard = MODE.get().is_some_and(|m| m.title().is_some()) && window.isKeyWindow();
     PENDING.set(None);
     MODE.set(None);
+    SHARING.set(false);
     ROUND.set(ROUND.get() + 1);
     window.setAlphaValue(0.0);
     window.setIgnoresMouseEvents(true);
@@ -319,13 +322,23 @@ pub fn after_frame(drawn: (i32, i32)) {
     match MODE.get() {
         Some(WindowMode::Picker) => NSCursor::crosshairCursor().set(),
         // A click on the bar made this app active: the keyboard goes back to the app recorded.
-        Some(WindowMode::Bar) if NSApplication::sharedApplication(mtm()).isActive() => {
-            let owner = BAR_OWNER.get();
-            if owner != 0 {
-                super::set_foreground(owner as isize);
-            }
-        }
+        Some(WindowMode::Bar) => bar_gives_keys_back(),
         _ => {}
+    }
+}
+
+/// The share menu opened (true) or closed.
+pub(super) fn set_sharing(on: bool) {
+    SHARING.set(on);
+}
+
+/// On the bar, this app active (a click, the share menu): the keyboard goes back to the app recorded.
+pub(super) fn bar_gives_keys_back() {
+    if MODE.get() == Some(WindowMode::Bar) && !SHARING.get() && NSApplication::sharedApplication(mtm()).isActive() {
+        let owner = BAR_OWNER.get();
+        if owner != 0 {
+            super::set_foreground(owner as isize);
+        }
     }
 }
 

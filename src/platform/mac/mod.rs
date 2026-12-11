@@ -16,7 +16,7 @@ mod window;
 
 pub use frame::{hide_area_frame, show_area_frame};
 pub use recorder::Recorder;
-pub use system::{move_old_name, pick_file, pick_folder, set_starts_with_os, settings_file, starts_with_os};
+pub use system::{can_share, move_old_name, pick_file, pick_folder, set_starts_with_os, settings_file, share, starts_with_os};
 pub use video::{Frame, Player, VideoInfo, cut_video, thumbnails};
 #[allow(unused_imports)]
 pub use window::start_resize;
@@ -300,12 +300,6 @@ pub fn open_path(path: &Path) {
 }
 
 /// Opens Finder with the file selected.
-/// The macOS share menu (drawncut-mac fills it in).
-pub fn can_share() -> bool {
-    false
-}
-pub fn share(_path: &Path) {}
-
 pub fn reveal(path: &Path) {
     let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
 }
