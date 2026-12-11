@@ -30,6 +30,11 @@ const OPEN_KEYS: &str = KEYS[0];
 const SAVE_KEYS: &str = KEYS[1];
 const UNDO_KEYS: &str = KEYS[2];
 const REDO_KEYS: &str = KEYS[3];
+/// The trim window's Close: Cmd+W on macOS (Esc closes it too), Esc elsewhere.
+#[cfg(target_os = "macos")]
+const CLOSE_KEYS: &str = "⌘W";
+#[cfg(not(target_os = "macos"))]
+const CLOSE_KEYS: &str = "Esc";
 
 /// Below this width (points) the bar shows the hamburger instead of the titles.
 pub const NARROW: f32 = 640.0;
@@ -173,7 +178,7 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             #[cfg(not(target_os = "emscripten"))]
             {
                 file.push(when(c.saved.is_some(), crate::app::show_in_folder(), "", Action::ShowInFolder));
-                file.extend([Entry::Separator, line(tr("Settings…"), "", Action::Settings), Entry::Separator, line(tr("Close"), "Esc", Action::Close)]);
+                file.extend([Entry::Separator, line(tr("Settings…"), "", Action::Settings), Entry::Separator, line(tr("Close"), CLOSE_KEYS, Action::Close)]);
             }
             // The web page: the trimmer's keys.
             #[cfg(target_os = "emscripten")]
