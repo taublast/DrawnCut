@@ -48,6 +48,7 @@ pub enum Action {
     #[cfg(not(target_os = "emscripten"))]
     Download,
     #[cfg(not(target_os = "emscripten"))]
+    Settings,
     About,
     /// The web page: the app for Windows and macOS.
     #[cfg(target_os = "emscripten")]
@@ -57,7 +58,7 @@ pub enum Action {
 #[derive(Clone)]
 enum Entry {
     /// `action` `None`: shown dimmed, does nothing. `checked` `Some`: a switch, read On / Off.
-    Line { text: String, shortcut: &'static str, action: Option<Action>, checked: Option<bool> },
+    Line { text: String, shortcut: String, action: Option<Action>, checked: Option<bool> },
     Separator,
     /// A section's name in the hamburger menu.
     Header(&'static str),
@@ -84,8 +85,8 @@ enum Use {
     Open,
 }
 
-fn line(text: &str, shortcut: &'static str, action: Action) -> Entry {
-    Entry::Line { text: text.to_owned(), shortcut, action: Some(action), checked: None }
+fn line(text: &str, shortcut: &str, action: Action) -> Entry {
+    Entry::Line { text: text.to_owned(), shortcut: shortcut.to_owned(), action: Some(action), checked: None }
 }
 
 /// The bar's titles, as desktop apps order them: File first, then Edit, then what the video does,
@@ -97,7 +98,7 @@ fn title_text(index: usize) -> &'static str {
     match index {
         FILE_MENU => tr("File"),
         EDIT_MENU => tr("Edit"),
-        PLAY_MENU => tr("Play"),
+        PLAY_MENU => tr("Playback"),
         _ => tr("Help"),
     }
 }
@@ -143,8 +144,13 @@ pub const HELP_MENU: usize = 3;
 pub(crate) const HAMBURGER: usize = usize::MAX;
 
 /// A line that acts only while `on`; dimmed otherwise.
-fn when(on: bool, text: &str, shortcut: &'static str, action: Action) -> Entry {
-    Entry::Line { text: text.to_owned(), shortcut, action: on.then_some(action), checked: None }
+fn when(on: bool, text: &str, shortcut: &str, action: Action) -> Entry {
+    Entry::Line { text: text.to_owned(), shortcut: shortcut.to_owned(), action: on.then_some(action), checked: None }
+}
+
+/// A line with a key Settings can change, shown as people read it.
+fn when_key(on: bool, text: &str, key: &str, action: Action) -> Entry {
+    Entry::Line { text: text.to_owned(), shortcut: crate::settings::key_label(key), action: on.then_some(action), checked: None }
 }
 
 /// The lines of menu `index`, as the app is now.
@@ -158,7 +164,7 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             #[cfg(not(target_os = "emscripten"))]
             {
                 file.push(when(c.saved.is_some(), tr("Show in folder"), "", Action::ShowInFolder));
-                file.extend([Entry::Separator, line(tr("Close"), "Esc", Action::Close)]);
+                file.extend([Entry::Separator, line(tr("Settings…"), "", Action::Settings), Entry::Separator, line(tr("Close"), "Esc", Action::Close)]);
             }
             file
         }
@@ -172,10 +178,10 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
         ],
         // Play, then moving by a frame, then the ends of the kept part.
         PLAY_MENU => vec![
-            when(video, tr("Play / Pause"), "Space", Action::PlayPause),
+            when_key(video, tr("Play / Pause"), &app.settings.key_play, Action::PlayPause),
             Entry::Separator,
-            when(video, tr("Previous frame"), "←", Action::PreviousFrame),
-            when(video, tr("Next frame"), "→", Action::NextFrame),
+            when_key(video, tr("Previous frame"), &app.settings.key_previous, Action::PreviousFrame),
+            when_key(video, tr("Next frame"), &app.settings.key_next, Action::NextFrame),
             Entry::Separator,
             when(video, tr("Go to start"), "Home", Action::GoToStart),
             when(video, tr("Go to end"), "End", Action::GoToEnd),
@@ -184,13 +190,13 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
         HELP_MENU => {
             let mut help = Vec::new();
             if let Some(update) = &app.update {
-                help.push(Entry::Line { text: crate::i18n::trf("Download DrawnCut {version}…", &[("version", &update.version)]), shortcut: "", action: Some(Action::Download), checked: None });
+                help.push(Entry::Line { text: crate::i18n::trf("Download DrawnCut {version}…", &[("version", &update.version)]), shortcut: String::new(), action: Some(Action::Download), checked: None });
             }
-            help.extend([line(tr("Check for updates"), "", Action::CheckForUpdates), Entry::Separator, line(tr("About DrawnCut"), "", Action::About)]);
+            help.extend([line(tr("Check for updates"), "", Action::CheckForUpdates), Entry::Separator, line(tr("About"), "", Action::About)]);
             help
         }
         #[cfg(target_os = "emscripten")]
-        HELP_MENU => vec![line(tr("DrawnCut for Windows and macOS"), "", Action::GetTheApp)],
+        HELP_MENU => vec![line(tr("DrawnCut for Windows and macOS"), "", Action::GetTheApp), Entry::Separator, line(tr("About"), "", Action::About)],
         _ => Vec::new(),
     }
 }
@@ -212,7 +218,7 @@ fn drawer_entries(app: &App) -> (Vec<Entry>, [usize; TITLES]) {
                 Entry::Sub { text, entries, empty } => {
                     all.push(Entry::Caption(text));
                     if MenuState::usable_in(&entries).is_empty() {
-                        all.push(Entry::Line { text: empty.into(), shortcut: "", action: None, checked: None });
+                        all.push(Entry::Line { text: empty.into(), shortcut: String::new(), action: None, checked: None });
                     }
                     all.extend(entries);
                 }
@@ -838,7 +844,7 @@ fn step(count: usize, from: Option<usize>, key: &str) -> Option<usize> {
 
 /// A line that acts: its text, its shortcut at the right. Lit by the keyboard: the selected look;
 /// under the mouse: the hover look.
-fn menu_line(text: &str, shortcut: &'static str, checked: Option<bool>, line: usize, level: u8, opens: Option<&mut Handle<SkiaShape>>) -> Build<SkiaShape> {
+fn menu_line(text: &str, shortcut: &str, checked: Option<bool>, line: usize, level: u8, opens: Option<&mut Handle<SkiaShape>>) -> Build<SkiaShape> {
     // A submenu's line holds a 1 pt mark at its top-right corner, 4 pt above it: the submenu
     // opens below the mark, so beside its line wherever the menu ended up on the screen.
     let mark = opens.map(|handle| {

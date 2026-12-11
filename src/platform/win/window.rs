@@ -91,6 +91,16 @@ pub(super) fn main_window() -> Option<HWND> {
     Some(found)
 }
 
+/// Hands the window to Windows' own resize from its bottom right corner, as if that corner was
+/// dragged: the size grip of the trim window.
+pub fn start_resize() {
+    let Some(hwnd) = main_window() else { return };
+    unsafe {
+        let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+        let _ = PostMessageW(Some(hwnd), WM_NCLBUTTONDOWN, WPARAM(HTBOTTOMRIGHT as usize), LPARAM(0));
+    }
+}
+
 /// The window's title (a panel's, after a language change).
 pub fn set_title(title: &str) {
     let Some(hwnd) = main_window() else { return };

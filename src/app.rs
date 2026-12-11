@@ -133,6 +133,13 @@ pub struct App {
     starts_with_os: bool,
     /// Settings is waiting for the new hotkey to be pressed.
     capturing: bool,
+    /// A trim window key waiting for its new key (Settings, Keys).
+    pub(crate) capturing_key: Option<CutKey>,
+    /// About or Settings over the trim window, which stays open under it.
+    pub(crate) overlay: Option<Mode>,
+    /// Settings' page: 0 General, 1 Keys; the page tab under the mouse.
+    settings_tab: u8,
+    hovered_tab: Option<u8>,
     /// Why the last change in Settings did not take.
     settings_error: String,
     /// The area picked, kept through the countdown.
@@ -493,6 +500,7 @@ fn bar_again(app: &mut App, cx: &mut Cx) {
 
 /// Closes the cutter; the bar comes back when the cutter was opened from it.
 pub(crate) fn close_cutter(app: &mut App, cx: &mut Cx) {
+    app.overlay = None;
     cutter::close(app, cx);
     if std::mem::take(&mut app.bar_before_cutter) {
         bar_again(app, cx);
@@ -502,9 +510,14 @@ pub(crate) fn close_cutter(app: &mut App, cx: &mut Cx) {
 }
 
 pub(crate) fn dismiss(app: &mut App) {
-    platform::hide_area_frame();
     app.capturing = false;
+    app.capturing_key = None;
     app.settings_error.clear();
+    // Over the trim window: only the card goes.
+    if app.overlay.take().is_some() {
+        return;
+    }
+    platform::hide_area_frame();
     app.mode = Mode::Idle;
     platform::park_window();
 }
@@ -534,8 +547,19 @@ pub(crate) fn show_cutter(app: &mut App, cx: &mut Cx) {
 }
 
 /// Settings or About, centered on the monitor under the mouse; never over a recording.
-fn show_panel(app: &mut App, cx: &mut Cx, mode: Mode, size: (f32, f32)) {
+pub(crate) fn show_panel(app: &mut App, cx: &mut Cx, mode: Mode, size: (f32, f32)) {
     if busy(app) {
+        return;
+    }
+    // Over the trim window, which keeps its video.
+    if app.mode == Mode::Cutter {
+        crate::menu::leave_bar(app, cx);
+        app.overlay = Some(mode);
+        app.capturing = false;
+        app.settings_error.clear();
+        if mode == Mode::Settings {
+            app.starts_with_os = platform::starts_with_os();
+        }
         return;
     }
     if app.mode == Mode::Cutter {
@@ -577,7 +601,7 @@ fn build(app: &mut App) -> Build<SkiaLayout> {
 fn faces(app: &mut App) -> Build<SkiaLayout> {
     SkiaLayer::new()
         .fill()
-        .children((picker_face(app), bar_face(app), settings_face(app), about_face(), cutter::face(app), crate::menu::drawer_layer(app)))
+        .children((picker_face(app), bar_face(app), cutter::face(app), settings_face(app), about_face(), crate::menu::drawer_layer(app)))
 }
 
 /// What a line of the trim window's menus does.
@@ -620,8 +644,9 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: crate::menu::Action
             }
             return;
         }
-        #[cfg(not(target_os = "emscripten"))]
         Action::About => return show_panel(app, cx, Mode::About, PANEL),
+        #[cfg(not(target_os = "emscripten"))]
+        Action::Settings => return show_panel(app, cx, Mode::Settings, SETTINGS_PANEL),
         #[cfg(target_os = "emscripten")]
         Action::GetTheApp => return cx.open_url("https://github.com/taublast/DrawnCut.Releases/releases"),
     };
@@ -825,21 +850,22 @@ pub(crate) fn text_button(text: &'static str, label: &'static str, run: impl Fn(
 }
 
 fn about_face() -> Build<SkiaLayout> {
-    SkiaLayer::new()
-        .fill()
-        .background_color(SURFACE)
-        .observe(shown_in(&[Mode::About]))
-        .accessibility_modal(true)
-        .accessibility_label(tr("About DrawnCut"))
-        .children(
+    panel_host(Mode::About, PANEL, tr("About DrawnCut"), SkiaLayer::new().fill().children(
             SkiaStack::new().fill().spacing(10).padding(28).children((
                 SkiaLabel::new(TITLE).font_size(24).text_color(TEXT).accessibility_role(Aria::HEADING),
                 SkiaLabel::new(trf("Version {version}", &[("version", env!("CARGO_PKG_VERSION"))])).font_size(13).text_color(MUTED),
-                SkiaLabel::new(tr("Records part of the screen at 60 fps with sound, as an MP4 ready to share."))
+                SkiaLabel::new(if cfg!(target_os = "emscripten") {
+                    tr("Cuts a video to the exact frame. On the web, your video never leaves your computer.")
+                } else {
+                    tr("Records part of the screen at 60 fps with sound, as an MP4 ready to share.")
+                })
                     .font_size(15)
                     .text_color(TEXT)
                     .fill_x(),
                 SkiaLabel::new("").font_size(13).text_color(MUTED).fill_x().observe(|me, app: &App| {
+                    #[cfg(target_os = "emscripten")]
+                    return me.set_text(tr("Trim videos right in your browser"));
+                    #[allow(unreachable_code)]
                     let key = settings::shown(&app.settings.hotkey);
                     me.set_text(trf("{key} starts a recording, {key} again stops it. Settings in the tray menu.", &[("key", &key)]))
                 }),
@@ -876,52 +902,29 @@ fn about_face() -> Build<SkiaLayout> {
                         .vertical_options(LayoutOptions::End),
                 ),
             )),
-        )
+    ))
 }
 
 /// Settings, in the order they come into play: how a recording starts, what goes into it, where
 /// it goes, then the app itself.
 fn settings_face(app: &mut App) -> Build<SkiaLayout> {
-    SkiaLayer::new()
-        .fill()
-        .background_color(SURFACE)
-        .observe(shown_in(&[Mode::Settings]))
-        .accessibility_modal(true)
-        .accessibility_label(tr("Settings"))
-        .children(
-            SkiaStack::new().fill().spacing(4).padding(24).children((
-                setting_row()
-                    .accessibility_role(Aria::BUTTON)
-                    .accessibility_label(tr("Record hotkey"))
-                    .on_tapped(|_me, app: &mut App, _cx| {
-                        app.capturing = !app.capturing;
-                        app.settings_error.clear();
-                    })
-                    .observe(|me, app: &App| {
-                        let key = settings::shown(&app.settings.hotkey);
-                        me.set_accessibility_hint(if app.capturing {
-                            tr("Press the new key combination, Esc to keep the current one").into()
-                        } else {
-                            trf("{key}. Press to change it", &[("key", &key)])
-                        });
-                    })
-                    .children(
-                        setting_text(tr("Record hotkey"), tr("Press once to start, again to stop")).children(
-                            SkiaShape::new()
-                                .corner_radius(6)
-                                .background_color(CHIP)
-                                .padding((10, 6))
-                                .vertical_options(LayoutOptions::Center)
-                                .accessibility_role(Aria::PRESENTATION)
-                                .children(SkiaLabel::new("").font_size(13).text_color(TEXT).observe(|me, app: &App| {
-                                    me.set_text(if app.capturing {
-                                        tr("Press keys…").to_string()
-                                    } else {
-                                        settings::shown(&app.settings.hotkey)
-                                    })
-                                })),
-                        ),
-                    ),
+    panel_host(Mode::Settings, SETTINGS_PANEL, tr("Settings"), {
+        let _ = app;
+        // Two pages: General, then Keys; the error line and Close below both.
+        SkiaGrid::new()
+            .row_definitions(vec![GridLength::Auto, GridLength::STAR, GridLength::Auto])
+            .column_definitions(vec![GridLength::STAR])
+            .fill()
+            .padding(24)
+            .row_spacing(10)
+            .children((
+                SkiaRow::new()
+                    .spacing(6)
+                    .accessibility_role(Aria::TAB_LIST)
+                    .children((settings_tab(tr("General"), 0), settings_tab(tr("Keys"), 1))),
+                SkiaScroll::new().row(1).fill().content(
+                    SkiaLayer::new().fill_x().children((
+                        SkiaStack::new().fill_x().spacing(4).observe(|me, app: &App| me.set_is_visible(app.settings_tab == 0)).children((
                 shape_row(),
                 check_row(
                     tr("3-2-1 countdown"),
@@ -989,20 +992,183 @@ fn settings_face(app: &mut App) -> Build<SkiaLayout> {
                         tray::show_update(None);
                     }
                 }),
-                SkiaLabel::new("")
-                    .font_size(13)
-                    .text_color(RED)
-                    .fill_x()
-                    .margin((12, 6, 12, 0))
-                    .accessibility_live(Aria::LIVE_POLITE)
-                    .observe(|me, app: &App| me.set_text(app.settings_error.clone())),
-                // The rest of the panel's height, the button in its bottom right corner.
-                SkiaLayer::new().fill_x().fill_y().children(
-                    text_button(tr("Close"), tr("Close"), dismiss)
-                        .horizontal_options(LayoutOptions::End)
-                        .vertical_options(LayoutOptions::End),
+                        )),
+                        SkiaStack::new().fill_x().spacing(4).observe(|me, app: &App| me.set_is_visible(app.settings_tab == 1)).children((
+                setting_row()
+                    .accessibility_role(Aria::BUTTON)
+                    .accessibility_label(tr("Record hotkey"))
+                    .on_tapped(|_me, app: &mut App, _cx| {
+                        app.capturing = !app.capturing;
+                        app.settings_error.clear();
+                    })
+                    .observe(|me, app: &App| {
+                        let key = settings::shown(&app.settings.hotkey);
+                        me.set_accessibility_hint(if app.capturing {
+                            tr("Press the new key combination, Esc to keep the current one").into()
+                        } else {
+                            trf("{key}. Press to change it", &[("key", &key)])
+                        });
+                    })
+                    .children(
+                        setting_text(tr("Record hotkey"), tr("Press once to start, again to stop")).children(
+                            SkiaShape::new()
+                                .corner_radius(6)
+                                .background_color(CHIP)
+                                .padding((10, 6))
+                                .vertical_options(LayoutOptions::Center)
+                                .accessibility_role(Aria::PRESENTATION)
+                                .children(SkiaLabel::new("").font_size(13).text_color(TEXT).observe(|me, app: &App| {
+                                    me.set_text(if app.capturing {
+                                        tr("Press keys…").to_string()
+                                    } else {
+                                        settings::shown(&app.settings.hotkey)
+                                    })
+                                })),
+                        ),
+                    ),
+                            cut_key_row(tr("Play / Pause"), CutKey::Play),
+                            cut_key_row(tr("Previous frame"), CutKey::Previous),
+                            cut_key_row(tr("Next frame"), CutKey::Next),
+                            SkiaLabel::new(tr("Shift with the frame keys steps a second."))
+                                .font_size(12)
+                                .text_color(MUTED)
+                                .margin((12, 8, 12, 0)),
+                        )),
+                    )),
                 ),
-            )),
+                SkiaRow::new().row(2).fill_x().spacing(12).children((
+                    SkiaLabel::new("")
+                        .font_size(13)
+                        .text_color(RED)
+                        .fill_x()
+                        .vertical_options(LayoutOptions::Center)
+                        .accessibility_live(Aria::LIVE_POLITE)
+                        .observe(|me, app: &App| me.set_text(app.settings_error.clone())),
+                    text_button(tr("Close"), tr("Close"), dismiss),
+                )),
+            ))
+    })
+}
+
+/// A page tab of Settings.
+fn settings_tab(text: &'static str, index: u8) -> Build<SkiaShape> {
+    SkiaShape::new()
+        .corner_radius(6)
+        .padding((14, 6))
+        .accessibility_role(Aria::TAB)
+        .accessibility_label(text)
+        .observe(move |me, app: &App| {
+            let on = app.settings_tab == index;
+            me.set_background_color(if on { CHOSEN } else if app.hovered_tab == Some(index) { CHIP_HOVER } else { CHIP });
+            me.set_accessibility_is_pressed(Some(on));
+        })
+        .on_hovered(move |_me, app: &mut App, _cx, on| app.hovered_tab = if on { Some(index) } else { None })
+        .on_tapped(move |_me, app: &mut App, _cx| {
+            app.settings_tab = index;
+            app.capturing = false;
+            app.capturing_key = None;
+        })
+        .children(SkiaLabel::new(text).font_size(13).text_color(TEXT))
+}
+
+/// One of the trim window's keys: press the chip, then the key.
+fn cut_key_row(title: &'static str, which: CutKey) -> Build<SkiaShape> {
+    setting_row()
+        .accessibility_role(Aria::BUTTON)
+        .accessibility_label(title)
+        .observe(move |me, app: &App| {
+            let key = settings::key_label(which.get(&app.settings));
+            me.set_accessibility_hint(if app.capturing_key == Some(which) {
+                tr("Press the new key, Esc to keep the current one").into()
+            } else {
+                trf("{key}. Press to change it", &[("key", &key)])
+            });
+        })
+        .on_tapped(move |_me, app: &mut App, _cx| {
+            app.capturing = false;
+            app.capturing_key = if app.capturing_key == Some(which) { None } else { Some(which) };
+            app.settings_error.clear();
+        })
+        .children(
+            setting_text(title, "").children(
+                SkiaShape::new()
+                    .corner_radius(6)
+                    .padding((10, 6))
+                    .vertical_options(LayoutOptions::Center)
+                    .accessibility_role(Aria::PRESENTATION)
+                    .observe(move |me, app: &App| me.set_background_color(if app.capturing_key == Some(which) { CHOSEN } else { CHIP }))
+                    .children(SkiaLabel::new("").font_size(13).text_color(TEXT).font_family_fallback("Arrows").observe(move |me, app: &App| {
+                        me.set_text(if app.capturing_key == Some(which) { tr("Press a key…").to_string() } else { settings::key_label(which.get(&app.settings)) })
+                    })),
+            ),
+        )
+}
+
+/// A trim window key that Settings can change.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum CutKey {
+    Play,
+    Previous,
+    Next,
+}
+
+impl CutKey {
+    pub(crate) fn get(self, s: &Settings) -> &str {
+        match self {
+            CutKey::Play => &s.key_play,
+            CutKey::Previous => &s.key_previous,
+            CutKey::Next => &s.key_next,
+        }
+    }
+    fn slot(self, s: &mut Settings) -> &mut String {
+        match self {
+            CutKey::Play => &mut s.key_play,
+            CutKey::Previous => &mut s.key_previous,
+            CutKey::Next => &mut s.key_next,
+        }
+    }
+}
+
+/// The key pressed for a trim window key: it takes it; a key another one had swaps with it.
+fn capture_cut_key(app: &mut App, which: CutKey, e: &KeyEvent) {
+    let key = e.key;
+    if e.repeat || matches!(key, "ShiftLeft" | "ShiftRight" | "ControlLeft" | "ControlRight" | "AltLeft" | "AltRight" | "MetaLeft" | "MetaRight") {
+        return;
+    }
+    app.capturing_key = None;
+    // Keys the trim window already uses for something else stay theirs.
+    if key == "Escape" || matches!(key, "KeyI" | "KeyO" | "Home" | "End" | "Tab" | "Enter" | "F10") {
+        return;
+    }
+    let old = which.get(&app.settings).to_string();
+    for other in [CutKey::Play, CutKey::Previous, CutKey::Next] {
+        if other != which && other.get(&app.settings) == key {
+            *other.slot(&mut app.settings) = old.clone();
+        }
+    }
+    *which.slot(&mut app.settings) = key.to_string();
+    app.settings.save();
+}
+
+/// The About or Settings panel: the whole window when it is the panel, a card over the trim
+/// window when opened from there.
+fn panel_host(mode: Mode, size: (f32, f32), label: &'static str, content: Build<SkiaLayout>) -> Build<SkiaLayout> {
+    SkiaLayer::new()
+        .fill()
+        .observe(move |me, app: &App| {
+            me.set_is_visible(app.mode == mode || app.overlay == Some(mode));
+            me.set_background_color(if app.overlay.is_some() { Color::from_argb(150, 0, 0, 0) } else { SURFACE });
+        })
+        .accessibility_modal(true)
+        .accessibility_label(label)
+        .children(
+            SkiaShape::new()
+                .width_request(size.0)
+                .height_request(size.1)
+                .center()
+                .background_color(SURFACE)
+                .observe(|me, app: &App| me.set_corner_radius(if app.overlay.is_some() { 12.0 } else { 0.0 }))
+                .children(content),
         )
 }
 
@@ -1300,6 +1466,17 @@ fn make_ui(app: App, font: Option<&[u8]>) -> Ui<App> {
             capture_hotkey(app, e);
             return true;
         }
+        if let Some(which) = app.capturing_key {
+            capture_cut_key(app, which, e);
+            return true;
+        }
+        // About or Settings over the trim window: Esc closes it, the video gets no keys meanwhile.
+        if app.overlay.is_some() {
+            if e.key == "Escape" && !e.handled {
+                dismiss(app);
+            }
+            return e.key != "Tab";
+        }
         if app.mode == Mode::Cutter {
             return crate::menu::key(app, e, cx) || (!e.handled && cutter::key(app, cx, e));
         }
@@ -1315,7 +1492,7 @@ fn make_ui(app: App, font: Option<&[u8]>) -> Ui<App> {
         true
     });
     let ui = ui
-        .on_key_up(|app: &mut App, e, cx| app.mode == Mode::Cutter && crate::menu::key(app, e, cx))
+        .on_key_up(|app: &mut App, e, cx| app.mode == Mode::Cutter && app.overlay.is_none() && crate::menu::key(app, e, cx))
         .on_popup_window_closed(|app: &mut App, id, cx| crate::menu::popup_closed(app, id, cx))
         .on_window_focus(|app: &mut App, focused, cx| {
             if !focused {
@@ -1408,6 +1585,16 @@ mod tests {
         assert_eq!(h.ui.state.menu.open, Some(crate::menu::EDIT_MENU), "Alt+E opens Edit");
         h.press_key("Escape");
         h.settle();
+        // Help > About opens over the trim window, which stays; Esc closes only the card.
+        h.key_down("KeyH", Modifiers { alt: true, ..Default::default() });
+        h.settle();
+        h.press_key("End");
+        h.press_key("Enter");
+        h.settle();
+        assert_eq!((h.ui.state.mode, h.ui.state.overlay), (Mode::Cutter, Some(Mode::About)));
+        h.press_key("Escape");
+        h.settle();
+        assert_eq!((h.ui.state.mode, h.ui.state.overlay), (Mode::Cutter, None));
         // A title with no ASCII letter (Russian "Файл") builds.
         i18n::set("ru");
         let mut ru = host(Mode::Cutter, cutter::SIZE, 1.0);
