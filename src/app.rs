@@ -560,6 +560,10 @@ pub(crate) fn show_panel(app: &mut App, cx: &mut Cx, mode: Mode, size: (f32, f32
     if app.mode == Mode::Cutter {
         crate::menu::leave_bar(app, cx);
         app.overlay = Some(mode);
+        // The browser has only the trimmer's keys to set.
+        if cfg!(target_os = "emscripten") {
+            app.settings_tab = 1;
+        }
         app.capturing = false;
         app.settings_error.clear();
         if mode == Mode::Settings {
@@ -650,7 +654,6 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: crate::menu::Action
             return;
         }
         Action::About => return show_panel(app, cx, Mode::About, PANEL),
-        #[cfg(not(target_os = "emscripten"))]
         Action::Settings => return show_panel(app, cx, Mode::Settings, SETTINGS_PANEL),
         #[cfg(target_os = "emscripten")]
         Action::GetTheApp => return cx.open_url("download.html"),
@@ -927,6 +930,7 @@ fn settings_face(app: &mut App) -> Build<SkiaLayout> {
             .children((
                 SkiaRow::new()
                     .spacing(6)
+                    .is_visible(cfg!(not(target_os = "emscripten")))
                     .accessibility_role(Aria::TAB_LIST)
                     .children((settings_tab(tr("General"), 0), settings_tab(tr("Keys"), 1))),
                 SkiaScroll::new().row(1).fill().content(
@@ -1009,6 +1013,7 @@ fn settings_face(app: &mut App) -> Build<SkiaLayout> {
                         app.capturing = !app.capturing;
                         app.settings_error.clear();
                     })
+                    .is_visible(cfg!(not(target_os = "emscripten")))
                     .observe(|me, app: &App| {
                         let key = settings::shown(&app.settings.hotkey);
                         me.set_accessibility_hint(if app.capturing {
@@ -1591,6 +1596,19 @@ mod tests {
 
     /// The trim window's menus from the keyboard: F10 onto the bar, Down opens File, Right Edit,
     /// Escape closes; Alt + E opens Edit; a narrow window shows the hamburger and a drawer.
+    #[test]
+    fn a_mouse_click_on_a_menu_line_runs_it() {
+        i18n::set("en");
+        let mut h = host(Mode::Cutter, cutter::SIZE, 1.0);
+        let r = h.rect(h.ui.state.menu.titles[crate::menu::HELP_MENU]);
+        h.tap(r.center_x(), r.center_y());
+        assert_eq!(h.ui.state.menu.open, Some(crate::menu::HELP_MENU));
+        let about = *h.ui.state.menu.items.last().unwrap();
+        let r = h.rect(about);
+        h.tap(r.center_x(), r.center_y());
+        assert_eq!(h.ui.state.overlay, Some(Mode::About), "a click on About opens it");
+    }
+
     #[test]
     fn the_trim_windows_menus_work_from_the_keyboard() {
         i18n::set("en");

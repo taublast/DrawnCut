@@ -57,7 +57,6 @@ pub enum Action {
     /// Opens the newer version's download.
     #[cfg(not(target_os = "emscripten"))]
     Download,
-    #[cfg(not(target_os = "emscripten"))]
     Settings,
     About,
     /// The web page: the app for Windows and macOS.
@@ -176,6 +175,9 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
                 file.push(when(c.saved.is_some(), crate::app::show_in_folder(), "", Action::ShowInFolder));
                 file.extend([Entry::Separator, line(tr("Settings…"), "", Action::Settings), Entry::Separator, line(tr("Close"), "Esc", Action::Close)]);
             }
+            // The web page: the trimmer's keys.
+            #[cfg(target_os = "emscripten")]
+            file.extend([Entry::Separator, line(tr("Settings…"), "", Action::Settings)]);
             file
         }
         // Undo and Redo first, as every Edit menu; then the two edges of the kept part.

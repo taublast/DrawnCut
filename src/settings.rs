@@ -77,11 +77,18 @@ impl Default for Settings {
 
 impl Settings {
     pub fn load() -> Self {
+        #[cfg(target_os = "emscripten")]
+        let text = platform::stored_settings();
+        #[cfg(not(target_os = "emscripten"))]
         let text = std::fs::read_to_string(platform::settings_file()).unwrap_or_default();
         Self::parse(&text)
     }
 
     pub fn save(&self) {
+        // The browser keeps them in the page's local storage.
+        #[cfg(target_os = "emscripten")]
+        return platform::store_settings(&self.to_text());
+        #[allow(unreachable_code)]
         let file = platform::settings_file();
         if let Some(dir) = file.parent() {
             let _ = std::fs::create_dir_all(dir);

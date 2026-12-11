@@ -269,6 +269,14 @@ pub fn set_starts_with_os(_on: bool) -> Result<(), String> {
 pub fn starts_with_os() -> bool {
     false
 }
+/// The settings the browser kept for this site ("" the first time).
+pub fn stored_settings() -> String {
+    js_text("(function(){try{return localStorage.getItem('drawncut-settings')||''}catch(e){return ''}})()")
+}
+pub fn store_settings(text: &str) {
+    let text = serde_json::to_string(text).unwrap_or_default();
+    js(&format!("try{{localStorage.setItem('drawncut-settings',{text})}}catch(e){{}}"));
+}
 pub fn settings_file() -> PathBuf {
     PathBuf::from("/settings.txt")
 }
