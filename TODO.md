@@ -20,7 +20,7 @@ Prototype first: test recording quality. Items found on the way, one line each, 
 
 ## macOS
 - Done in `platform/mac` (2026-12-11): ScreenCaptureKit + AVAssetWriter (VideoToolbox H.264), window list from CGWindowListCopyWindowInfo, window styling through NSWindow, Screen Recording permission prompt, AVAssetReader player and frame-exact cut, LaunchAgent for Open at login, `mac.sh` release.
-- The bar takes the app's activation on a click and hands it back to the recorded app right after (an NSWindow cannot be a non-activating panel); the keyboard leaves that app for a moment.
+- The bar is a non-activating panel (the window's class becomes an NSPanel subclass at start): a click on it leaves the recorded app in front. Once, right after System Settings' "Quit & Reopen", a click on the bar went through to the window below; not seen again in later runs.
 - macOS 15+ asks again from time to time (monthly) whether DrawnCut may keep bypassing the system's window picker: SCContentSharingPicker would avoid it but cannot do our own frozen-screen picker.
 - Starting a recording waits about 0.3 s for ScreenCaptureKit (shareable content + stream start); the clock starts at the first frame, so nothing is lost, but the bar's timer starts late by that much.
 - Retina: an area is recorded in the display's backing pixels (2× points); option for point size (smaller files)?

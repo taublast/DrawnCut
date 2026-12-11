@@ -12,8 +12,8 @@ use super::super::WindowMode;
 use super::{mtm, to_cocoa, to_points};
 use crate::selection::RectI;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObject};
-use objc2::{MainThreadOnly, define_class, msg_send, sel};
+use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, NSObject, Sel};
+use objc2::{ClassType, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceNameDarkAqua, NSApplication, NSApplicationActivationPolicy, NSApplicationDidResignActiveNotification, NSCursor, NSWindow,
     NSAppearanceCustomization, NSWindowButton, NSWindowCollectionBehavior, NSWindowStyleMask,
@@ -123,9 +123,37 @@ pub(super) fn main_window() -> Option<Retained<NSWindow>> {
     Some(found)
 }
 
-/// Borderless, transparent until a mode shows it, on every Space, out of the window cycle.
+/// The window's class from now on: a panel (only a panel can take clicks without activating the
+/// app, which the bar needs), that still takes the keyboard when borderless (the picker), as
+/// winit's own window class does. NSPanel adds no storage to NSWindow, so the class can change
+/// under the live window.
+fn panel_class() -> &'static AnyClass {
+    static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
+    CLASS.get_or_init(|| {
+        extern "C-unwind" fn yes(_this: &AnyObject, _cmd: Sel) -> Bool {
+            Bool::YES
+        }
+        let mut builder = ClassBuilder::new(c"DrawnCutPanel", objc2_app_kit::NSPanel::class()).expect("DrawnCutPanel is new");
+        unsafe {
+            builder.add_method(sel!(canBecomeKeyWindow), yes as extern "C-unwind" fn(_, _) -> _);
+            builder.add_method(sel!(canBecomeMainWindow), yes as extern "C-unwind" fn(_, _) -> _);
+        }
+        builder.register()
+    })
+}
+
+/// Borderless, transparent until a mode shows it, on every Space, out of the window cycle; a
+/// panel from now on (`panel_class`).
 fn first_style(window: &NSWindow) {
+    // Borderless first: the title bar's views observe the window (KVO) under its class, and go
+    // with the title bar, before the class changes.
     window.setStyleMask(NSWindowStyleMask::Borderless);
+    let class = panel_class();
+    if window.class().instance_size() == class.instance_size() {
+        unsafe { AnyObject::set_class(window, class) };
+        // A panel hides when its app goes to the background by default.
+        window.setHidesOnDeactivate(false);
+    }
     window.setAlphaValue(0.0);
     window.setIgnoresMouseEvents(true);
     window.setHasShadow(false);
@@ -158,6 +186,10 @@ pub fn show_window(rect: RectI, mode: WindowMode) {
     let content = to_points(rect);
     let titled = mode.title().is_some();
     let mut mask = if titled { NSWindowStyleMask::Titled | NSWindowStyleMask::Closable } else { NSWindowStyleMask::Borderless };
+    // The bar takes clicks without taking the app being recorded out of the front.
+    if mode == WindowMode::Bar {
+        mask |= NSWindowStyleMask::NonactivatingPanel;
+    }
     if matches!(mode, WindowMode::Window(_)) {
         mask |= NSWindowStyleMask::Resizable | NSWindowStyleMask::Miniaturizable;
     }
