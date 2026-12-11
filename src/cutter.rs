@@ -467,7 +467,7 @@ pub fn face(app: &mut App) -> Build<SkiaLayout> {
 /// The size grip in the bottom right corner: dots that drag the window bigger or smaller. In the
 /// browser it marks the corner; the browser window resizes from its own edge.
 /// macOS shows none: its windows resize from every edge and corner.
-#[cfg(not(target_os = \"macos\"))]
+#[cfg(not(target_os = "macos"))]
 fn size_grip() -> Build<SkiaShape> {
     const GRIP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="#000"><circle cx="10" cy="2" r="1.1"/><circle cx="10" cy="6" r="1.1"/><circle cx="6" cy="6" r="1.1"/><circle cx="10" cy="10" r="1.1"/><circle cx="6" cy="10" r="1.1"/><circle cx="2" cy="10" r="1.1"/></svg>"##;
     SkiaShape::new()
