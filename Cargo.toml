@@ -69,7 +69,7 @@ version = "0.62"
 # macOS: AppKit for the windows and the file panels, ScreenCaptureKit for the capture,
 # AVFoundation (with Core Media and Core Video) to encode, decode and cut.
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
+objc2 = { version = "0.6", features = ["exception"] }
 block2 = "0.6"
 dispatch2 = "0.3"
 objc2-foundation = "0.3"
@@ -79,7 +79,8 @@ objc2-core-foundation = "0.3"
 objc2-core-graphics = "0.3"
 objc2-core-media = "0.3"
 objc2-core-video = "0.3"
-objc2-av-foundation = "0.3"
+objc2-av-foundation = { version = "0.3", features = ["objc2-core-media", "objc2-core-video", "objc2-quartz-core"] }
+objc2-avf-audio = "0.3"
 objc2-screen-capture-kit = "0.3"
 objc2-uniform-type-identifiers = "0.3"
 

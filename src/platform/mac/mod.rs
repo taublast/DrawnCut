@@ -6,6 +6,7 @@
 //! screens and is its point size times its own scale, so screens never overlap in pixels and every
 //! pixel inside one maps back to exactly one point (`to_points`, `to_pixels`).
 
+mod av;
 mod capture;
 mod frame;
 mod recorder;
