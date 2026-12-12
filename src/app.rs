@@ -910,7 +910,6 @@ fn about_face() -> Build<SkiaLayout> {
                     .font_size(13)
                     .text_color(LINK)
                     .accessibility_role(Aria::LINK)
-                    .accessibility_hint(tr("Opens Nick Kovalsky's contacts in the browser"))
                     .on_hovered(|me, _app: &mut App, _cx, on| me.set_text_color(if on { Color::from_rgb(160, 195, 255) } else { LINK }))
                     .on_tapped(|_me, _app: &mut App, cx| cx.open_url(HIRE_ME)),
                 // A newer version: what it is and its download.

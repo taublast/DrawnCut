@@ -278,13 +278,13 @@
   "sr": "Jedna prečica pokreće i zaustavlja · izaberite svoju u Podešavanjima",
   "ru": "Одна горячая клавиша — старт и стоп · выберите свою в настройках"
  },
- "title=\"Hire Nick Kovalsky\" aria-label=\"Hire Nick Kovalsky\">Hire Me</a>": {
-  "de": "title=\"Nick Kovalsky kontaktieren\" aria-label=\"Nick Kovalsky kontaktieren\">Kontakt</a>",
-  "es": "title=\"Contactar con Nick Kovalsky\" aria-label=\"Contactar con Nick Kovalsky\">Contacto</a>",
-  "fr": "title=\"Contacter Nick Kovalsky\" aria-label=\"Contacter Nick Kovalsky\">Contact</a>",
-  "it": "title=\"Contatta Nick Kovalsky\" aria-label=\"Contatta Nick Kovalsky\">Contatti</a>",
-  "pt": "title=\"Falar com Nick Kovalsky\" aria-label=\"Falar com Nick Kovalsky\">Contato</a>",
-  "sr": "title=\"Kontaktirajte Nika Kovalskog\" aria-label=\"Kontaktirajte Nika Kovalskog\">Kontakt</a>",
-  "ru": "title=\"Связаться с Ником Ковальским\" aria-label=\"Связаться с Ником Ковальским\">Связаться</a>"
+ ">Hire Me</a>": {
+  "de": ">Kontakt</a>",
+  "es": ">Contacto</a>",
+  "fr": ">Contact</a>",
+  "it": ">Contatti</a>",
+  "pt": ">Contato</a>",
+  "sr": ">Kontakt</a>",
+  "ru": ">Связаться</a>"
  }
 }
