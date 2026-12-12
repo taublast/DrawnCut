@@ -1,9 +1,10 @@
-// The newest release's installers, from the public downloads repo; buttons keep the releases page as their link until then.
+// The newest release's installers, from the public downloads repo. Each button downloads its system's
+// installer directly; until a release has that file, the button stays off (no link to a page of files).
 const REPO = "taublast/DrawnCut.Releases";
-const PAGE = `https://github.com/${REPO}/releases`;
 const mac = /Mac|iPhone|iPad/.test(navigator.platform) || /Mac OS/.test(navigator.userAgent);
+const off = b => { b.removeAttribute("href"); b.setAttribute("aria-disabled", "true"); b.classList.add("soon"); };
 document.querySelectorAll("[data-os]").forEach(b => {
-  b.href = PAGE;
+  off(b);
   if ((b.dataset.os === "mac") === mac) b.classList.add("main");
 });
 // Put the visitor's own system first.
@@ -15,7 +16,7 @@ fetch(`https://api.github.com/repos/${REPO}/releases`).then(r => r.ok ? r.json()
   const asset = end => rel.assets.find(a => a.name.endsWith(end));
   document.querySelectorAll("[data-os]").forEach(b => {
     const a = asset(b.dataset.os === "mac" ? "-macos.dmg" : "-windows-x64-setup.exe");
-    if (a) b.href = a.browser_download_url;
+    if (a) { b.href = a.browser_download_url; b.removeAttribute("aria-disabled"); b.classList.remove("soon"); }
   });
   note.forEach(n => n.textContent = n.dataset.ver.replace("{v}", rel.tag_name.replace(/^v/, "")));
   const notes = document.getElementById("notes");

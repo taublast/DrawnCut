@@ -34,6 +34,7 @@ nav a.link:hover, nav a.link:focus-visible { color:var(--text); background:#ffff
 .btn.main { background:var(--yellow); color:#1c1f27; border-color:transparent; }
 .btn.main:hover, .btn.main:focus-visible { background:#ffc957; }
 .btn svg { width:20px; height:20px; }
+.btn.soon, .btn.soon:hover { opacity:.45; cursor:default; pointer-events:none; }
 .btn[data-os=mac], .btn.main[data-os=mac] { background:#000; color:#fff; border-color:#ffffffb3; }
 .btn[data-os=mac]:hover, .btn[data-os=mac]:focus-visible { background:#1d1d1f; border-color:#fff; }
 .note { color:var(--muted); font-size:13px; margin-top:12px; }
