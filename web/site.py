@@ -40,8 +40,8 @@ def page(name, lang):
     pre = "" if lang == "en" else lang + "/"
     s = s.replace('<html lang="en">', f'<html lang="{"sr-Latn" if lang == "sr" else lang}">')
     s = s.replace('href="./"', f'href="/{pre}"').replace('href="./#desktop"', f'href="/{pre}#desktop"')
-    s = s.replace('href="download.html"', f'href="/{pre}download.html"')
-    path = "" if name == "index.html" else name
+    s = s.replace('href="download.html"', f'href="/{pre}download"')
+    path = "" if name == "index.html" else name.removesuffix(".html")
     alt = "".join(f'<link rel="alternate" hreflang="{"sr-Latn" if c == "sr" else c}" href="{SITE}/{"" if c == "en" else c + "/"}{path}" />\n'
                   for c, _ in LANGS) + f'<link rel="alternate" hreflang="x-default" href="{SITE}/{path}" />\n'
     # A first visit from a browser in one of the other languages goes to that language; a choice

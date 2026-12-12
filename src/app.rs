@@ -656,7 +656,7 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: crate::menu::Action
         Action::About => return show_panel(app, cx, Mode::About, PANEL),
         Action::Settings => return show_panel(app, cx, Mode::Settings, SETTINGS_PANEL),
         #[cfg(target_os = "emscripten")]
-        Action::GetTheApp => return cx.open_url("download.html"),
+        Action::GetTheApp => return cx.open_url("download"),
     };
     cutter::act(app, cx, key, false);
 }
