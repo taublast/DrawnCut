@@ -133,5 +133,6 @@
  "Share the cut": "Compartir el recorte",
  "Need an app?": "¿Necesitas una app?",
  "Hire me to build cross-platform apps for desktop, mobile and web.": "Contrátame para crear apps multiplataforma para escritorio, móvil y web.",
- "Contacts": "Contacto"
+ "Contacts": "Contacto",
+ "{key} starts a recording, {key} again stops it. Settings in the menu bar icon's menu.": "{key} empieza a grabar y {key} otra vez lo detiene. La configuración está en el menú del icono de la barra de menús."
 }

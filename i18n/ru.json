@@ -133,5 +133,6 @@
  "Share the cut": "Поделиться фрагментом",
  "Need an app?": "Нужно приложение?",
  "Hire me to build cross-platform apps for desktop, mobile and web.": "Я делаю кросс-платформенные приложения для компьютера, телефона и браузера.",
- "Contacts": "Связаться"
+ "Contacts": "Связаться",
+ "{key} starts a recording, {key} again stops it. Settings in the menu bar icon's menu.": "{key} начинает запись, ещё раз {key} — останавливает. Настройки — в меню значка в строке меню."
 }

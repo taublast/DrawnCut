@@ -133,5 +133,6 @@
  "Share the cut": "Podeli isečak",
  "Need an app?": "Treba vam aplikacija?",
  "Hire me to build cross-platform apps for desktop, mobile and web.": "Angažujte me da napravim aplikacije za više platformi: računar, mobilni i veb.",
- "Contacts": "Kontakt"
+ "Contacts": "Kontakt",
+ "{key} starts a recording, {key} again stops it. Settings in the menu bar icon's menu.": "{key} pokreće snimanje, ponovo {key} ga zaustavlja. Podešavanja su u meniju ikonice na traci menija."
 }

@@ -895,7 +895,12 @@ fn about_face() -> Build<SkiaLayout> {
                     return me.set_text(tr("Trim videos right in your browser"));
                     #[allow(unreachable_code)]
                     let key = settings::shown(&app.settings.hotkey);
-                    me.set_text(trf("{key} starts a recording, {key} again stops it. Settings in the tray menu.", &[("key", &key)]))
+                    // The Mac has no tray: its icon sits in the menu bar.
+                    me.set_text(if cfg!(target_os = "macos") {
+                        trf("{key} starts a recording, {key} again stops it. Settings in the menu bar icon's menu.", &[("key", &key)])
+                    } else {
+                        trf("{key} starts a recording, {key} again stops it. Settings in the tray menu.", &[("key", &key)])
+                    })
                 }),
                 SkiaLabel::new("github.com/taublast/DrawnCut.Releases")
                     .font_size(13)
