@@ -1,6 +1,6 @@
 // The newest release's installers, from the public downloads repo. Each button downloads its system's
 // installer directly; until a release has that file, the button stays off (no link to a page of files).
-const REPO = "taublast/DrawnCut";
+const REPO = "taublast/DrawnCut.Releases";
 const mac = /Mac|iPhone|iPad/.test(navigator.platform) || /Mac OS/.test(navigator.userAgent);
 const off = b => { b.removeAttribute("href"); b.setAttribute("aria-disabled", "true"); b.classList.add("soon"); };
 document.querySelectorAll("[data-os]").forEach(b => {

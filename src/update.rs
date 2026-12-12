@@ -1,11 +1,11 @@
-//! Newer releases on GitHub (taublast/DrawnCut): one release carries the files of every
+//! Newer releases on GitHub (taublast/DrawnCut.Releases): one release carries the files of every
 //! platform, each app takes the newest release that carries its own file and ignores the others.
 //! Asked at start and once a day while the app runs, with curl (part of Windows 10+ and macOS).
 
 use crate::app::{Event, post};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const RELEASES: &str = "https://api.github.com/repos/taublast/DrawnCut/releases?per_page=20";
+const RELEASES: &str = "https://api.github.com/repos/taublast/DrawnCut.Releases/releases?per_page=20";
 /// This build's file in a release.
 #[cfg(windows)]
 pub const ASSET: &str = "-windows-x64-setup.exe";
