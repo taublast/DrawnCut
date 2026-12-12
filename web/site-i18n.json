@@ -267,7 +267,7 @@
   "it": "Ti serve un'app come questa? Sviluppo app multipiattaforma per desktop, mobile e web.",
   "pt": "Precisa de um app como este? Eu crio apps multiplataforma para desktop, celular e web.",
   "sr": "Treba vam ovakva aplikacija? Pravim aplikacije za više platformi: računar, mobilni i veb.",
-  "ru": "Нужно такое приложение? Я делаю кроссплатформенные приложения для компьютера, телефона и веба."
+  "ru": "Нужно приложение? Я делаю кросс-платформенные приложения для компьютера, телефона и браузера."
  },
  "One hotkey starts and stops · pick yours in Settings": {
   "de": "Ein Hotkey startet und stoppt · wähle ihn in den Einstellungen",
@@ -277,5 +277,14 @@
   "pt": "Um atalho inicia e para · escolha o seu nas Configurações",
   "sr": "Jedna prečica pokreće i zaustavlja · izaberite svoju u Podešavanjima",
   "ru": "Одна горячая клавиша — старт и стоп · выберите свою в настройках"
+ },
+ "title=\"Hire Nick Kovalsky\" aria-label=\"Hire Nick Kovalsky\">Hire Me</a>": {
+  "de": "title=\"Nick Kovalsky kontaktieren\" aria-label=\"Nick Kovalsky kontaktieren\">Kontakt</a>",
+  "es": "title=\"Contactar con Nick Kovalsky\" aria-label=\"Contactar con Nick Kovalsky\">Contacto</a>",
+  "fr": "title=\"Contacter Nick Kovalsky\" aria-label=\"Contacter Nick Kovalsky\">Contact</a>",
+  "it": "title=\"Contatta Nick Kovalsky\" aria-label=\"Contatta Nick Kovalsky\">Contatti</a>",
+  "pt": "title=\"Falar com Nick Kovalsky\" aria-label=\"Falar com Nick Kovalsky\">Contato</a>",
+  "sr": "title=\"Kontaktirajte Nika Kovalskog\" aria-label=\"Kontaktirajte Nika Kovalskog\">Kontakt</a>",
+  "ru": "title=\"Связаться с Ником Ковальским\" aria-label=\"Связаться с Ником Ковальским\">Связаться</a>"
  }
 }
