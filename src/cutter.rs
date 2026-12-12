@@ -33,8 +33,6 @@ pub struct Cutter {
     /// What the status line says: progress, the saved file, an error; empty = the key hints.
     pub(crate) note: String,
     pub(crate) saving: bool,
-    /// The one-time Hire Me note shows.
-    pub(crate) hire_note: bool,
     pub(crate) saved: Option<PathBuf>,
     /// The start and end before each change, newest last.
     pub(crate) undo: Vec<(i64, i64)>,
@@ -457,47 +455,7 @@ fn playing(app: &App) -> bool {
 pub fn face(app: &mut App) -> Build<SkiaLayout> {
     let editor = editor(app);
     // On the web the HTML page around the canvas says what it is.
-    SkiaLayer::new().fill().children((editor, hire_note(), size_grip()))
-}
-
-/// Once after the first saved cut: "Like DrawnCut? Hire Me", over the bottom right, never modal.
-fn hire_note() -> Build<SkiaShape> {
-    SkiaShape::new()
-        .corner_radius(10)
-        .background_color(app::SURFACE)
-        .stroke_color(Color::from_rgb(70, 74, 90))
-        .stroke_width(1)
-        .padding((14, 8, 8, 8))
-        .horizontal_options(LayoutOptions::End)
-        .vertical_options(LayoutOptions::End)
-        // Over the video's bottom right, clear of the timeline and the buttons.
-        .margin((0, 0, 32, 196))
-        .accessibility_live(Aria::LIVE_POLITE)
-        .observe(|me, app: &App| me.set_is_visible(app.cutter.hire_note))
-        .children(SkiaRow::new().spacing(10).children((
-            SkiaLabel::new(tr("Like DrawnCut?")).font_size(13).text_color(app::TEXT).vertical_options(LayoutOptions::Center),
-            SkiaLabel::new("Hire Me")
-                .font_size(13)
-                .text_color(ACCENT)
-                .vertical_options(LayoutOptions::Center)
-                .accessibility_role(Aria::LINK)
-                .accessibility_label(tr("Hire Nick Kovalsky"))
-                .on_hovered(|me, _app: &mut App, _cx, on| me.set_text_color(if on { Color::from_rgb(255, 214, 120) } else { ACCENT }))
-                .on_tapped(|_me, app: &mut App, cx| {
-                    app.cutter.hire_note = false;
-                    cx.open_url(app::HIRE_ME);
-                }),
-            // "×" is in Open Sans, so the web draws it too.
-            SkiaLabel::new("×")
-                .font_size(18)
-                .text_color(app::MUTED)
-                .padding((6, 0))
-                .vertical_options(LayoutOptions::Center)
-                .accessibility_role(Aria::BUTTON)
-                .accessibility_label(tr("Close"))
-                .on_hovered(|me, _app: &mut App, _cx, on| me.set_text_color(if on { app::TEXT } else { app::MUTED }))
-                .on_tapped(|_me, app: &mut App, _cx| app.cutter.hire_note = false),
-        )))
+    SkiaLayer::new().fill().children((editor, size_grip()))
 }
 
 /// The size grip in the bottom right corner: dots that drag the window bigger or smaller. In the
@@ -712,16 +670,6 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                         me.set_opacity(if ready { 1.0 } else { 0.5 });
                     })
                     .children(SkiaLabel::new(tr("Save cut")).font_size(13).text_color(Color::WHITE)),
-                // Quiet, at the end of the status row.
-                SkiaLabel::new("Hire Me")
-                    .font_size(13)
-                    .text_color(app::MUTED)
-                    .vertical_options(LayoutOptions::Center)
-                    .margin((6, 0, 0, 0))
-                    .accessibility_role(Aria::LINK)
-                    .accessibility_label(tr("Hire Nick Kovalsky"))
-                    .on_hovered(|me, _app: &mut App, _cx, on| me.set_text_color(if on { app::TEXT } else { app::MUTED }))
-                    .on_tapped(|_me, _app: &mut App, cx| cx.open_url(app::HIRE_ME)),
             )),
         ))
 }

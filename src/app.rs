@@ -252,17 +252,7 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
         }
         Event::Thumbs(path, frames) => cutter::thumbs(app, cx, path, frames),
         Event::CutProgress(done) => cutter::progress(app, done),
-        Event::CutSaved(result) => {
-            let ok = result.is_ok();
-            cutter::saved(app, result);
-            // Once ever, after the first cut saved: a quiet note that hides by itself.
-            if ok && !app.settings.hire_shown {
-                app.settings.hire_shown = true;
-                app.settings.save();
-                app.cutter.hire_note = true;
-                cx.after(app.mailbox, 12_000.0, |app: &mut App, _cx| app.cutter.hire_note = false);
-            }
-        }
+        Event::CutSaved(result) => cutter::saved(app, result),
     }
 }
 
@@ -874,7 +864,7 @@ pub(crate) fn text_button(text: &'static str, label: &'static str, run: impl Fn(
         .children(SkiaLabel::new(text).font_size(13).text_color(TEXT))
 }
 
-/// Where Hire Me leads.
+/// Where the About box's Contacts link leads.
 pub(crate) const HIRE_ME: &str = "https://taublast.github.io/about/";
 
 fn about_face() -> Build<SkiaLayout> {
