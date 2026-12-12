@@ -16,7 +16,7 @@
  "Could not reach GitHub": "Не удалось связаться с GitHub",
  "Cut": "Обрезать",
  "Cut the recording": "Обрезать запись",
- "Cuts a video to the exact frame. On the web, your video never leaves your computer.": "Обрезает видео точно по кадру. В браузере видео не покидает ваш компьютер.",
+ "Cuts a video to the exact frame. On the web, your video never leaves your computer.": "Обрезает видео точно по кадрам. В браузере видео не покидает ваш компьютер.",
  "Download": "Скачать",
  "Download DrawnCut {version}…": "Скачать DrawnCut {version}…",
  "Download the new version": "Скачать новую версию",
@@ -132,7 +132,7 @@
  "Share the recording": "Поделиться записью",
  "Share the cut": "Поделиться фрагментом",
  "Need an app?": "Нужно приложение?",
- "Hire me to build cross-platform apps for desktop, mobile and web.": "Я делаю кросс-платформенные приложения для компьютера, телефона и браузера.",
+ "Hire me to build cross-platform apps for desktop, mobile and web.": "Делаю кросс-платформенные приложения для компьютера, телефона и браузера.",
  "Contacts": "Связаться",
  "{key} starts a recording, {key} again stops it. Settings in the menu bar icon's menu.": "{key} начинает запись, ещё раз {key} — останавливает. Настройки — в меню значка в строке меню."
 }

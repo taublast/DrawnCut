@@ -15,7 +15,7 @@
   "it": "Taglia un video nel browser al fotogramma esatto. Nessun caricamento: il video resta sul tuo computer.",
   "pt": "Corte um vídeo no navegador no quadro exato. Nada é enviado: seu vídeo fica no seu computador.",
   "sr": "Isecite video u pregledaču tačno na kadar. Ništa se ne otprema: video ostaje na vašem računaru.",
-  "ru": "Обрежьте видео в браузере точно по кадру. Ничего не загружается: видео остаётся на вашем компьютере."
+  "ru": "Обрежьте видео в браузере точно по кадрам. Ничего не загружается: видео остаётся на вашем компьютере."
  },
  "Download DrawnCut for Mac and Windows": {
   "de": "DrawnCut für Mac und Windows herunterladen",
@@ -33,7 +33,7 @@
   "it": "DrawnCut registra parte dello schermo a 60 fps con audio e la taglia al fotogramma esatto. Per Mac e Windows.",
   "pt": "O DrawnCut grava parte da tela a 60 fps com som e corta no quadro exato. Para Mac e Windows.",
   "sr": "DrawnCut snima deo ekrana u 60 fps sa zvukom i seče ga tačno na kadar. Za Mac i Windows.",
-  "ru": "DrawnCut записывает часть экрана в 60 fps со звуком и обрезает запись точно по кадру. Для Mac и Windows."
+  "ru": "DrawnCut записывает часть экрана в 60 fps со звуком и обрезает запись точно по кадрам. Для Mac и Windows."
  },
  ">Screen recorder<": {
   "de": ">Bildschirmrekorder<",
@@ -60,7 +60,7 @@
   "it": "Taglia qualsiasi video <em>al fotogramma esatto</em>",
   "pt": "Corte qualquer vídeo <em>no quadro exato</em>",
   "sr": "Isecite bilo koji video <em>tačno na kadar</em>",
-  "ru": "Обрезайте любое видео <em>точно по кадру</em>"
+  "ru": "Обрезайте любое видео <em>точно по кадрам</em>"
  },
  "Right in your browser. Drop a video, set start and end, save.": {
   "de": "Direkt im Browser. Video ablegen, Anfang und Ende setzen, speichern.",
@@ -141,7 +141,7 @@
   "it": "Taglia al fotogramma esatto e salva. Lo stesso strumento di questa pagina.",
   "pt": "Corte no quadro exato e salve. O mesmo cortador desta página.",
   "sr": "Isecite tačno na kadar i sačuvajte. Isti alat kao na ovoj stranici.",
-  "ru": "Обрезайте точно по кадру и сохраняйте. Тот же инструмент, что на этой странице."
+  "ru": "Обрезайте точно по кадрам и сохраняйте. Тот же инструмент, что на этой странице."
  },
  "Download for Windows": {
   "de": "Für Windows herunterladen",
@@ -222,7 +222,7 @@
   "it": "Registra parte dello schermo con un tasto e taglialo al fotogramma esatto.",
   "pt": "Grave parte da tela com uma tecla e corte no quadro exato.",
   "sr": "Snimite deo ekrana jednim tasterom i isecite ga tačno na kadar.",
-  "ru": "Записывайте часть экрана одной клавишей и обрезайте точно по кадру."
+  "ru": "Записывайте часть экрана одной клавишей и обрезайте точно по кадрам."
  },
  "<b>What's new</b>": {
   "de": "<b>Neu</b>",
@@ -267,7 +267,7 @@
   "it": "Ti serve un'app come questa? Sviluppo app multipiattaforma per desktop, mobile e web.",
   "pt": "Precisa de um app como este? Eu crio apps multiplataforma para desktop, celular e web.",
   "sr": "Treba vam ovakva aplikacija? Pravim aplikacije za više platformi: računar, mobilni i veb.",
-  "ru": "Нужно приложение? Я делаю кросс-платформенные приложения для компьютера, телефона и браузера."
+  "ru": "Нужно приложение? Делаю кросс-платформенные приложения для компьютера, телефона и браузера."
  },
  "One hotkey starts and stops · pick yours in Settings": {
   "de": "Ein Hotkey startet und stoppt · wähle ihn in den Einstellungen",
