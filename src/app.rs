@@ -1425,7 +1425,7 @@ fn check_row(title: &'static str, hint: &'static str, get: fn(&App) -> bool, fli
                             app.settings.save();
                         }
                     })
-                    .control_style(PrebuiltControlStyle::Windows)
+                    .control_style(PrebuiltControlStyle::Platform)
                     .color_frame_on(CHOSEN)
                     .vertical_options(LayoutOptions::Center)
                     .accessibility_role(Aria::PRESENTATION)
