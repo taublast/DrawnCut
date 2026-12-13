@@ -442,6 +442,15 @@ const FRAME_BACK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" 
 const FRAME_ON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 /// Four corners: fill the screen.
 const FULL_SCREEN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+/// A 16 pt icon for the playback row.
+fn icon(svg: &str) -> Build<SkiaSvg> {
+    SkiaSvg::from_string(svg).width_request(16).height_request(16).center().tint_color(app::TEXT)
+}
+const UNDO: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+const REDO: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+/// Start here: a bracket opening to the right, end here: one closing.
+const MARK_START: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M11 4H6v16h5" fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M13 9l4 3-4 3z" fill="#000"/></svg>"##;
+const MARK_END: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M13 4h5v16h-5" fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M11 9l-4 3 4 3z" fill="#000"/></svg>"##;
 const PAUSE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1" fill="#000"/><rect x="14" y="4" width="4" height="16" rx="1" fill="#000"/></svg>"##;
 
 /// The Undo and Redo buttons' hints, with the keys of this system.
@@ -584,11 +593,19 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                         }))
                     }),
                 SkiaRow::new().spacing(6).center().children((
+                    // Undo, redo; then the kept part's start and end here; then playback.
+                    app::icon_button(icon(UNDO), undo_hint(), |_| post(Event::CutKey("Undo")))
+                        .observe(|me, app: &App| me.set_opacity(if app.cutter.undo.is_empty() { 0.5 } else { 1.0 })),
+                    app::icon_button(icon(REDO), redo_hint(), |_| post(Event::CutKey("Redo")))
+                        .observe(|me, app: &App| me.set_opacity(if app.cutter.redo.is_empty() { 0.5 } else { 1.0 })),
+                    app::icon_button(icon(MARK_START), tr("Start the cut at this frame (I)"), |_| post(Event::CutKey("KeyI"))).margin((16, 0, 0, 0)),
+                    app::icon_button(icon(MARK_END), tr("End the cut at this frame (O)"), |_| post(Event::CutKey("KeyO"))),
                     app::icon_button(
                         SkiaSvg::from_string(STEP_BACK).width_request(16).height_request(16).center().tint_color(app::TEXT),
                         tr("Go to the start of the cut (Home)"),
                         |_| post(Event::CutKey("Home")),
-                    ),
+                    )
+                    .margin((10, 0, 0, 0)),
                     app::icon_button(
                         SkiaSvg::from_string(FRAME_BACK).width_request(16).height_request(16).center().tint_color(app::TEXT),
                         tr("Previous frame"),
@@ -623,29 +640,21 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                     .margin((10, 0, 0, 0))
                     .observe(|me, _app: &App| me.set_is_visible(platform::can_full_screen())),
                 )),
+            )),
+            Build::new(Timeline::default()).row(3).fill_x().height_request(TIMELINE).assign(&mut app.cutter.timeline).observe(|me, app: &App| me.set_is_visible(app.cutter.cut.is_some())),
+            // Open, mark, what happens, save.
+            SkiaRow::new().row(4).fill_x().height_request(ROW).spacing(8).observe(ready).children((
+                app::text_button(tr("Open video…"), tr("Open another video"), |app| choose(app)),
                 SkiaLabel::new("")
                     .font_size(13)
                     .text_color(app::MUTED)
-                    .horizontal_options(LayoutOptions::End)
-                    .horizontal_text_alignment(TextAlignment::End)
-                    .vertical_options(LayoutOptions::Center)
+                                        .vertical_options(LayoutOptions::Center)
                     .observe(|me, app: &App| {
                         me.set_text(app.cutter.cut.as_ref().map_or(String::new(), |c| {
                             let (start, end, length) = (time_text(c.start), time_text(c.end), time_text(c.end - c.start));
                             trf("Start {start} · End {end} · Length {length}", &[("start", &start), ("end", &end), ("length", &length)])
                         }))
                     }),
-            )),
-            Build::new(Timeline::default()).row(3).fill_x().height_request(TIMELINE).assign(&mut app.cutter.timeline).observe(|me, app: &App| me.set_is_visible(app.cutter.cut.is_some())),
-            // Open, mark, what happens, save.
-            SkiaRow::new().row(4).fill_x().height_request(ROW).spacing(8).observe(ready).children((
-                app::text_button(tr("Open video…"), tr("Open another video"), |app| choose(app)),
-                app::text_button(tr("Set start"), tr("Start the cut at this frame (I)"), |_| post(Event::CutKey("KeyI"))),
-                app::text_button(tr("Set end"), tr("End the cut at this frame (O)"), |_| post(Event::CutKey("KeyO"))),
-                app::text_button(tr("Undo"), undo_hint(), |_| post(Event::CutKey("Undo")))
-                    .observe(|me, app: &App| me.set_opacity(if app.cutter.undo.is_empty() { 0.5 } else { 1.0 })),
-                app::text_button(tr("Redo"), redo_hint(), |_| post(Event::CutKey("Redo")))
-                    .observe(|me, app: &App| me.set_opacity(if app.cutter.redo.is_empty() { 0.5 } else { 1.0 })),
                 SkiaLabel::new("")
                     .font_size(12)
                     .text_color(app::MUTED)
