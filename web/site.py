@@ -1,6 +1,6 @@
 """Writes the site's pages in every language into dist: English at the root, the others under
 /de/, /es/... Texts come from site-i18n.json (English text -> translation). Run by web.ps1."""
-import json, os, sys
+import json, os, re, sys, datetime
 
 SITE = "https://drawncut.com"
 # English first, then by their own names, Latin script before Cyrillic (as in the app).
@@ -32,6 +32,26 @@ FLAGS = {
 def flag(c):
     return f'<svg class="flag" viewBox="0 0 30 20" width="21" height="14" aria-hidden="true">{FLAGS[c]}</svg>'
 
+OG_LOCALE = {"en": "en_US", "de": "de_DE", "es": "es_ES", "fr": "fr_FR", "it": "it_IT", "pt": "pt_PT", "sr": "sr_RS", "ru": "ru_RU"}
+
+def social(s, lang, url):
+    """Link previews (Open Graph, X) and the app's structured data, from the page's own title and description."""
+    title = re.search(r"<title>(.*?)</title>", s).group(1)
+    desc = re.search(r'<meta name="description" content="(.*?)"', s).group(1)
+    data = json.dumps({"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "DrawnCut",
+                       "url": SITE + "/", "description": desc, "inLanguage": "sr-Latn" if lang == "sr" else lang,
+                       "applicationCategory": "MultimediaApplication", "operatingSystem": "macOS, Windows, Web",
+                       "image": SITE + "/og.png", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}},
+                      ensure_ascii=False)
+    return (f'<meta property="og:type" content="website" />\n<meta property="og:site_name" content="DrawnCut" />\n'
+            f'<meta property="og:title" content="{title}" />\n<meta property="og:description" content="{desc}" />\n'
+            f'<meta property="og:url" content="{url}" />\n<meta property="og:locale" content="{OG_LOCALE[lang]}" />\n'
+            f'<meta property="og:image" content="{SITE}/og.png" />\n<meta property="og:image:width" content="1280" />\n'
+            f'<meta property="og:image:height" content="640" />\n'
+            '<meta property="og:image:alt" content="DrawnCut: record your screen, cut to the exact frame" />\n'
+            f'<meta name="twitter:card" content="summary_large_image" />\n<meta name="twitter:image" content="{SITE}/og.png" />\n'
+            f'<meta name="theme-color" content="#12141a" />\n<script type="application/ld+json">{data}</script>\n')
+
 def page(name, lang):
     s = open(os.path.join(here, name), encoding="utf-8").read()
     if lang != "en":
@@ -50,7 +70,7 @@ def page(name, lang):
           'var l=((navigator.languages&&navigator.languages[0])||navigator.language||"").toLowerCase()'
           f'.match(/^({codes})\\b/);if(l)location.replace("/"+l[1]+location.pathname+location.search+location.hash)}})();</script>\n'
           if lang == "en" else "")
-    s = s.replace("<head>\n", f'<head>\n<base href="/" />\n{go}<link rel="canonical" href="{SITE}/{pre}{path}" />\n{alt}', 1)
+    s = s.replace("<head>\n", f'<head>\n<base href="/" />\n{go}<link rel="canonical" href="{SITE}/{pre}{path}" />\n{alt}{social(s, lang, f"{SITE}/{pre}{path}")}', 1)
     items = "".join(f'<span lang="{c}" aria-current="true">{flag(c)}{n}</span>' if c == lang else
                     f'<a href="/{"" if c == "en" else c + "/"}{path}" hreflang="{c}" lang="{c}" '
                     f'onclick="try{{localStorage.setItem(\'dc-lang\',\'{c}\')}}catch(e){{}}">{flag(c)}{n}</a>' for c, n in LANGS)
@@ -65,6 +85,18 @@ def page(name, lang):
 for name in ["index.html", "download.html"]:
     for lang, _ in LANGS:
         page(name, lang)
+# Sitemap with every language version of each page, robots.txt pointing to it.
+today = datetime.date.today().isoformat()
+def loc(c, path): return f"{SITE}/{'' if c == 'en' else c + '/'}{path}"
+urls = "".join(f"<url><loc>{loc(c, path)}</loc><lastmod>{today}</lastmod>"
+               + "".join(f'<xhtml:link rel="alternate" hreflang="{"sr-Latn" if a == "sr" else a}" href="{loc(a, path)}"/>' for a, _ in LANGS)
+               + f'<xhtml:link rel="alternate" hreflang="x-default" href="{loc("en", path)}"/></url>\n'
+               for path in ["", "download"] for c, _ in LANGS)
+open(os.path.join(dist, "sitemap.xml"), "w", encoding="utf-8", newline="\n").write(
+    '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
+    'xmlns:xhtml="http://www.w3.org/1999/xhtml">\n' + urls + "</urlset>\n")
+open(os.path.join(dist, "robots.txt"), "w", newline="\n").write(f"User-agent: *\nAllow: /\nSitemap: {SITE}/sitemap.xml\n")
+
 # Every text must have been used somewhere, or a page changed under its translation.
 both = open(os.path.join(here, "index.html"), encoding="utf-8").read() + open(os.path.join(here, "download.html"), encoding="utf-8").read()
 missing = [en for en in texts if en not in both]

@@ -1,5 +1,7 @@
 # DrawnCut
 
+![DrawnCut: record your screen, cut to the exact frame](brand/banner/banner.png)
+
 Comfortably record an area of your screen at 60 fps with audio, then trim the result and share it as MP4. Free tool for Mac and Windows; a web video cutter is also available at [drawncut.com](https://drawncut.com).
 
 ## Use

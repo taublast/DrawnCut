@@ -1,0 +1,10 @@
+# DrawnCut
+
+> Screen recorder and frame-exact video cutter. Free for Mac and Windows; the video cutter also runs in the browser at drawncut.com, with nothing uploaded.
+
+## Pages
+
+- [Video cutter in the browser](https://drawncut.com/): drop a video, set start and end to the exact frame, save it as MP4. The video stays on your computer.
+- [Download for Mac and Windows](https://drawncut.com/download): the desktop app records an area of the screen or a window at 60 fps with audio, then trims it to the exact frame and saves an MP4 ready to share.
+
+Languages: English, Deutsch, Español, Français, Italiano, Português, Srpski, Русский (/de/, /es/, /fr/, /it/, /pt/, /sr/, /ru/).
