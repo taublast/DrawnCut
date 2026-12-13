@@ -26,6 +26,9 @@ MinVersion=10.0.17763
 OutputDir=dist-installer
 OutputBaseFilename=drawncut-{#Short}-setup-winx64
 SetupIconFile=icon.ico
+WizardSmallImageFile=brand\setup-small.bmp,brand\setup-small-2x.bmp
+; Tells Explorer to read icons again: an update in the same folder shows the new icon at once.
+ChangesAssociations=yes
 UninstallDisplayIcon={app}\DrawnCut.exe
 Compression=lzma2/max
 SolidCompression=yes
