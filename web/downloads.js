@@ -15,7 +15,7 @@ fetch(`https://api.github.com/repos/${REPO}/releases`).then(r => r.ok ? r.json()
   if (!rel) { note.forEach(n => n.textContent = n.dataset.soon); return; }
   const asset = end => rel.assets.find(a => a.name.endsWith(end));
   document.querySelectorAll("[data-os]").forEach(b => {
-    const a = asset(b.dataset.os === "mac" ? "-macos.dmg" : "-windows-x64-setup.exe");
+    const a = asset(b.dataset.os === "mac" ? "-mac.dmg" : "-setup-winx64.exe");
     if (a) { b.href = a.browser_download_url; b.removeAttribute("aria-disabled"); b.classList.remove("soon"); }
   });
   note.forEach(n => n.textContent = n.dataset.ver.replace("{v}", rel.tag_name.replace(/^v/, "")));

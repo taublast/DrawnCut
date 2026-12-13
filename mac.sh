@@ -1,7 +1,7 @@
 #!/bin/sh
 # macOS, on a Mac with Xcode: builds DrawnCut.app (Rust, DrawnUI) universal (Apple silicon + Intel),
 # signs it with Developer ID, notarizes it and packs the release disk image the update check looks
-# for: <target>/macos/drawncut-<version>-macos.dmg.
+# for: <target>/macos/drawncut-<version digits>-mac.dmg (0.1.1: drawncut-011-mac.dmg).
 #   ./mac.sh            build, sign, notarize, disk image (the release)
 #   ./mac.sh build      build only, ad-hoc signed (checks the build; Gatekeeper refuses it elsewhere)
 #   ./mac.sh dev        debug build for this Mac, signed with the Apple Development identity found
@@ -211,7 +211,7 @@ echo "app notarized, stapled, and Gatekeeper accepts it"
 # key on this Mac to sign the image with (cloud signing covers apps only), so the image is
 # notarized and stapled as it is: the app inside carries its own signature and ticket.
 # The mounted volume shows the app's icon (.VolumeIcon.icns and the volume's custom icon flag).
-dmg="$work/drawncut-$version-macos.dmg"
+dmg="$work/drawncut-${version//./}-mac.dmg"
 stage="$tmp/stage"
 mkdir -p "$stage"
 ditto "$release" "$stage/$name.app"

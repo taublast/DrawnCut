@@ -8,9 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const RELEASES: &str = "https://api.github.com/repos/taublast/DrawnCut/releases?per_page=20";
 /// This build's file in a release.
 #[cfg(windows)]
-pub const ASSET: &str = "-windows-x64-setup.exe";
+pub const ASSET: &str = "-setup-winx64.exe";
 #[cfg(not(windows))]
-pub const ASSET: &str = "-macos.dmg";
+pub const ASSET: &str = "-mac.dmg";
 const EVERY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 static ON: AtomicBool = AtomicBool::new(false);
 static STARTED: AtomicBool = AtomicBool::new(false);
