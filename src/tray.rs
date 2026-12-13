@@ -64,13 +64,22 @@ pub fn install(hotkey: &str) {
         _ => {}
     })));
 
-    let icon = TrayIconBuilder::new()
-        .with_menu(Box::new(menu.clone()))
-        .with_tooltip("DrawnCut")
-        .with_icon(icon())
+    let builder = TrayIconBuilder::new().with_menu(Box::new(menu.clone())).with_tooltip("DrawnCut");
+    // macOS tints a template picture for the menu bar (white on a dark bar), as its own icons.
+    #[cfg(target_os = "macos")]
+    let builder = builder.with_icon_templated(icon());
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.with_icon(icon());
+    let icon = builder
         .build()
         .map_err(|e| eprintln!("no tray icon: {e}"))
         .ok();
+    // The square slot of the menu bar's own icons and most others (24 points here); the
+    // variable length gives an 18 point picture 34 and sets ours apart.
+    #[cfg(target_os = "macos")]
+    if let Some(item) = icon.as_ref().and_then(|i| i.ns_status_item()) {
+        item.setLength(objc2_app_kit::NSSquareStatusItemLength);
+    }
     let manager = GlobalHotKeyManager::new().map_err(|e| eprintln!("no hotkeys: {e}")).ok();
     TRAY.with_borrow_mut(|t| {
         *t = Some(Tray {
@@ -174,16 +183,50 @@ fn icon() -> Icon {
     {
         Icon::from_resource(1, Some((32, 32))).expect("icon resource 1")
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
-        // The menu bar is 22 points high: the 44 pixel picture would be best, 48 is the nearest.
+        // 18 points at 2x, like the system's own menu bar glyphs.
+        let (rgba, size) = menu_bar_glyph(36);
+        Icon::from_rgba_with_scale(rgba, size, size, 2.0).expect("icon pixels")
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
         let (rgba, w, h) = ico_rgba(include_bytes!("../icon.ico"), 48).expect("icon.ico");
         Icon::from_rgba(rgba, w, h).expect("icon pixels")
     }
 }
 
+/// The DrawnCut mark without its tile, black on transparent, `size` pixels square and filling
+/// it: the open ring, the dot and the cut stroke of brand/icon-desktop.svg (its 44..212 square).
+#[cfg(target_os = "macos")]
+fn menu_bar_glyph(size: u32) -> (Vec<u8>, u32) {
+    use drawnui::skia::{AlphaType, ColorType, ImageInfo, Paint, PaintCap, PaintStyle, PathBuilder, Rect, surfaces};
+    let info = ImageInfo::new((size as i32, size as i32), ColorType::RGBA8888, AlphaType::Premul, None);
+    let mut surface = surfaces::raster(&info, None, None).expect("glyph surface");
+    let canvas = surface.canvas();
+    let k = size as f32 / 168.0;
+    canvas.scale((k, k));
+    canvas.translate((-44.0, -44.0));
+    let mut paint = Paint::default();
+    paint.set_anti_alias(true);
+    paint.set_color(drawnui::skia::Color::BLACK);
+    // Three quarters of a circle, from the top round the left to the right.
+    paint.set_style(PaintStyle::Stroke).set_stroke_width(16.0).set_stroke_cap(PaintCap::Round);
+    let mut ring = PathBuilder::new();
+    ring.add_arc(Rect::from_ltrb(52.0, 52.0, 204.0, 204.0), -90.0, -270.0);
+    canvas.draw_path(&ring.detach(), &paint);
+    paint.set_stroke_width(18.0);
+    canvas.draw_line((150.0, 58.0), (196.0, 104.0), &paint);
+    paint.set_style(PaintStyle::Fill);
+    canvas.draw_circle((128.0, 128.0), 50.0, &paint);
+    let out = ImageInfo::new((size as i32, size as i32), ColorType::RGBA8888, AlphaType::Unpremul, None);
+    let mut rgba = vec![0u8; (size * size * 4) as usize];
+    assert!(surface.read_pixels(&out, &mut rgba, (size * 4) as usize, (0, 0)), "glyph pixels");
+    (rgba, size)
+}
+
 /// The picture nearest `size` pixels in an .ico of PNG pictures, as RGBA (decoded by Skia).
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn ico_rgba(ico: &[u8], size: u32) -> Option<(Vec<u8>, u32, u32)> {
     use drawnui::skia::{AlphaType, ColorType, Data, Image, ImageInfo};
     let u16_at = |i: usize| u16::from_le_bytes([ico[i], ico[i + 1]]) as usize;
