@@ -87,3 +87,4 @@ footer img { width:20px; height:20px; opacity:.85; }
 .help-cta { margin-top:16px !important; }
 .help-shot { display:block; width:100%; max-width:540px; height:auto; margin:14px 0 16px; border-radius:12px; border:1px solid var(--line); }
 .help .hero p { max-width:none; }
+main:has(.desk) + .share { background:#0c0d11; box-shadow:0 0 0 100vmax #0c0d11; clip-path:inset(0 -100vmax); }
