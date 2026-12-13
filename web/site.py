@@ -60,7 +60,7 @@ def page(name, lang):
     pre = "" if lang == "en" else lang + "/"
     s = s.replace('<html lang="en">', f'<html lang="{"sr-Latn" if lang == "sr" else lang}">')
     s = s.replace('href="./"', f'href="/{pre}"').replace('href="./#desktop"', f'href="/{pre}#desktop"')
-    s = s.replace('href="download.html"', f'href="/{pre}download"')
+    s = s.replace('href="download.html"', f'href="/{pre}download"').replace('href="help.html"', f'href="/{pre}help"')
     path = "" if name == "index.html" else name.removesuffix(".html")
     alt = "".join(f'<link rel="alternate" hreflang="{"sr-Latn" if c == "sr" else c}" href="{SITE}/{"" if c == "en" else c + "/"}{path}" />\n'
                   for c, _ in LANGS) + f'<link rel="alternate" hreflang="x-default" href="{SITE}/{path}" />\n'
@@ -77,12 +77,18 @@ def page(name, lang):
     menu = (f'<details class="lang-menu"><summary title="Language">{flag(lang)}{dict(LANGS)[lang]}</summary>'
             f'<div class="lang-list">{items}</div></details>')
     s = s.replace("</nav>", menu + "</nav>", 1)
+    if name == "help.html":
+        s = s.replace('src="settings-en.png"', f'src="settings-{lang}.png"')
+        qa = re.findall(r"<h3>(.*?)</h3>\s*<p>(.*?)</p>", s)
+        faq = json.dumps({"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [
+            {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in qa]}, ensure_ascii=False)
+        s = s.replace("</head>", f'<script type="application/ld+json">{faq}</script>\n</head>', 1)
     out = os.path.join(dist, pre.rstrip("/"), name) if pre else os.path.join(dist, name)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     open(out, "w", encoding="utf-8", newline="\n").write(s)
     return s
 
-for name in ["index.html", "download.html"]:
+for name in ["index.html", "download.html", "help.html"]:
     for lang, _ in LANGS:
         page(name, lang)
 # Sitemap with every language version of each page, robots.txt pointing to it.
@@ -91,14 +97,14 @@ def loc(c, path): return f"{SITE}/{'' if c == 'en' else c + '/'}{path}"
 urls = "".join(f"<url><loc>{loc(c, path)}</loc><lastmod>{today}</lastmod>"
                + "".join(f'<xhtml:link rel="alternate" hreflang="{"sr-Latn" if a == "sr" else a}" href="{loc(a, path)}"/>' for a, _ in LANGS)
                + f'<xhtml:link rel="alternate" hreflang="x-default" href="{loc("en", path)}"/></url>\n'
-               for path in ["", "download"] for c, _ in LANGS)
+               for path in ["", "download", "help"] for c, _ in LANGS)
 open(os.path.join(dist, "sitemap.xml"), "w", encoding="utf-8", newline="\n").write(
     '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
     'xmlns:xhtml="http://www.w3.org/1999/xhtml">\n' + urls + "</urlset>\n")
 open(os.path.join(dist, "robots.txt"), "w", newline="\n").write(f"User-agent: *\nAllow: /\nSitemap: {SITE}/sitemap.xml\n")
 
 # Every text must have been used somewhere, or a page changed under its translation.
-both = open(os.path.join(here, "index.html"), encoding="utf-8").read() + open(os.path.join(here, "download.html"), encoding="utf-8").read()
+both = "".join(open(os.path.join(here, n), encoding="utf-8").read() for n in ["index.html", "download.html", "help.html"])
 missing = [en for en in texts if en not in both]
 if missing:
     sys.exit("site-i18n.json texts no longer on the pages: " + "; ".join(missing))

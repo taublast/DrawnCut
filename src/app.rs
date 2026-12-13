@@ -1826,18 +1826,21 @@ mod tests {
         i18n::set("en");
     }
 
-    /// Settings as the README shows it (English, no hover, a neutral folder) into
+    /// Settings as the README and the help page show it (every language, no hover, a neutral folder) into
     /// DRAWNCUT_TEST_PNG: `cargo test readme_picture -- --ignored`.
     #[test]
     #[ignore]
     fn readme_picture() {
         let dir = std::env::var("DRAWNCUT_TEST_PNG").unwrap_or_else(|_| ".".into());
+        for (lang, _) in i18n::LANGUAGES {
+            i18n::set(lang);
+            let mut app = App { mode: Mode::Settings, ..App::default() };
+            app.settings.folder = PathBuf::from(r"C:\Users\You\Videos");
+            let mut h = host_with(app, SETTINGS_PANEL, 1.25);
+            h.settle();
+            h.save_png(&format!("{dir}/settings-{lang}.png"));
+        }
         i18n::set("en");
-        let mut app = App { mode: Mode::Settings, ..App::default() };
-        app.settings.folder = PathBuf::from(r"C:\Users\You\Videos");
-        let mut h = host_with(app, SETTINGS_PANEL, 1.25);
-        h.settle();
-        h.save_png(&format!("{dir}/settings.png"));
     }
 
     /// Opens DRAWNCUT_TEST_IN in the cutter, moves through it with the keys, sets the kept

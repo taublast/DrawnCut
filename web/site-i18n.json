@@ -8,14 +8,14 @@
   "sr": "Besplatno snimanje ekrana za Mac i Windows | DrawnCut",
   "ru": "Бесплатная запись экрана для Mac и Windows | DrawnCut"
  },
- "Record any area of your screen at 60 fps with sound, then cut it to the exact frame. Free for Mac and Windows, plus a free video cutter right in your browser.": {
-  "de": "Nimm einen beliebigen Bereich deines Bildschirms mit 60 fps und Ton auf und schneide ihn dann bildgenau. Kostenlos für Mac und Windows, dazu ein kostenloser Videoschnitt direkt im Browser.",
-  "es": "Graba cualquier zona de tu pantalla a 60 fps con sonido y córtala con precisión de fotograma. Gratis para Mac y Windows, y además un cortador de vídeo gratis en tu navegador.",
-  "fr": "Enregistrez n'importe quelle zone de votre écran à 60 fps avec le son, puis coupez-la à l'image près. Gratuit pour Mac et Windows, avec en plus un découpeur vidéo gratuit dans votre navigateur.",
-  "it": "Registra qualsiasi area dello schermo a 60 fps con l'audio, poi tagliala al fotogramma esatto. Gratis per Mac e Windows, più un taglia-video gratis nel browser.",
-  "pt": "Grave qualquer área da sua tela a 60 fps com som e corte no quadro exato. Grátis para Mac e Windows, e ainda um cortador de vídeo grátis no navegador.",
-  "sr": "Snimaj bilo koji deo ekrana u 60 fps sa zvukom, pa ga iseci tačno do frejma. Besplatno za Mac i Windows, a tu je i besplatno sečenje videa u pregledaču.",
-  "ru": "Записывайте любую область экрана с 60 fps и звуком, затем обрезайте с точностью до кадра. Бесплатно для Mac и Windows, а ещё бесплатная обрезка видео прямо в браузере."
+ "Record any area of your screen at 60 fps with sound, then trim the result to share as MP4. Free for Mac and Windows, plus a free video cutter right in your browser.": {
+  "de": "Nimm einen beliebigen Bereich deines Bildschirms mit 60 fps und Ton auf und schneide das Ergebnis zum Teilen als MP4 zu. Kostenlos für Mac und Windows, dazu ein kostenloser Videoschnitt direkt im Browser.",
+  "es": "Graba cualquier zona de tu pantalla a 60 fps con sonido y recorta el resultado para compartirlo en MP4. Gratis para Mac y Windows, y además un cortador de vídeo gratis en tu navegador.",
+  "fr": "Enregistrez n'importe quelle zone de votre écran à 60 fps avec le son, puis découpez le résultat pour le partager en MP4. Gratuit pour Mac et Windows, avec en plus un découpeur vidéo gratuit dans votre navigateur.",
+  "it": "Registra qualsiasi area dello schermo a 60 fps con l'audio, poi taglia il risultato da condividere in MP4. Gratis per Mac e Windows, più un taglia-video gratis nel browser.",
+  "pt": "Grave qualquer área da sua tela a 60 fps com som e corte o resultado para compartilhar em MP4. Grátis para Mac e Windows, e ainda um cortador de vídeo grátis no navegador.",
+  "sr": "Snimaj bilo koji deo ekrana u 60 fps sa zvukom, pa iseci rezultat za deljenje kao MP4. Besplatno za Mac i Windows, a tu je i besplatno sečenje videa u pregledaču.",
+  "ru": "Записывайте любую область экрана с 60 fps и звуком, затем обрежьте результат, чтобы поделиться им в MP4. Бесплатно для Mac и Windows, а ещё бесплатная обрезка видео прямо в браузере."
  },
  "Download DrawnCut for Mac and Windows": {
   "de": "DrawnCut für Mac und Windows herunterladen",
@@ -26,14 +26,14 @@
   "sr": "Preuzmite DrawnCut za Mac i Windows",
   "ru": "Скачать DrawnCut для Mac и Windows"
  },
- "DrawnCut records part of your screen at 60 fps with sound, then trims it to the exact frame. For Mac and Windows.": {
-  "de": "DrawnCut nimmt einen Teil des Bildschirms mit 60 fps und Ton auf und schneidet ihn aufs Bild genau. Für Mac und Windows.",
-  "es": "DrawnCut graba parte de tu pantalla a 60 fps con sonido y la recorta al fotograma exacto. Para Mac y Windows.",
-  "fr": "DrawnCut enregistre une partie de l'écran à 60 i/s avec le son, puis la coupe à l'image près. Pour Mac et Windows.",
-  "it": "DrawnCut registra parte dello schermo a 60 fps con audio e la taglia al fotogramma esatto. Per Mac e Windows.",
-  "pt": "O DrawnCut grava parte da tela a 60 fps com som e corta no quadro exato. Para Mac e Windows.",
-  "sr": "DrawnCut snima deo ekrana u 60 fps sa zvukom i seče ga tačno na kadar. Za Mac i Windows.",
-  "ru": "DrawnCut записывает часть экрана в 60 fps со звуком и обрезает запись точно по кадрам. Для Mac и Windows."
+ "DrawnCut records part of your screen at 60 fps with sound, then you trim the result to share as MP4. Free for Mac and Windows.": {
+  "de": "DrawnCut nimmt einen Teil deines Bildschirms mit 60 fps und Ton auf, dann schneidest du das Ergebnis zum Teilen als MP4 zu. Kostenlos für Mac und Windows.",
+  "es": "DrawnCut graba parte de tu pantalla a 60 fps con sonido y luego recortas el resultado para compartirlo en MP4. Gratis para Mac y Windows.",
+  "fr": "DrawnCut enregistre une partie de votre écran à 60 fps avec le son, puis vous découpez le résultat pour le partager en MP4. Gratuit pour Mac et Windows.",
+  "it": "DrawnCut registra parte dello schermo a 60 fps con l'audio, poi tagli il risultato da condividere in MP4. Gratis per Mac e Windows.",
+  "pt": "O DrawnCut grava parte da sua tela a 60 fps com som, e depois você corta o resultado para compartilhar em MP4. Grátis para Mac e Windows.",
+  "sr": "DrawnCut snima deo ekrana u 60 fps sa zvukom, a ti onda isečeš rezultat za deljenje kao MP4. Besplatno za Mac i Windows.",
+  "ru": "DrawnCut записывает часть экрана с 60 fps и звуком, а затем вы обрезаете результат, чтобы поделиться им в MP4. Бесплатно для Mac и Windows."
  },
  ">Screen recorder<": {
   "de": ">Bildschirmrekorder<",
@@ -100,8 +100,8 @@
  },
  "<span>Press your hotkey, drag an area or click a window. Press it again to stop. Pick the key in Settings.</span>": {
   "de": "<span>Drücke deinen Hotkey, zieh einen Bereich auf oder klick ein Fenster an. Nochmal drücken stoppt. Die Taste wählst du in den Einstellungen.</span>",
-  "es": "<span>Pulsa tu atajo, arrastra un área o haz clic en una ventana. Púlsalo otra vez para parar. Elige la tecla en Ajustes.</span>",
-  "fr": "<span>Appuyez sur votre raccourci, tracez une zone ou cliquez une fenêtre. Appuyez à nouveau pour arrêter. Choisissez la touche dans les Réglages.</span>",
+  "es": "<span>Pulsa tu atajo, arrastra un área o haz clic en una ventana. Púlsalo otra vez para parar. Elige la tecla en Configuración.</span>",
+  "fr": "<span>Appuyez sur votre raccourci, tracez une zone ou cliquez une fenêtre. Appuyez à nouveau pour arrêter. Choisissez la touche dans les Paramètres.</span>",
   "it": "<span>Premi la tua scorciatoia, trascina un'area o clicca una finestra. Premi di nuovo per fermare. Scegli il tasto nelle Impostazioni.</span>",
   "pt": "<span>Pressione seu atalho, arraste uma área ou clique numa janela. Pressione de novo para parar. Escolha a tecla nas Configurações.</span>",
   "sr": "<span>Pritisnite svoju prečicu, prevucite oblast ili kliknite prozor. Ponovo pritisnite za kraj. Taster birate u Podešavanjima.</span>",
@@ -215,14 +215,14 @@
   "sr": "DrawnCut za <em>Mac i Windows</em>",
   "ru": "DrawnCut для <em>Mac и Windows</em>"
  },
- "Record part of your screen with one key, then trim it to the exact frame.": {
-  "de": "Nimm einen Teil des Bildschirms mit einer Taste auf und schneide ihn aufs Bild genau.",
-  "es": "Graba parte de tu pantalla con una tecla y recórtala al fotograma exacto.",
-  "fr": "Enregistrez une partie de l'écran d'une touche, puis coupez-la à l'image près.",
-  "it": "Registra parte dello schermo con un tasto e taglialo al fotogramma esatto.",
-  "pt": "Grave parte da tela com uma tecla e corte no quadro exato.",
-  "sr": "Snimite deo ekrana jednim tasterom i isecite ga tačno na kadar.",
-  "ru": "Записывайте часть экрана одной клавишей и обрезайте точно по кадрам."
+ "Record part of your screen with one key, then trim the result to share as MP4.": {
+  "de": "Nimm mit einer Taste einen Teil deines Bildschirms auf und schneide das Ergebnis zum Teilen als MP4 zu.",
+  "es": "Graba parte de tu pantalla con una tecla y recorta el resultado para compartirlo en MP4.",
+  "fr": "Enregistrez une partie de votre écran d'une seule touche, puis découpez le résultat pour le partager en MP4.",
+  "it": "Registra parte dello schermo con un tasto, poi taglia il risultato da condividere in MP4.",
+  "pt": "Grave parte da tela com uma tecla e corte o resultado para compartilhar em MP4.",
+  "sr": "Snimi deo ekrana jednim tasterom, pa iseci rezultat za deljenje kao MP4.",
+  "ru": "Запишите часть экрана одной клавишей, затем обрежьте результат, чтобы поделиться им в MP4."
  },
  "<b>What's new</b>": {
   "de": "<b>Neu</b>",
@@ -271,8 +271,8 @@
  },
  "One hotkey starts and stops · pick yours in Settings": {
   "de": "Ein Hotkey startet und stoppt · wähle ihn in den Einstellungen",
-  "es": "Un atajo empieza y para · elige el tuyo en Ajustes",
-  "fr": "Un raccourci démarre et arrête · choisissez le vôtre dans les Réglages",
+  "es": "Un atajo empieza y para · elige el tuyo en Configuración",
+  "fr": "Un raccourci démarre et arrête · choisissez le vôtre dans les Paramètres",
   "it": "Una scorciatoia avvia e ferma · scegli la tua nelle Impostazioni",
   "pt": "Um atalho inicia e para · escolha o seu nas Configurações",
   "sr": "Jedna prečica pokreće i zaustavlja · izaberite svoju u Podešavanjima",
@@ -295,5 +295,320 @@
   "pt": "Gostou do DrawnCut? Compartilhe",
   "sr": "Sviđa ti se DrawnCut? Podeli ga",
   "ru": "Нравится DrawnCut? Поделитесь"
+ },
+ "<title>How to use DrawnCut: record your screen and cut video | Help</title>": {
+  "de": "<title>So nutzt du DrawnCut: Bildschirm aufnehmen und Video schneiden | Hilfe</title>",
+  "es": "<title>Cómo usar DrawnCut: graba tu pantalla y corta vídeo | Ayuda</title>",
+  "fr": "<title>Utiliser DrawnCut : enregistrer l'écran et couper une vidéo | Aide</title>",
+  "it": "<title>Come usare DrawnCut: registra lo schermo e taglia i video | Aiuto</title>",
+  "pt": "<title>Como usar o DrawnCut: grave a tela e corte vídeos | Ajuda</title>",
+  "sr": "<title>Kako koristiti DrawnCut: snimanje ekrana i sečenje videa | Pomoć</title>",
+  "ru": "<title>Как пользоваться DrawnCut: запись экрана и обрезка видео | Помощь</title>"
+ },
+ "content=\"How to record an area of your screen at 60 fps with sound on Mac and Windows, then trim the result to share as MP4, in the app or in your browser.\"": {
+  "de": "content=\"So nimmst du einen Bereich deines Bildschirms mit 60 fps und Ton auf Mac und Windows auf und schneidest das Ergebnis zum Teilen als MP4 zu, in der App oder im Browser.\"",
+  "es": "content=\"Cómo grabar una zona de tu pantalla a 60 fps con sonido en Mac y Windows y recortar el resultado para compartirlo en MP4, en la app o en el navegador.\"",
+  "fr": "content=\"Comment enregistrer une zone de votre écran à 60 fps avec le son sur Mac et Windows, puis découper le résultat pour le partager en MP4, dans l'app ou dans le navigateur.\"",
+  "it": "content=\"Come registrare un'area dello schermo a 60 fps con l'audio su Mac e Windows, poi tagliare il risultato da condividere in MP4, nell'app o nel browser.\"",
+  "pt": "content=\"Como gravar uma área da tela a 60 fps com som no Mac e no Windows e cortar o resultado para compartilhar em MP4, no app ou no navegador.\"",
+  "sr": "content=\"Kako da snimiš deo ekrana u 60 fps sa zvukom na Mac-u i Windows-u, pa isečeš rezultat za deljenje kao MP4, u aplikaciji ili u pregledaču.\"",
+  "ru": "content=\"Как записать область экрана с 60 fps и звуком на Mac и Windows, затем обрезать результат, чтобы поделиться им в MP4, в приложении или в браузере.\""
+ },
+ ">Help<": {
+  "de": ">Hilfe<",
+  "es": ">Ayuda<",
+  "fr": ">Aide<",
+  "it": ">Aiuto<",
+  "pt": ">Ajuda<",
+  "sr": ">Pomoć<",
+  "ru": ">Помощь<"
+ },
+ "<h1>How to use <em>DrawnCut</em></h1>": {
+  "de": "<h1>So nutzt du <em>DrawnCut</em></h1>",
+  "es": "<h1>Cómo usar <em>DrawnCut</em></h1>",
+  "fr": "<h1>Utiliser <em>DrawnCut</em></h1>",
+  "it": "<h1>Come usare <em>DrawnCut</em></h1>",
+  "pt": "<h1>Como usar o <em>DrawnCut</em></h1>",
+  "sr": "<h1>Kako koristiti <em>DrawnCut</em></h1>",
+  "ru": "<h1>Как пользоваться <em>DrawnCut</em></h1>"
+ },
+ "<p>Record an area of your screen, then trim the result to share as MP4.</p>": {
+  "de": "<p>Nimm einen Bereich deines Bildschirms auf und schneide das Ergebnis zum Teilen als MP4 zu.</p>",
+  "es": "<p>Graba una zona de tu pantalla y recorta el resultado para compartirlo en MP4.</p>",
+  "fr": "<p>Enregistrez une zone de votre écran, puis découpez le résultat pour le partager en MP4.</p>",
+  "it": "<p>Registra un'area dello schermo, poi taglia il risultato da condividere in MP4.</p>",
+  "pt": "<p>Grave uma área da tela e corte o resultado para compartilhar em MP4.</p>",
+  "sr": "<p>Snimi deo ekrana, pa iseci rezultat za deljenje kao MP4.</p>",
+  "ru": "<p>Запишите область экрана, затем обрежьте результат, чтобы поделиться им в MP4.</p>"
+ },
+ "<h2>Install</h2>": {
+  "de": "<h2>Installieren</h2>",
+  "es": "<h2>Instalar</h2>",
+  "fr": "<h2>Installer</h2>",
+  "it": "<h2>Installare</h2>",
+  "pt": "<h2>Instalar</h2>",
+  "sr": "<h2>Instalacija</h2>",
+  "ru": "<h2>Установка</h2>"
+ },
+ "<li>Download DrawnCut for Mac or Windows from the download page.</li>": {
+  "de": "<li>Lade DrawnCut für Mac oder Windows auf der Download-Seite herunter.</li>",
+  "es": "<li>Descarga DrawnCut para Mac o Windows en la página de descarga.</li>",
+  "fr": "<li>Téléchargez DrawnCut pour Mac ou Windows sur la page de téléchargement.</li>",
+  "it": "<li>Scarica DrawnCut per Mac o Windows dalla pagina di download.</li>",
+  "pt": "<li>Baixe o DrawnCut para Mac ou Windows na página de download.</li>",
+  "sr": "<li>Preuzmi DrawnCut za Mac ili Windows sa stranice za preuzimanje.</li>",
+  "ru": "<li>Скачайте DrawnCut для Mac или Windows на странице загрузки.</li>"
+ },
+ "<li>Open it. DrawnCut waits in the tray on Windows, or in the menu bar on Mac.</li>": {
+  "de": "<li>Öffne es. DrawnCut wartet unter Windows im Infobereich, auf dem Mac in der Menüleiste.</li>",
+  "es": "<li>Ábrelo. DrawnCut espera en la bandeja del sistema en Windows o en la barra de menús en Mac.</li>",
+  "fr": "<li>Ouvrez-le. DrawnCut attend dans la zone de notification sous Windows, ou dans la barre des menus sur Mac.</li>",
+  "it": "<li>Aprilo. DrawnCut resta nell'area di notifica su Windows, o nella barra dei menu su Mac.</li>",
+  "pt": "<li>Abra-o. O DrawnCut fica na bandeja do sistema no Windows, ou na barra de menus no Mac.</li>",
+  "sr": "<li>Otvori ga. DrawnCut čeka u sistemskoj traci na Windows-u, ili u traci menija na Mac-u.</li>",
+  "ru": "<li>Откройте его. DrawnCut ждёт в трее на Windows или в строке меню на Mac.</li>"
+ },
+ "<li>On Mac, allow Screen Recording when macOS asks, the first time only.</li>": {
+  "de": "<li>Erlaube auf dem Mac die Bildschirmaufnahme, wenn macOS danach fragt, nur beim ersten Mal.</li>",
+  "es": "<li>En Mac, permite la grabación de pantalla cuando macOS lo pida, solo la primera vez.</li>",
+  "fr": "<li>Sur Mac, autorisez l'enregistrement de l'écran quand macOS le demande, la première fois seulement.</li>",
+  "it": "<li>Su Mac, consenti la registrazione dello schermo quando macOS lo chiede, solo la prima volta.</li>",
+  "pt": "<li>No Mac, permita a gravação de tela quando o macOS pedir, só na primeira vez.</li>",
+  "sr": "<li>Na Mac-u dozvoli snimanje ekrana kada macOS pita, samo prvi put.</li>",
+  "ru": "<li>На Mac разрешите запись экрана, когда macOS спросит, только в первый раз.</li>"
+ },
+ "<h2>Record your screen</h2>": {
+  "de": "<h2>Bildschirm aufnehmen</h2>",
+  "es": "<h2>Grabar la pantalla</h2>",
+  "fr": "<h2>Enregistrer l'écran</h2>",
+  "it": "<h2>Registrare lo schermo</h2>",
+  "pt": "<h2>Gravar a tela</h2>",
+  "sr": "<h2>Snimanje ekrana</h2>",
+  "ru": "<h2>Запись экрана</h2>"
+ },
+ "<li>Press your hotkey: Alt+4 on Windows or Command+4 on Mac at first. You can change it in Settings.</li>": {
+  "de": "<li>Drücke deinen Hotkey: anfangs Alt+4 unter Windows oder Command+4 auf dem Mac. Du kannst ihn in den Einstellungen ändern.</li>",
+  "es": "<li>Pulsa tu atajo: al principio Alt+4 en Windows o Command+4 en Mac. Puedes cambiarlo en Configuración.</li>",
+  "fr": "<li>Appuyez sur votre raccourci : Alt+4 sous Windows ou Commande+4 sur Mac au départ. Vous pouvez le changer dans les Paramètres.</li>",
+  "it": "<li>Premi la tua scorciatoia: all'inizio Alt+4 su Windows o Comando+4 su Mac. Puoi cambiarla nelle Impostazioni.</li>",
+  "pt": "<li>Pressione seu atalho: no início Alt+4 no Windows ou Command+4 no Mac. Você pode mudá-lo nas Configurações.</li>",
+  "sr": "<li>Pritisni svoju prečicu: na početku Alt+4 na Windows-u ili Command+4 na Mac-u. Možeš je promeniti u Podešavanjima.</li>",
+  "ru": "<li>Нажмите горячую клавишу: сначала это Alt+4 на Windows или Command+4 на Mac. Её можно сменить в Настройках.</li>"
+ },
+ "<li>Click a window, or drag over the part of the screen you want. Edges snap to windows. Esc cancels.</li>": {
+  "de": "<li>Klicke auf ein Fenster oder ziehe über den gewünschten Bereich. Die Ränder rasten an Fenstern ein. Esc bricht ab.</li>",
+  "es": "<li>Haz clic en una ventana o arrastra sobre la parte de la pantalla que quieras. Los bordes se ajustan a las ventanas. Esc cancela.</li>",
+  "fr": "<li>Cliquez sur une fenêtre, ou faites glisser sur la partie de l'écran voulue. Les bords s'alignent sur les fenêtres. Échap annule.</li>",
+  "it": "<li>Fai clic su una finestra o trascina sulla parte dello schermo che vuoi. I bordi si agganciano alle finestre. Esc annulla.</li>",
+  "pt": "<li>Clique numa janela ou arraste sobre a parte da tela que quiser. As bordas se encaixam nas janelas. Esc cancela.</li>",
+  "sr": "<li>Klikni na prozor ili prevuci preko dela ekrana koji želiš. Ivice se lepe za prozore. Esc otkazuje.</li>",
+  "ru": "<li>Нажмите на окно или выделите нужную часть экрана. Края прилипают к окнам. Esc отменяет.</li>"
+ },
+ "<h2>Cut a video</h2>": {
+  "de": "<h2>Video schneiden</h2>",
+  "es": "<h2>Cortar un vídeo</h2>",
+  "fr": "<h2>Couper une vidéo</h2>",
+  "it": "<h2>Tagliare un video</h2>",
+  "pt": "<h2>Cortar um vídeo</h2>",
+  "sr": "<h2>Sečenje videa</h2>",
+  "ru": "<h2>Обрезка видео</h2>"
+ },
+ "<li>Drag the two handles on the timeline to keep the part you want. Space plays, the arrow keys step one frame, Shift with an arrow one second.</li>": {
+  "de": "<li>Ziehe die beiden Griffe auf der Zeitleiste, um den gewünschten Teil zu behalten. Leertaste spielt ab, die Pfeiltasten gehen ein Bild weiter, mit Umschalt eine Sekunde.</li>",
+  "es": "<li>Arrastra los dos tiradores de la línea de tiempo para quedarte con la parte que quieras. Espacio reproduce, las flechas avanzan un fotograma y con Mayús un segundo.</li>",
+  "fr": "<li>Faites glisser les deux poignées de la timeline pour garder la partie voulue. Espace lance la lecture, les flèches avancent d'une image, avec Maj d'une seconde.</li>",
+  "it": "<li>Trascina le due maniglie sulla timeline per tenere la parte che vuoi. Spazio avvia la riproduzione, le frecce avanzano di un fotogramma, con Maiusc di un secondo.</li>",
+  "pt": "<li>Arraste as duas alças da linha do tempo para ficar com a parte que quiser. Espaço reproduz, as setas avançam um quadro e com Shift um segundo.</li>",
+  "sr": "<li>Prevuci dve ručice na vremenskoj liniji da zadržiš deo koji želiš. Razmak pušta video, strelice idu frejm po frejm, sa Shift-om po sekundu.</li>",
+  "ru": "<li>Перетащите две ручки на шкале времени, чтобы оставить нужную часть. Пробел запускает воспроизведение, стрелки шагают на кадр, со Shift на секунду.</li>"
+ },
+ "<h2>Cut a video in your browser</h2>": {
+  "de": "<h2>Video im Browser schneiden</h2>",
+  "es": "<h2>Cortar un vídeo en el navegador</h2>",
+  "fr": "<h2>Couper une vidéo dans le navigateur</h2>",
+  "it": "<h2>Tagliare un video nel browser</h2>",
+  "pt": "<h2>Cortar um vídeo no navegador</h2>",
+  "sr": "<h2>Sečenje videa u pregledaču</h2>",
+  "ru": "<h2>Обрезка видео в браузере</h2>"
+ },
+ "<p>No install needed: open the home page, drop a video on the cutter, set start and end, and save it as MP4. The video never leaves your computer.</p>": {
+  "de": "<p>Ohne Installation: Öffne die Startseite, zieh ein Video auf den Schnitt, setze Anfang und Ende und speichere es als MP4. Das Video verlässt nie deinen Computer.</p>",
+  "es": "<p>Sin instalar nada: abre la página de inicio, suelta un vídeo en el cortador, marca el inicio y el final y guárdalo como MP4. El vídeo nunca sale de tu ordenador.</p>",
+  "fr": "<p>Sans installation : ouvrez la page d'accueil, déposez une vidéo sur le découpeur, réglez le début et la fin, puis enregistrez-la en MP4. La vidéo ne quitte jamais votre ordinateur.</p>",
+  "it": "<p>Senza installare nulla: apri la home page, trascina un video nel taglia-video, imposta inizio e fine e salvalo come MP4. Il video non lascia mai il tuo computer.</p>",
+  "pt": "<p>Sem instalar nada: abra a página inicial, solte um vídeo no cortador, marque início e fim e salve como MP4. O vídeo nunca sai do seu computador.</p>",
+  "sr": "<p>Bez instalacije: otvori početnu stranicu, prevuci video u sekač, podesi početak i kraj i sačuvaj ga kao MP4. Video nikad ne napušta tvoj računar.</p>",
+  "ru": "<p>Без установки: откройте главную страницу, перетащите видео в обрезку, задайте начало и конец и сохраните в MP4. Видео не покидает ваш компьютер.</p>"
+ },
+ "<h2>Settings</h2>": {
+  "de": "<h2>Einstellungen</h2>",
+  "es": "<h2>Configuración</h2>",
+  "fr": "<h2>Paramètres</h2>",
+  "it": "<h2>Impostazioni</h2>",
+  "pt": "<h2>Configurações</h2>",
+  "sr": "<h2>Podešavanja</h2>",
+  "ru": "<h2>Настройки</h2>"
+ },
+ "<p>Open Settings from the tray icon on Windows, or the menu bar icon on Mac.</p>": {
+  "de": "<p>Öffne die Einstellungen über das Symbol im Infobereich (Windows) oder in der Menüleiste (Mac).</p>",
+  "es": "<p>Abre Configuración desde el icono de la bandeja (Windows) o de la barra de menús (Mac).</p>",
+  "fr": "<p>Ouvrez les Paramètres depuis l'icône de la zone de notification (Windows) ou de la barre des menus (Mac).</p>",
+  "it": "<p>Apri le Impostazioni dall'icona nell'area di notifica (Windows) o nella barra dei menu (Mac).</p>",
+  "pt": "<p>Abra as Configurações pelo ícone da bandeja (Windows) ou da barra de menus (Mac).</p>",
+  "sr": "<p>Otvori Podešavanja preko ikonice u sistemskoj traci (Windows) ili u traci menija (Mac).</p>",
+  "ru": "<p>Откройте Настройки через значок в трее (Windows) или в строке меню (Mac).</p>"
+ },
+ "<h2>Questions</h2>": {
+  "de": "<h2>Fragen</h2>",
+  "es": "<h2>Preguntas</h2>",
+  "fr": "<h2>Questions</h2>",
+  "it": "<h2>Domande</h2>",
+  "pt": "<h2>Perguntas</h2>",
+  "sr": "<h2>Pitanja</h2>",
+  "ru": "<h2>Вопросы</h2>"
+ },
+ "<h3>Is my video uploaded anywhere?</h3>": {
+  "de": "<h3>Wird mein Video irgendwo hochgeladen?</h3>",
+  "es": "<h3>¿Se sube mi vídeo a algún sitio?</h3>",
+  "fr": "<h3>Ma vidéo est-elle envoyée quelque part ?</h3>",
+  "it": "<h3>Il mio video viene caricato da qualche parte?</h3>",
+  "pt": "<h3>Meu vídeo é enviado para algum lugar?</h3>",
+  "sr": "<h3>Da li se moj video negde otprema?</h3>",
+  "ru": "<h3>Моё видео куда-то загружается?</h3>"
+ },
+ "<p>No. The app and the web cutter work on your computer only. Nothing is sent anywhere, and no account is needed.</p>": {
+  "de": "<p>Nein. Die App und der Web-Schnitt arbeiten nur auf deinem Computer. Nichts wird gesendet, und du brauchst kein Konto.</p>",
+  "es": "<p>No. La app y el cortador web funcionan solo en tu ordenador. No se envía nada y no hace falta cuenta.</p>",
+  "fr": "<p>Non. L'app et le découpeur web fonctionnent uniquement sur votre ordinateur. Rien n'est envoyé, et aucun compte n'est nécessaire.</p>",
+  "it": "<p>No. L'app e il taglia-video web funzionano solo sul tuo computer. Non viene inviato nulla e non serve un account.</p>",
+  "pt": "<p>Não. O app e o cortador web funcionam só no seu computador. Nada é enviado e não precisa de conta.</p>",
+  "sr": "<p>Ne. Aplikacija i veb sekač rade samo na tvom računaru. Ništa se ne šalje i nalog nije potreban.</p>",
+  "ru": "<p>Нет. Приложение и веб-обрезка работают только на вашем компьютере. Ничего никуда не отправляется, аккаунт не нужен.</p>"
+ },
+ "<h3>Where are my recordings saved?</h3>": {
+  "de": "<h3>Wo werden meine Aufnahmen gespeichert?</h3>",
+  "es": "<h3>¿Dónde se guardan mis grabaciones?</h3>",
+  "fr": "<h3>Où sont enregistrées mes vidéos ?</h3>",
+  "it": "<h3>Dove vengono salvate le registrazioni?</h3>",
+  "pt": "<h3>Onde minhas gravações são salvas?</h3>",
+  "sr": "<h3>Gde se čuvaju moji snimci?</h3>",
+  "ru": "<h3>Куда сохраняются записи?</h3>"
+ },
+ "<p>In your Videos folder, named with the date and time. You can pick another folder in Settings.</p>": {
+  "de": "<p>In deinem Videos-Ordner, benannt nach Datum und Uhrzeit. In den Einstellungen kannst du einen anderen Ordner wählen.</p>",
+  "es": "<p>En tu carpeta Vídeos, con la fecha y la hora en el nombre. Puedes elegir otra carpeta en Configuración.</p>",
+  "fr": "<p>Dans votre dossier Vidéos, nommées avec la date et l'heure. Vous pouvez choisir un autre dossier dans les Paramètres.</p>",
+  "it": "<p>Nella cartella Video, con data e ora nel nome. Puoi scegliere un'altra cartella nelle Impostazioni.</p>",
+  "pt": "<p>Na pasta Vídeos, com a data e a hora no nome. Você pode escolher outra pasta nas Configurações.</p>",
+  "sr": "<p>U tvom folderu Video, sa datumom i vremenom u imenu. Drugi folder možeš da izabereš u Podešavanjima.</p>",
+  "ru": "<p>В папку «Видео», с датой и временем в названии. Другую папку можно выбрать в Настройках.</p>"
+ },
+ "<h3>How do I change the hotkey?</h3>": {
+  "de": "<h3>Wie ändere ich den Hotkey?</h3>",
+  "es": "<h3>¿Cómo cambio el atajo?</h3>",
+  "fr": "<h3>Comment changer le raccourci ?</h3>",
+  "it": "<h3>Come cambio la scorciatoia?</h3>",
+  "pt": "<h3>Como mudo o atalho?</h3>",
+  "sr": "<h3>Kako da promenim prečicu?</h3>",
+  "ru": "<h3>Как сменить горячую клавишу?</h3>"
+ },
+ "<h3>Is DrawnCut free?</h3>": {
+  "de": "<h3>Ist DrawnCut kostenlos?</h3>",
+  "es": "<h3>¿DrawnCut es gratis?</h3>",
+  "fr": "<h3>DrawnCut est-il gratuit ?</h3>",
+  "it": "<h3>DrawnCut è gratis?</h3>",
+  "pt": "<h3>O DrawnCut é grátis?</h3>",
+  "sr": "<h3>Da li je DrawnCut besplatan?</h3>",
+  "ru": "<h3>DrawnCut бесплатный?</h3>"
+ },
+ "<p>Yes, the Mac and Windows app and the web cutter are free and open source.</p>": {
+  "de": "<p>Ja, die App für Mac und Windows und der Web-Schnitt sind kostenlos und Open Source.</p>",
+  "es": "<p>Sí, la app para Mac y Windows y el cortador web son gratis y de código abierto.</p>",
+  "fr": "<p>Oui, l'app pour Mac et Windows et le découpeur web sont gratuits et open source.</p>",
+  "it": "<p>Sì, l'app per Mac e Windows e il taglia-video web sono gratis e open source.</p>",
+  "pt": "<p>Sim, o app para Mac e Windows e o cortador web são grátis e de código aberto.</p>",
+  "sr": "<p>Da, aplikacija za Mac i Windows i veb sekač su besplatni i otvorenog koda.</p>",
+  "ru": "<p>Да, приложение для Mac и Windows и веб-обрезка бесплатны и с открытым кодом.</p>"
+ },
+ "<li><b>Aspect ratio</b>: <b>Free</b> lets you drag any shape; 16:9, 9:16, 1:1, 4:5 or 4:3 keep that shape.</li>": {
+  "de": "<li><b>Seitenverhältnis</b>: <b>Frei</b> erlaubt jede Form; 16:9, 9:16, 1:1, 4:5 oder 4:3 halten diese Form.</li>",
+  "es": "<li><b>Relación de aspecto</b>: <b>Libre</b> permite cualquier forma; 16:9, 9:16, 1:1, 4:5 o 4:3 mantienen esa forma.</li>",
+  "fr": "<li><b>Format d'image</b> : <b>Libre</b> permet toute forme ; 16:9, 9:16, 1:1, 4:5 ou 4:3 gardent cette forme.</li>",
+  "it": "<li><b>Proporzioni</b>: <b>Libere</b> consente qualsiasi forma; 16:9, 9:16, 1:1, 4:5 o 4:3 mantengono quella forma.</li>",
+  "pt": "<li><b>Proporção</b>: <b>Livre</b> permite qualquer forma; 16:9, 9:16, 1:1, 4:5 ou 4:3 mantêm essa forma.</li>",
+  "sr": "<li><b>Odnos stranica</b>: <b>Slobodno</b> dozvoljava bilo koji oblik; 16:9, 9:16, 1:1, 4:5 ili 4:3 drže taj oblik.</li>",
+  "ru": "<li><b>Соотношение сторон</b>: <b>Любое</b> позволяет любую форму; 16:9, 9:16, 1:1, 4:5 или 4:3 сохраняют эту форму.</li>"
+ },
+ "<li><b>3-2-1 countdown</b> before recording starts, <b>Record sound</b> from your speakers, <b>Record mouse cursor</b>, off at first.</li>": {
+  "de": "<li><b>Countdown 3-2-1</b> vor der Aufnahme, <b>Ton aufnehmen</b> von deinen Lautsprechern, <b>Mauszeiger aufnehmen</b>, anfangs aus.</li>",
+  "es": "<li><b>Cuenta atrás 3-2-1</b> antes de grabar, <b>Grabar sonido</b> de tus altavoces, <b>Grabar el cursor</b>, desactivado al principio.</li>",
+  "fr": "<li><b>Compte à rebours 3-2-1</b> avant l'enregistrement, <b>Enregistrer le son</b> de vos haut-parleurs, <b>Enregistrer le curseur</b>, désactivé au départ.</li>",
+  "it": "<li><b>Conto alla rovescia 3-2-1</b> prima della registrazione, <b>Registra l'audio</b> degli altoparlanti, <b>Registra il cursore</b>, spento all'inizio.</li>",
+  "pt": "<li><b>Contagem regressiva 3-2-1</b> antes de gravar, <b>Gravar som</b> dos alto-falantes, <b>Gravar o cursor</b>, desligado no início.</li>",
+  "sr": "<li><b>Odbrojavanje 3-2-1</b> pre snimanja, <b>Snimaj zvuk</b> sa zvučnika, <b>Snimaj kursor</b>, isključeno na početku.</li>",
+  "ru": "<li><b>Обратный отсчёт 3-2-1</b> перед записью, <b>Записывать звук</b> из динамиков, <b>Записывать курсор</b>, сначала выключено.</li>"
+ },
+ "<li><b>Keep the bar after recording</b>: one press records the same area again, handy for retakes. </li>": {
+  "de": "<li><b>Leiste nach der Aufnahme behalten</b>: Ein Druck nimmt denselben Bereich erneut auf, praktisch für Wiederholungen. </li>",
+  "es": "<li><b>Mantener la barra al terminar</b>: una pulsación graba la misma zona otra vez, útil para repetir tomas. </li>",
+  "fr": "<li><b>Garder la barre après l'enregistrement</b> : un appui enregistre à nouveau la même zone, pratique pour refaire une prise. </li>",
+  "it": "<li><b>Tieni la barra dopo la registrazione</b>: un tocco registra di nuovo la stessa area, comodo per rifare una ripresa. </li>",
+  "pt": "<li><b>Manter a barra após gravar</b>: um toque grava a mesma área de novo, prático para refazer. </li>",
+  "sr": "<li><b>Zadrži traku posle snimanja</b>: jedan pritisak ponovo snima isti deo, zgodno za ponovljene snimke. </li>",
+  "ru": "<li><b>Оставлять панель после записи</b>: одно нажатие снова записывает ту же область, удобно для повторных дублей. </li>"
+ },
+ "<li><b>Save recordings to</b>, <b>Language</b>, <b>Start with Windows</b> or <b>Open at login</b> on Mac, <b>Check for updates</b>.</li>": {
+  "de": "<li><b>Aufnahmen speichern in</b>, <b>Sprache</b>, <b>Mit Windows starten</b> oder <b>Bei der Anmeldung öffnen</b> auf dem Mac, <b>Nach Updates suchen</b>.</li>",
+  "es": "<li><b>Guardar grabaciones en</b>, <b>Idioma</b>, <b>Iniciar con Windows</b> o <b>Abrir al iniciar sesión</b> en Mac, <b>Buscar actualizaciones</b>.</li>",
+  "fr": "<li><b>Enregistrer dans</b>, <b>Langue</b>, <b>Lancer avec Windows</b> ou <b>Ouvrir à la connexion</b> sur Mac, <b>Rechercher les mises à jour</b>.</li>",
+  "it": "<li><b>Salva le registrazioni in</b>, <b>Lingua</b>, <b>Avvia con Windows</b> o <b>Apri al login</b> su Mac, <b>Cerca aggiornamenti</b>.</li>",
+  "pt": "<li><b>Salvar gravações em</b>, <b>Idioma</b>, <b>Iniciar com o Windows</b> ou <b>Abrir ao iniciar sessão</b> no Mac, <b>Procurar atualizações</b>.</li>",
+  "sr": "<li><b>Čuvaj snimke u</b>, <b>Jezik</b>, <b>Pokreni sa Windows-om</b> ili <b>Otvori pri prijavi</b> na Mac-u, <b>Proveravaj ažuriranja</b>.</li>",
+  "ru": "<li><b>Сохранять записи в</b>, <b>Язык</b>, <b>Запускать вместе с Windows</b> или <b>Открывать при входе в систему</b> на Mac, <b>Проверять обновления</b>.</li>"
+ },
+ "<li><b>Keys</b> tab: change the record hotkey and the cutter's keys. </li>": {
+  "de": "<li>Reiter <b>Tasten</b>: Aufnahme-Tastenkürzel und Tasten des Schnitts ändern.</li>",
+  "es": "<li>Pestaña <b>Teclas</b>: cambia el atajo de grabación y las teclas del cortador.</li>",
+  "fr": "<li>Onglet <b>Touches</b> : changez le raccourci d'enregistrement et les touches du découpage.</li>",
+  "it": "<li>Scheda <b>Tasti</b>: cambia la scorciatoia di registrazione e i tasti del taglio.</li>",
+  "pt": "<li>Aba <b>Teclas</b>: mude o atalho de gravação e as teclas do corte.</li>",
+  "sr": "<li>Kartica <b>Tasteri</b>: promeni prečicu za snimanje i tastere za sečenje.</li>",
+  "ru": "<li>Вкладка <b>Клавиши</b>: смените клавиши записи и клавиши обрезки.</li>"
+ },
+ "<p>Open Settings, go to the <b>Keys</b> tab, press <b>Record hotkey</b> and then the keys you want.</p>": {
+  "de": "<p>Öffne die Einstellungen, geh zum Reiter <b>Tasten</b>, drücke <b>Tastenkürzel zum Aufnehmen</b> und dann die gewünschten Tasten.</p>",
+  "es": "<p>Abre Configuración, ve a la pestaña <b>Teclas</b>, pulsa <b>Atajo para grabar</b> y luego las teclas que quieras.</p>",
+  "fr": "<p>Ouvrez les Paramètres, onglet <b>Touches</b>, appuyez sur <b>Raccourci d'enregistrement</b> puis sur les touches voulues.</p>",
+  "it": "<p>Apri le Impostazioni, vai alla scheda <b>Tasti</b>, premi <b>Scorciatoia per registrare</b> e poi i tasti che vuoi.</p>",
+  "pt": "<p>Abra as Configurações, vá à aba <b>Teclas</b>, pressione <b>Atalho para gravar</b> e depois as teclas que quiser.</p>",
+  "sr": "<p>Otvori Podešavanja, idi na karticu <b>Tasteri</b>, pritisni <b>Prečica za snimanje</b> pa tastere koje želiš.</p>",
+  "ru": "<p>Откройте Настройки, вкладку <b>Клавиши</b>, нажмите <b>Клавиши записи</b>, а затем нужные клавиши.</p>"
+ },
+ "<li>Press <b>Cut</b> on the bar right after recording, or <b>Trim video…</b> in the tray or menu bar menu to open any video.</li>": {
+  "de": "<li>Drücke direkt nach der Aufnahme <b>Schneiden</b> auf der Leiste, oder <b>Video trimmen…</b> im Menü des Symbols, um ein beliebiges Video zu öffnen.</li>",
+  "es": "<li>Pulsa <b>Cortar</b> en la barra justo después de grabar, o <b>Recortar vídeo…</b> en el menú del icono para abrir cualquier vídeo.</li>",
+  "fr": "<li>Appuyez sur <b>Couper</b> dans la barre juste après l'enregistrement, ou sur <b>Rogner la vidéo…</b> dans le menu de l'icône pour ouvrir n'importe quelle vidéo.</li>",
+  "it": "<li>Premi <b>Taglia</b> sulla barra subito dopo la registrazione, o <b>Taglia video…</b> nel menu dell'icona per aprire qualsiasi video.</li>",
+  "pt": "<li>Pressione <b>Cortar</b> na barra logo depois de gravar, ou <b>Aparar vídeo…</b> no menu do ícone para abrir qualquer vídeo.</li>",
+  "sr": "<li>Pritisni <b>Iseci</b> na traci odmah posle snimanja, ili <b>Skrati video…</b> u meniju ikonice da otvoriš bilo koji video.</li>",
+  "ru": "<li>Нажмите <b>Обрезать</b> на панели сразу после записи или <b>Обрезать видео…</b> в меню значка, чтобы открыть любое видео.</li>"
+ },
+ "<li>Press <b>Save cut</b>. The cut is saved next to the original as “… cut.mp4”. Your original stays untouched.</li>": {
+  "de": "<li>Drücke <b>Schnitt speichern</b>. Der Schnitt wird neben dem Original als „… cut.mp4“ gespeichert. Dein Original bleibt unverändert.</li>",
+  "es": "<li>Pulsa <b>Guardar corte</b>. El corte se guarda junto al original como «… cut.mp4». Tu original queda intacto.</li>",
+  "fr": "<li>Appuyez sur <b>Enregistrer la coupe</b>. La coupe est enregistrée à côté de l'original sous « … cut.mp4 ». Votre original reste intact.</li>",
+  "it": "<li>Premi <b>Salva taglio</b>. Il taglio viene salvato accanto all'originale come «… cut.mp4». L'originale resta intatto.</li>",
+  "pt": "<li>Pressione <b>Salvar corte</b>. O corte é salvo ao lado do original como “… cut.mp4”. Seu original fica intacto.</li>",
+  "sr": "<li>Pritisni <b>Sačuvaj isečak</b>. Isečak se čuva pored originala kao „… cut.mp4“. Original ostaje netaknut.</li>",
+  "ru": "<li>Нажмите <b>Сохранить фрагмент</b>. Фрагмент сохраняется рядом с оригиналом как «… cut.mp4». Оригинал не меняется.</li>"
+ },
+ "<li>Recording starts at once. Press the hotkey again, or the stop button on the small bar, to finish. The video goes to your Videos folder.</li>": {
+  "de": "<li>Die Aufnahme beginnt sofort. Drücke das Tastenkürzel erneut oder den Stopp-Knopf auf der kleinen Leiste, um zu beenden. Das Video landet in deinem Videos-Ordner.</li>",
+  "es": "<li>La grabación empieza al instante. Pulsa el atajo otra vez, o el botón de parar en la barra pequeña, para terminar. El vídeo va a tu carpeta Vídeos.</li>",
+  "fr": "<li>L'enregistrement démarre aussitôt. Appuyez à nouveau sur le raccourci, ou sur le bouton d'arrêt de la petite barre, pour finir. La vidéo va dans votre dossier Vidéos.</li>",
+  "it": "<li>La registrazione parte subito. Premi di nuovo la scorciatoia, o il pulsante di stop sulla piccola barra, per finire. Il video va nella cartella Video.</li>",
+  "pt": "<li>A gravação começa na hora. Pressione o atalho de novo, ou o botão de parar na barrinha, para terminar. O vídeo vai para a pasta Vídeos.</li>",
+  "sr": "<li>Snimanje počinje odmah. Ponovo pritisni prečicu, ili dugme za zaustavljanje na maloj traci, da završiš. Video ide u tvoj folder Video.</li>",
+  "ru": "<li>Запись начинается сразу. Чтобы закончить, нажмите клавишу ещё раз или кнопку остановки на маленькой панели. Видео сохраняется в папку «Видео».</li>"
  }
 }

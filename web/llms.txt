@@ -5,6 +5,7 @@
 ## Pages
 
 - [Video cutter in the browser](https://drawncut.com/): drop a video, set start and end to the exact frame, save it as MP4. The video stays on your computer.
-- [Download for Mac and Windows](https://drawncut.com/download): the desktop app records an area of the screen or a window at 60 fps with audio, then trims it to the exact frame and saves an MP4 ready to share.
+- [How to use](https://drawncut.com/help): install, record, cut, settings and common questions.
+- [Download for Mac and Windows](https://drawncut.com/download): the desktop app records an area of the screen or a window at 60 fps with audio, then you trim the result to share as MP4.
 
 Languages: English, Deutsch, Español, Français, Italiano, Português, Srpski, Русский (/de/, /es/, /fr/, /it/, /pt/, /sr/, /ru/).
