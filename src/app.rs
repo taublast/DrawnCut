@@ -734,6 +734,8 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                     )),
                 SkiaLabel::new("00:00")
                     .font_size(15)
+                    // Open Sans centers its line box 0.5 pt below the middle of digits and capitals.
+                    .translation_y(-0.5)
                     .text_color(TEXT)
                     .fill_x()
                     .vertical_options(LayoutOptions::Center)
@@ -758,6 +760,8 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
             bar_row(&[Mode::Countdown]).children((
                 SkiaLabel::new("")
                     .font_size(15)
+                    // Open Sans centers its line box 0.5 pt below the middle of digits and capitals.
+                    .translation_y(-0.5)
                     .text_color(TEXT)
                     .fill_x()
                     .vertical_options(LayoutOptions::Center)
@@ -768,6 +772,8 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
             bar_row(&[Mode::Saving]).children(
                 SkiaLabel::new(tr("Saving…"))
                     .font_size(15)
+                    // Open Sans centers its line box 0.5 pt below the middle of digits and capitals.
+                    .translation_y(-0.5)
                     .text_color(MUTED)
                     .vertical_options(LayoutOptions::Center),
             ),
@@ -787,6 +793,8 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                 .observe(|me, app: &App| me.set_is_visible(app.area_kept)),
                 SkiaLabel::new("")
                     .font_size(15)
+                    // Open Sans centers its line box 0.5 pt below the middle of digits and capitals.
+                    .translation_y(-0.5)
                     .text_color(TEXT)
                     .fill_x()
                     .vertical_options(LayoutOptions::Center)
