@@ -947,7 +947,9 @@ fn menu_line(text: &str, shortcut: &str, checked: Option<bool>, line: usize, lev
                 SkiaLabel::new(text).font_size(14).text_color(Color::new(TEXT)).max_lines(1).margin((0, 0, 56, 0)).vertical_options(LayoutOptions::Center).accessibility_role(Aria::PRESENTATION).into(),
                 SkiaLabel::new(right)
                     .font_size(if opens { 16 } else { 13 })
-                    // Symbols Open Sans lacks (←, ⌘): the system's fonts have them.
+                    // Symbols Open Sans lacks: the arrows from the app's own Arrows font (the
+                    // browser has no system fonts), the rest (⌘) from the system's fonts.
+                    .font_family_fallback("Arrows")
                     .system_font_fallback(true)
                     .text_color(Color::new(MUTED))
                     .horizontal_options(LayoutOptions::End)

@@ -610,8 +610,10 @@ fn build(app: &mut App) -> Build<SkiaLayout> {
         .consume_gestures(|_me, app: &mut App, cx, g| crate::menu::note_pointer(app, g) || crate::menu::note_press(app, cx, g))
         .children((
         Build::new(Mailbox).assign(&mut app.mailbox),
-        SkiaLayer::new().fill().assign(&mut app.faces).children(faces(app)),
+        // Under the faces: it draws nothing, so it must never be the control under the mouse
+        // (the tooltips and the hover of the buttons above it).
         Build::new(Placer).fill().assign(&mut app.placer),
+        SkiaLayer::new().fill().assign(&mut app.faces).children(faces(app)),
     ))
 }
 
@@ -916,6 +918,7 @@ fn text_button_in(text: &'static str, color: Color, label: &'static str, run: im
         .vertical_options(LayoutOptions::Center)
         .accessibility_role(Aria::BUTTON)
         .accessibility_label(label)
+        .tooltip(label)
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { CHIP_HOVER } else { CHIP }))
         .on_tapped(move |_me, app: &mut App, _cx| run(app))
         .children(SkiaLabel::new(text).font_size(13).text_color(color))
@@ -1640,6 +1643,13 @@ fn make_ui(app: App, font: Option<&[u8]>) -> Ui<App> {
     // Arrows for the key hints: Open Sans has none, and the browser has no system fonts.
     // A subset of Noto Sans Math (SIL Open Font License).
     let ui = ui.font_fallback("Arrows", "assets/Arrows.ttf");
+    // Tooltips in the brand yellow with dark text, no border (as the DrawnUI 3D gallery).
+    let ui = ui.tooltip_style(TooltipStyle {
+        background_color: YELLOW,
+        border_color: Color::TRANSPARENT,
+        text_color: Color::from_rgb(40, 28, 6),
+        ..TooltipStyle::default()
+    });
     match font {
         Some(bytes) => ui.font_bytes("Default", bytes),
         None => ui.font("Default", "assets/OpenSans-Regular.ttf"),
