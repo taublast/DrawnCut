@@ -1,21 +1,21 @@
 {
- "Trim video online, without uploading | DrawnCut": {
-  "de": "Video online schneiden, ohne Upload | DrawnCut",
-  "es": "Recortar vídeo online, sin subirlo | DrawnCut",
-  "fr": "Couper une vidéo en ligne, sans l'envoyer | DrawnCut",
-  "it": "Tagliare video online, senza caricarli | DrawnCut",
-  "pt": "Cortar vídeo online, sem enviar | DrawnCut",
-  "sr": "Sečenje videa onlajn, bez otpremanja | DrawnCut",
-  "ru": "Обрезать видео онлайн без загрузки | DrawnCut"
+ "Free Screen Recorder for Mac and Windows | DrawnCut": {
+  "de": "Kostenloser Bildschirmrekorder für Mac und Windows | DrawnCut",
+  "es": "Grabador de pantalla gratis para Mac y Windows | DrawnCut",
+  "fr": "Enregistreur d'écran gratuit pour Mac et Windows | DrawnCut",
+  "it": "Registratore dello schermo gratis per Mac e Windows | DrawnCut",
+  "pt": "Gravador de tela grátis para Mac e Windows | DrawnCut",
+  "sr": "Besplatno snimanje ekrana za Mac i Windows | DrawnCut",
+  "ru": "Бесплатная запись экрана для Mac и Windows | DrawnCut"
  },
- "Trim a video in your browser to the exact frame. Nothing is uploaded: your video stays on your computer.": {
-  "de": "Schneide ein Video im Browser aufs Bild genau. Nichts wird hochgeladen: Dein Video bleibt auf deinem Computer.",
-  "es": "Recorta un vídeo en el navegador al fotograma exacto. No se sube nada: tu vídeo se queda en tu ordenador.",
-  "fr": "Coupez une vidéo dans le navigateur à l'image près. Rien n'est envoyé : votre vidéo reste sur votre ordinateur.",
-  "it": "Taglia un video nel browser al fotogramma esatto. Nessun caricamento: il video resta sul tuo computer.",
-  "pt": "Corte um vídeo no navegador no quadro exato. Nada é enviado: seu vídeo fica no seu computador.",
-  "sr": "Isecite video u pregledaču tačno na kadar. Ništa se ne otprema: video ostaje na vašem računaru.",
-  "ru": "Обрежьте видео в браузере точно по кадрам. Ничего не загружается: видео остаётся на вашем компьютере."
+ "Record any area of your screen at 60 fps with sound, then cut it to the exact frame. Free for Mac and Windows, plus a free video cutter right in your browser.": {
+  "de": "Nimm einen beliebigen Bereich deines Bildschirms mit 60 fps und Ton auf und schneide ihn dann bildgenau. Kostenlos für Mac und Windows, dazu ein kostenloser Videoschnitt direkt im Browser.",
+  "es": "Graba cualquier zona de tu pantalla a 60 fps con sonido y córtala con precisión de fotograma. Gratis para Mac y Windows, y además un cortador de vídeo gratis en tu navegador.",
+  "fr": "Enregistrez n'importe quelle zone de votre écran à 60 fps avec le son, puis coupez-la à l'image près. Gratuit pour Mac et Windows, avec en plus un découpeur vidéo gratuit dans votre navigateur.",
+  "it": "Registra qualsiasi area dello schermo a 60 fps con l'audio, poi tagliala al fotogramma esatto. Gratis per Mac e Windows, più un taglia-video gratis nel browser.",
+  "pt": "Grave qualquer área da sua tela a 60 fps com som e corte no quadro exato. Grátis para Mac e Windows, e ainda um cortador de vídeo grátis no navegador.",
+  "sr": "Snimaj bilo koji deo ekrana u 60 fps sa zvukom, pa ga iseci tačno do frejma. Besplatno za Mac i Windows, a tu je i besplatno sečenje videa u pregledaču.",
+  "ru": "Записывайте любую область экрана с 60 fps и звуком, затем обрезайте с точностью до кадра. Бесплатно для Mac и Windows, а ещё бесплатная обрезка видео прямо в браузере."
  },
  "Download DrawnCut for Mac and Windows": {
   "de": "DrawnCut für Mac und Windows herunterladen",
