@@ -1,6 +1,6 @@
 [package]
 name = "drawncut"
-version = "0.1.6"
+version = "0.1.7"
 edition = "2024"
 description = "Records a part of the screen at 60 fps with sound, as a smooth MP4 ready to share."
 license = "MIT"
