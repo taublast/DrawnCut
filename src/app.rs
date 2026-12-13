@@ -21,6 +21,11 @@ pub(crate) const TEXT: Color = Color::from_rgb(236, 238, 242);
 pub(crate) const MUTED: Color = Color::from_rgb(154, 161, 173);
 const RED: Color = Color::from_rgb(229, 72, 77);
 const RED_HOVER: Color = Color::from_rgb(240, 102, 106);
+const ORANGE: Color = Color::from_rgb(242, 133, 40);
+const ORANGE_HOVER: Color = Color::from_rgb(250, 156, 74);
+/// drawncut.com's brand yellow (#f5b93a).
+const YELLOW: Color = Color::from_rgb(245, 185, 58);
+const YELLOW_HOVER: Color = Color::from_rgb(250, 202, 98);
 const CHIP: Color = Color::from_argb(20, 255, 255, 255);
 const CHIP_HOVER: Color = Color::from_argb(46, 255, 255, 255);
 const ROW: Color = Color::from_argb(0, 255, 255, 255);
@@ -733,17 +738,21 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                     .fill_x()
                     .vertical_options(LayoutOptions::Center)
                     .observe(|me, app: &App| me.set_text(app.elapsed.clone())),
-                icon_button(
-                    SkiaShape::new()
-                        .width_request(12)
-                        .height_request(12)
-                        .corner_radius(2)
-                        .background_color(TEXT)
-                        .center(),
-                    tr("Stop and save"),
-                    |app| stop(app),
+                tinted(
+                    icon_button(
+                        SkiaShape::new()
+                            .width_request(12)
+                            .height_request(12)
+                            .corner_radius(2)
+                            .background_color(Color::WHITE)
+                            .center(),
+                        tr("Stop and save"),
+                        |app| stop(app),
+                    ),
+                    ORANGE,
+                    ORANGE_HOVER,
                 ),
-                icon_button(cross(), tr("Cancel recording"), |app| cancel(app)),
+                red_cross(tr("Cancel recording"), cancel),
             )),
             // Countdown: the seconds left, cancel.
             bar_row(&[Mode::Countdown]).children((
@@ -754,7 +763,7 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                     .vertical_options(LayoutOptions::Center)
                     .accessibility_live(Aria::LIVE_POLITE)
                     .observe(|me, app: &App| me.set_text(trf("Recording in {count}…", &[("count", &app.count.to_string())]))),
-                icon_button(cross(), tr("Cancel recording"), |app| cancel(app)),
+                red_cross(tr("Cancel recording"), cancel),
             )),
             bar_row(&[Mode::Saving]).children(
                 SkiaLabel::new(tr("Saving…"))
@@ -788,18 +797,23 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                         platform::reveal(p);
                     }
                 }),
-                text_button(tr("Cut"), tr("Cut the recording"), |app| {
-                    if let Some(p) = &app.saved {
-                        post(Event::Cut(p.clone()));
-                    }
-                }),
+                // Cut in the brand yellow of drawncut.com, dark text on it.
+                tinted(
+                    text_button_in(tr("Cut"), Color::from_rgb(26, 22, 12), tr("Cut the recording"), |app| {
+                        if let Some(p) = &app.saved {
+                            post(Event::Cut(p.clone()));
+                        }
+                    }),
+                    YELLOW,
+                    YELLOW_HOVER,
+                ),
                 text_button(tr("Share"), tr("Share the recording"), |app| {
                     if let Some(p) = &app.saved {
                         platform::share(p);
                     }
                 })
                 .observe(|me, _app: &App| me.set_is_visible(platform::can_share())),
-                close_button(),
+                red_cross(tr("Close"), dismiss),
             )),
             bar_row(&[Mode::Failed]).children((
                 SkiaLabel::new("")
@@ -833,11 +847,16 @@ fn cross() -> Build<SkiaLabel> {
     SkiaLabel::new("×").font_size(22).text_color(TEXT).center()
 }
 
-/// The Saved bar's Close: red, so it is easy to find.
-fn close_button() -> Build<SkiaShape> {
-    icon_button(SkiaLabel::new("×").font_size(22).text_color(Color::WHITE).center(), tr("Close"), dismiss)
-        .background_color(RED)
-        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { RED_HOVER } else { RED }))
+/// The bar's Close and Cancel: a white cross on red, easy to find.
+fn red_cross(label: &'static str, run: impl Fn(&mut App) + 'static) -> Build<SkiaShape> {
+    tinted(icon_button(SkiaLabel::new("×").font_size(22).text_color(Color::WHITE).center(), label, run), RED, RED_HOVER)
+}
+
+/// A bar button in its own color, lighter under the mouse.
+fn tinted(button: Build<SkiaShape>, color: Color, hover: Color) -> Build<SkiaShape> {
+    button
+        .background_color(color)
+        .on_hovered(move |me, _app: &mut App, _cx, on| me.set_background_color(if on { hover } else { color }))
 }
 
 /// A square button around an icon, lit under the mouse.
@@ -858,6 +877,11 @@ pub(crate) fn icon_button<C: Control>(icon: Build<C>, label: &'static str, run: 
 
 /// A pill with a word, lit under the mouse.
 pub(crate) fn text_button(text: &'static str, label: &'static str, run: impl Fn(&mut App) + 'static) -> Build<SkiaShape> {
+    text_button_in(text, TEXT, label, run)
+}
+
+/// A pill with a word in the given color, lit under the mouse.
+fn text_button_in(text: &'static str, color: Color, label: &'static str, run: impl Fn(&mut App) + 'static) -> Build<SkiaShape> {
     SkiaShape::new()
         .corner_radius(6)
         .background_color(CHIP)
@@ -867,7 +891,7 @@ pub(crate) fn text_button(text: &'static str, label: &'static str, run: impl Fn(
         .accessibility_label(label)
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { CHIP_HOVER } else { CHIP }))
         .on_tapped(move |_me, app: &mut App, _cx| run(app))
-        .children(SkiaLabel::new(text).font_size(13).text_color(TEXT))
+        .children(SkiaLabel::new(text).font_size(13).text_color(color))
 }
 
 /// Where the About box's Contacts link leads.
