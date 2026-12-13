@@ -568,7 +568,15 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                 .fill_x()
                 .spacing(4)
                 .margin((-6, -6, 0, 0))
-                .children((crate::menu::hamburger(app), crate::menu::titles(app))),
+                .children((
+                    crate::menu::hamburger(app),
+                    crate::menu::titles(app),
+                    SkiaLayer::new().fill_x(),
+                    // The browser only, at the menu bar's right end: the cutter fills the screen, and again back.
+                    app::icon_button(icon(FULL_SCREEN), tr("Full screen"), |_| platform::toggle_full_screen())
+                        .margin((0, 6, 0, 0))
+                        .observe(|me, _app: &App| me.set_is_visible(platform::can_full_screen())),
+                )),
             SkiaShape::new()
                 .row(1)
                 .fill()
@@ -631,14 +639,6 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                         |_| post(Event::CutKey("End")),
                     ),
                
-                    // The browser only: the cutter fills the screen, and again back.
-                    app::icon_button(
-                        SkiaSvg::from_string(FULL_SCREEN).width_request(16).height_request(16).center().tint_color(app::TEXT),
-                        tr("Full screen"),
-                        |_| platform::toggle_full_screen(),
-                    )
-                    .margin((10, 0, 0, 0))
-                    .observe(|me, _app: &App| me.set_is_visible(platform::can_full_screen())),
                 )),
             )),
             Build::new(Timeline::default()).row(3).fill_x().height_request(TIMELINE).assign(&mut app.cutter.timeline).observe(|me, app: &App| me.set_is_visible(app.cutter.cut.is_some())),
