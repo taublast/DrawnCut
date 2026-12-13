@@ -131,6 +131,7 @@
  "Undo the last change of the start or end (Ctrl+Z)": "Отменить последнее изменение начала или конца (Ctrl+Z)",
  "Version {version}": "Версия {version}",
  "Videos": "Видео",
+ "Wait until the cut is saved": "Дождитесь сохранения обрезки",
  "or": "или",
  "{folder}. Press to choose another folder": "{folder}. Нажмите, чтобы выбрать другую папку",
  "{key} is not a key combination": "{key} — не сочетание клавиш",

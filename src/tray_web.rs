@@ -15,3 +15,4 @@ pub fn hotkey() -> Option<String> {
 }
 
 pub fn set_last_area(_on: bool) {}
+pub fn set_busy(_busy: bool) {}

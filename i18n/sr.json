@@ -131,6 +131,7 @@
  "Undo the last change of the start or end (Ctrl+Z)": "Opozovi poslednju promenu početka ili kraja (Ctrl+Z)",
  "Version {version}": "Verzija {version}",
  "Videos": "Video zapisi",
+ "Wait until the cut is saved": "Sačekaj da se isečak sačuva",
  "or": "ili",
  "{folder}. Press to choose another folder": "{folder}. Pritisni da izabereš drugu fasciklu",
  "{key} is not a key combination": "{key} nije kombinacija tastera",

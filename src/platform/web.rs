@@ -157,6 +157,12 @@ pub extern "C" fn trim_failed() {
     post(Event::CutError(js_text("Trim.error()")));
 }
 
+/// A video was dropped or picked while a trim is being saved: it waits.
+#[unsafe(no_mangle)]
+pub extern "C" fn trim_busy() {
+    post(Event::CutBusy);
+}
+
 /// A new picture is in texture `id`.
 #[unsafe(no_mangle)]
 pub extern "C" fn trim_frame(id: u32, width: i32, height: i32) {

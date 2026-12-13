@@ -132,9 +132,31 @@ pub fn show_texts() {
 /// Shows the newer version's download at the top of the menu, or takes it away (None).
 /// "Last area again" works only once an area was recorded.
 pub fn set_last_area(on: bool) {
+    LAST.set(on);
+    apply_enabled();
+}
+
+thread_local! {
+    static LAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static BUSY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While an area is picked or a take records or saves, the items that would open another window
+/// are off: only Record (cancel, stop), the folder and Exit act then.
+pub fn set_busy(busy: bool) {
+    if BUSY.replace(busy) != busy {
+        apply_enabled();
+    }
+}
+
+fn apply_enabled() {
+    let (last, busy) = (LAST.get(), BUSY.get());
     TRAY.with_borrow(|t| {
         if let Some(t) = t {
-            t.items[1].set_enabled(on);
+            t.items[1].set_enabled(last && !busy);
+            for i in [2, 4, 5] {
+                t.items[i].set_enabled(!busy);
+            }
         }
     });
 }

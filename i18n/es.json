@@ -131,6 +131,7 @@
  "Undo the last change of the start or end (Ctrl+Z)": "Deshacer el último cambio del inicio o el fin (Ctrl+Z)",
  "Version {version}": "Versión {version}",
  "Videos": "Vídeos",
+ "Wait until the cut is saved": "Espera a que se guarde el recorte",
  "or": "o",
  "{folder}. Press to choose another folder": "{folder}. Pulsa para elegir otra carpeta",
  "{key} is not a key combination": "{key} no es una combinación de teclas",

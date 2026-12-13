@@ -16,6 +16,7 @@ let textureId = 0;
 let loopStart = 0;
 let loopEnd = null;
 let thumbRun = 0;
+let saving = false; // a trim being encoded: the video open stays until it is done
 
 const video = document.createElement("video");
 video.playsInline = true;
@@ -92,6 +93,11 @@ video.addEventListener("ended", () => {
 });
 
 async function open(f) {
+  if (saving) {
+    M._trim_busy();
+    wake();
+    return;
+  }
   video.pause();
   loopEnd = null;
   thumbRun++;
@@ -105,13 +111,25 @@ async function open(f) {
     if (!track) throw new Error("no video in this file");
     const fps = (await track.computePacketStats(120)).averagePacketRate;
     const duration = await input.computeDuration();
-    if (url) URL.revokeObjectURL(url);
-    url = URL.createObjectURL(f);
-    video.src = url;
-    await new Promise((ok, fail) => {
-      video.onloadeddata = ok;
-      video.onerror = () => fail(new Error("the browser cannot play this video"));
-    });
+    // The video open now stays playable until the new one is: back to it if this one fails.
+    const old = { url, at: video.currentTime };
+    const next = URL.createObjectURL(f);
+    video.src = next;
+    try {
+      await new Promise((ok, fail) => {
+        video.onloadeddata = ok;
+        video.onerror = () => fail(new Error("the browser cannot play this video"));
+      });
+    } catch (e) {
+      URL.revokeObjectURL(next);
+      if (old.url) {
+        video.src = old.url;
+        video.currentTime = old.at;
+      }
+      throw e;
+    }
+    if (old.url) URL.revokeObjectURL(old.url);
+    url = next;
     file = f;
     M._trim_opened(video.videoWidth, video.videoHeight, duration, fps);
     wake();
@@ -154,8 +172,11 @@ async function thumbnails(times, height) {
 /// The part from `start` to `end` (seconds), encoded again so it starts and ends on those frames.
 async function save(start, end) {
   error = "";
+  saving = true;
+  // The source and its name, as they are now: the result keeps them whatever opens later.
+  const src = file;
   try {
-    const input = new MB.Input({ source: new MB.BlobSource(file), formats: MB.ALL_FORMATS });
+    const input = new MB.Input({ source: new MB.BlobSource(src), formats: MB.ALL_FORMATS });
     const output = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: "in-memory" }), target: new MB.BufferTarget() });
     const conversion = await MB.Conversion.init({
       input,
@@ -178,7 +199,7 @@ async function save(start, end) {
       wake();
     };
     await conversion.execute();
-    const stem = file.name.replace(/\.[^.]+$/, "");
+    const stem = src.name.replace(/\.[^.]+$/, "");
     savedName = `${stem} trim.mp4`;
     const a = document.createElement("a");
     savedFile = new File([output.target.buffer], savedName, { type: "video/mp4" });
@@ -191,6 +212,7 @@ async function save(start, end) {
     error = e?.message || String(e);
     M._trim_saved(0);
   }
+  saving = false;
   wake();
 }
 

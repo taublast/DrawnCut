@@ -131,6 +131,7 @@
  "Undo the last change of the start or end (Ctrl+Z)": "Letzte Änderung von Anfang oder Ende rückgängig machen (Strg+Z)",
  "Version {version}": "Version {version}",
  "Videos": "Videos",
+ "Wait until the cut is saved": "Warten, bis der Schnitt gespeichert ist",
  "or": "oder",
  "{folder}. Press to choose another folder": "{folder}. Drücken, um einen anderen Ordner zu wählen",
  "{key} is not a key combination": "{key} ist keine Tastenkombination",

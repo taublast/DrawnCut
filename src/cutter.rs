@@ -35,6 +35,11 @@ pub struct Cutter {
     /// The status line's color: green when it went well, red when it failed.
     pub(crate) note_tone: Tone,
     pub(crate) saving: bool,
+    /// The marks before the change under way, and whether Undo got an entry for it.
+    before: Option<((i64, i64), bool)>,
+    /// The thread writing a cut: Exit waits for it, so a cut is never left half written.
+    #[cfg(not(target_os = "emscripten"))]
+    pub(crate) writer: Option<std::thread::JoinHandle<()>>,
     pub(crate) saved: Option<PathBuf>,
     /// The start and end before each change, newest last.
     pub(crate) undo: Vec<(i64, i64)>,
@@ -105,14 +110,22 @@ pub fn open(app: &mut App, cx: &mut Cx, path: &Path) {
         return;
     }
     let c = &mut app.cutter;
-    c.cut = None;
-    c.undo.clear();
-    c.redo.clear();
-    c.saved = None;
-    c.saving = false;
+    // A cut being written belongs to the video open now: the next one waits for it.
+    if c.saving {
+        busy(app);
+        if app.mode != Mode::Cutter {
+            app::show_cutter(app, cx);
+        }
+        return;
+    }
+    // The video open now stays, with its marks and history, until the new one opens.
     match Player::open(path, (1600, 900), || post(Event::CutFrame)) {
         Ok((player, info)) => {
+            c.undo.clear();
+            c.redo.clear();
+            c.saved = None;
             c.note.clear();
+            c.note_tone = Tone::Plain;
             #[cfg(not(target_os = "emscripten"))]
             if let Some(mut view) = cx.get_mut(c.view) {
                 view.control_mut().show(player.slot());
@@ -130,21 +143,16 @@ pub fn open(app: &mut App, cx: &mut Cx, path: &Path) {
                 start: 0,
                 end: info.duration,
             });
-            let m = platform::monitor_at_cursor();
-            let height = (THUMB * m.scale).round() as u32;
-            // As many pictures as fill the timeline's width at the video's shape.
-            let width = THUMB * info.width as f32 / info.height.max(1) as f32;
-            let count = ((SIZE.0 - 2.0 * PADDING) / width.max(8.0)).ceil().clamp(1.0, 60.0) as i64;
-            let times = (0..count).map(|i| (2 * i + 1) * info.duration / (2 * count)).collect();
-            let path = path.to_path_buf();
-            platform::thumbnails(&path.clone(), times, height, move |frames| post(Event::Thumbs(path, frames)));
+            ask_thumbs(path, info);
         }
         Err(e) => {
-            if let Some(mut view) = cx.get_mut(c.view) {
-                view.control_mut().clear();
-            }
             c.note = trf("Could not open the video: {error}", &[("error", &e)]);
             c.note_tone = Tone::Bad;
+            sync(app, cx);
+            if app.mode != Mode::Cutter {
+                app::show_cutter(app, cx);
+            }
+            return;
         }
     }
     if let Some(mut t) = cx.get_mut(c.timeline) {
@@ -154,6 +162,34 @@ pub fn open(app: &mut App, cx: &mut Cx, path: &Path) {
     if app.mode != Mode::Cutter {
         app::show_cutter(app, cx);
     }
+}
+
+/// The timeline's pictures of `path`, made in the background.
+fn ask_thumbs(path: &Path, info: VideoInfo) {
+    let m = platform::monitor_at_cursor();
+    let height = (THUMB * m.scale).round() as u32;
+    // As many pictures as fill the timeline's width at the video's shape.
+    let width = THUMB * info.width as f32 / info.height.max(1) as f32;
+    let count = ((SIZE.0 - 2.0 * PADDING) / width.max(8.0)).ceil().clamp(1.0, 60.0) as i64;
+    let times = (0..count).map(|i| (2 * i + 1) * info.duration / (2 * count)).collect();
+    let path = path.to_path_buf();
+    platform::thumbnails(&path.clone(), times, height, move |frames| post(Event::Thumbs(path, frames)));
+}
+
+/// The faces were built again (a language change): the open video shows in the new ones.
+pub fn rebuilt(app: &mut App, cx: &mut Cx) {
+    let c = &app.cutter;
+    let Some(cut) = &c.cut else { return };
+    #[cfg(not(target_os = "emscripten"))]
+    if let Some(mut view) = cx.get_mut(c.view) {
+        view.control_mut().show(cut.player.slot());
+    }
+    #[cfg(target_os = "emscripten")]
+    if let Some(mut view) = cx.get_mut(c.view) {
+        view.control_mut().shown = true;
+    }
+    ask_thumbs(&cut.path.clone(), cut.info);
+    sync(app, cx);
 }
 
 /// The player has a new picture, or stopped.
@@ -221,6 +257,7 @@ pub fn saved(app: &mut App, result: Result<PathBuf, String>) {
 
 /// Closes the cutter; a cut being saved still finishes.
 pub fn close(app: &mut App, cx: &mut Cx) {
+    app.update_asked = false;
     let c = &mut app.cutter;
     c.cut = None;
     c.undo.clear();
@@ -247,23 +284,44 @@ fn seek(app: &mut App, cx: &mut Cx, t: i64) {
     sync(app, cx);
 }
 
-fn step(app: &mut App, cx: &mut Cx, frames: i64) {
+/// `frames` frames on, or with `second` that many seconds (Shift: a second whatever the frame rate).
+fn step(app: &mut App, cx: &mut Cx, frames: i64, second: bool) {
     let Some(cut) = &app.cutter.cut else { return };
     if cut.player.playing() {
         cut.player.pause();
     }
-    let t = cut.position + frames * cut.info.frame;
+    let t = cut.position + if second { frames * SECOND } else { frames * cut.info.frame };
     seek(app, cx, t);
 }
 
-/// Keeps the start and end as they are now for Undo (once per change: a drag remembers at its press).
+/// Keeps the start and end as they are now for Undo, before a change (a drag remembers at its
+/// press); `commit` after it keeps the entry only when something moved.
 fn remember(app: &mut App) {
     let c = &mut app.cutter;
-    if let Some(cut) = &c.cut
-        && c.undo.last() != Some(&(cut.start, cut.end))
-    {
-        c.undo.push((cut.start, cut.end));
-        c.redo.clear();
+    let Some(cut) = &c.cut else { return };
+    let now = (cut.start, cut.end);
+    let pushed = c.undo.last() != Some(&now);
+    if pushed {
+        c.undo.push(now);
+    }
+    c.before = Some((now, pushed));
+}
+
+/// The change `remember` was for is done: nothing moved, nothing to undo; something moved, Redo
+/// goes and the cut saved before no longer is what the marks say.
+fn commit(app: &mut App) {
+    let c = &mut app.cutter;
+    let (Some(cut), Some((before, pushed))) = (&c.cut, c.before.take()) else { return };
+    if (cut.start, cut.end) == before {
+        if pushed {
+            c.undo.pop();
+        }
+        return;
+    }
+    c.redo.clear();
+    if c.saved.take().is_some() {
+        c.note.clear();
+        c.note_tone = Tone::Plain;
     }
 }
 
@@ -273,6 +331,10 @@ fn undo(app: &mut App, cx: &mut Cx, back: bool) {
     let (from, to) = if back { (&mut c.undo, &mut c.redo) } else { (&mut c.redo, &mut c.undo) };
     let (Some(cut), Some((start, end))) = (&mut c.cut, from.pop()) else { return };
     to.push((cut.start, cut.end));
+    if c.saved.take().is_some() {
+        c.note.clear();
+        c.note_tone = Tone::Plain;
+    }
     // Show the edge that moves back.
     let at = if start != cut.start { start } else { end - cut.info.frame };
     cut.start = start;
@@ -338,7 +400,7 @@ pub fn save(app: &mut App) {
     c.saved = None;
     c.note = trf("Saving… {percent}%", &[("percent", "0")]);
     c.note_tone = Tone::Plain;
-    let _ = std::thread::Builder::new().name("cut".into()).spawn(move || {
+    let writer = std::thread::Builder::new().name("cut".into()).spawn(move || {
         let last = Cell::new(0u32);
         let result = platform::cut_video(
             &src,
@@ -355,6 +417,26 @@ pub fn save(app: &mut App) {
         );
         post(Event::CutSaved(result));
     });
+    #[cfg(not(target_os = "emscripten"))]
+    {
+        c.writer = writer.ok();
+    }
+}
+
+/// Another video asked for while a cut is being written.
+pub fn busy(app: &mut App) {
+    app.cutter.note = tr("Wait until the cut is saved").to_string();
+    app.cutter.note_tone = Tone::Bad;
+}
+
+/// Waits for a cut being written (app exit).
+pub fn wait_for_writer(app: &mut App) {
+    #[cfg(not(target_os = "emscripten"))]
+    if let Some(writer) = app.cutter.writer.take() {
+        let _ = writer.join();
+    }
+    #[cfg(target_os = "emscripten")]
+    let _ = app;
 }
 
 /// The cutter's keys; true when one was used.
@@ -385,11 +467,10 @@ pub fn key(app: &mut App, cx: &mut Cx, e: &KeyEvent) -> bool {
 
 /// What a key does, also for the buttons that do the same; Shift steps a second.
 pub fn act(app: &mut App, cx: &mut Cx, key: &str, shift: bool) -> bool {
-    let big = if shift { 60 } else { 1 };
     match key {
         "Space" => toggle_play(app, cx),
-        "ArrowLeft" => step(app, cx, -big),
-        "ArrowRight" => step(app, cx, big),
+        "ArrowLeft" => step(app, cx, -1, shift),
+        "ArrowRight" => step(app, cx, 1, shift),
         "KeyI" => here(app, cx, true),
         "Undo" => undo(app, cx, true),
         "Redo" => undo(app, cx, false),
@@ -423,6 +504,7 @@ fn here(app: &mut App, cx: &mut Cx, start: bool) {
     } else {
         set_end(app, cx, t);
     }
+    commit(app);
 }
 
 /// The timeline shows the state.
@@ -507,6 +589,7 @@ fn size_grip() -> Build<SkiaShape> {
         .tooltip(if cfg!(target_os = "emscripten") { "" } else { tr("Drag to resize") })
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_opacity(if on { 1.0 } else { 0.6 }))
         .opacity(0.6)
+        .observe(|me, app: &App| me.set_is_visible(app.mode == Mode::Cutter && app.overlay.is_none()))
         .on_down(|_me, _app: &mut App, _cx, _g| {
             crate::platform::start_resize();
         })
@@ -532,8 +615,9 @@ fn empty_state() -> Build<SkiaShape> {
         .children(
             SkiaStack::new().spacing(14).center().children((
                 SkiaSvg::from_string(FILM).width_request(56).height_request(56).horizontal_options(LayoutOptions::Center).tint_color(ACCENT),
-                SkiaLabel::new(tr("Drop a video here")).font_size(24).text_color(app::TEXT).horizontal_options(LayoutOptions::Center),
-                SkiaLabel::new(tr("or")).font_size(14).text_color(app::MUTED).horizontal_options(LayoutOptions::Center),
+                // Dropping a file is the browser page's; the desktop window opens videos by its button.
+                SkiaLabel::new(tr("Drop a video here")).font_size(24).text_color(app::TEXT).horizontal_options(LayoutOptions::Center).is_visible(cfg!(target_os = "emscripten")),
+                SkiaLabel::new(tr("or")).font_size(14).text_color(app::MUTED).horizontal_options(LayoutOptions::Center).is_visible(cfg!(target_os = "emscripten")),
                 SkiaShape::new()
                     .corner_radius(8)
                     .background_color(app::CHOSEN)
@@ -979,7 +1063,9 @@ impl Control for Timeline {
             }
             GestureKind::Panning => {}
             GestureKind::Up => {
-                self.drag = None;
+                if self.drag.take().is_some_and(|g| g != Grip::Head) {
+                    cx.cx().postpone_before_draw(|app: &mut App, _cx| commit(app));
+                }
                 cx.invalidate(Dirty::DRAW);
                 return Handled::Yes;
             }

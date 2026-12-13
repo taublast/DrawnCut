@@ -78,7 +78,8 @@ pub enum Event {
     CloseAsked,
     About,
     Exit,
-    Finished(Result<PathBuf, String>),
+    /// A take's worker ended: its `round`, then the file or why not.
+    Finished(u32, Result<PathBuf, String>),
     /// The tray's "Trim video…": the file picker opens.
     CutVideo,
     /// The browser could not open the file it was given.
@@ -97,6 +98,9 @@ pub enum Event {
     /// The timeline's pictures of this video are ready.
     Thumbs(PathBuf, Vec<platform::Frame>),
     CutProgress(f32),
+    /// The browser was given a video while a trim is being saved.
+    #[cfg_attr(not(target_os = "emscripten"), allow(dead_code))]
+    CutBusy,
     CutSaved(Result<PathBuf, String>),
     /// GitHub's list of releases ("" when it could not be read).
     Releases(String),
@@ -123,7 +127,7 @@ pub struct App {
     /// A newer version on GitHub, None while there is none (or the checks are off).
     pub(crate) update: Option<crate::update::Update>,
     /// Help > Check for updates asked: the answer shows in the trim window.
-    update_asked: bool,
+    pub(crate) update_asked: bool,
     pub(crate) menu: crate::menu::MenuState,
     mailbox: Handle<Mailbox>,
     placer: Handle<Placer>,
@@ -162,8 +166,10 @@ pub struct App {
     area_kept: bool,
     /// Seconds left in the countdown.
     count: u32,
-    /// Bumps with every recording, so an old timer never acts on a newer one.
+    /// Bumps with every recording, so an old timer or worker never acts on a newer one.
     round: u32,
+    /// The area of the take under way, desktop pixels: it becomes Last area once the take is saved.
+    take_area: Option<RectI>,
     /// Holds the faces; a language change builds them again in it.
     pub(crate) faces: Handle<SkiaLayout>,
     /// The Language row's chip, where its menu opens.
@@ -177,9 +183,11 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
         // The current hotkey pressed while Settings waits for a new one: nothing changes.
         Event::Record if app.capturing => {
             app.capturing = false;
-            app.settings_error.clear();
+            clear_error(app);
         }
-        Event::NewArea => begin_pick(app, cx),
+        Event::NewArea => {
+            begin_pick(app, cx);
+        }
         Event::Record => match app.mode {
             Mode::Picking => cancel_pick(app, cx),
             Mode::Countdown => cancel(app),
@@ -187,13 +195,19 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
             Mode::Saving => {}
             // The bar waits for the next take: the hotkey records the kept area again, or picks one.
             Mode::Saved if app.area_kept => record_area(app, cx),
-            Mode::Saved => begin_pick(app, cx),
-            Mode::Cutter => {
-                cutter::close(app, cx);
-                app.bar_before_cutter = false;
+            Mode::Saved => {
                 begin_pick(app, cx);
             }
-            _ => begin_pick(app, cx),
+            // The picker first: the video stays open when no screenshot could be taken.
+            Mode::Cutter => {
+                if begin_pick(app, cx) {
+                    cutter::close(app, cx);
+                    app.bar_before_cutter = false;
+                }
+            }
+            _ => {
+                begin_pick(app, cx);
+            }
         },
         Event::OpenFolder => {
             let _ = std::fs::create_dir_all(&app.settings.folder);
@@ -210,6 +224,7 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
         Event::PanelLost => {}
         Event::CloseAsked => match app.mode {
             Mode::About | Mode::Settings => dismiss(app),
+            Mode::Cutter if app.overlay.is_some() => dismiss(app),
             Mode::Cutter => close_cutter(app, cx),
             Mode::Picking => cancel_pick(app, cx),
             _ => {}
@@ -246,11 +261,16 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
         Event::Exit => {
             platform::hide_area_frame();
             if let Some(recorder) = app.recorder.take() {
+                // A countdown never started the take: nothing of it is kept.
+                if app.mode == Mode::Countdown {
+                    recorder.cancel();
+                }
                 recorder.finish();
             }
+            cutter::wait_for_writer(app);
             cx.close_app();
         }
-        Event::Finished(result) => finished(app, cx, result),
+        Event::Finished(round, result) => finished(app, cx, round, result),
         Event::CutVideo if !busy(app) => cutter::choose(app),
         Event::CutVideo => {}
         Event::VideoChosen(Some(path)) | Event::Cut(path) => cutter::open(app, cx, &path),
@@ -264,19 +284,24 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
         }
         Event::Thumbs(path, frames) => cutter::thumbs(app, cx, path, frames),
         Event::CutProgress(done) => cutter::progress(app, done),
+        Event::CutBusy => cutter::busy(app),
         Event::CutSaved(result) => cutter::saved(app, result),
     }
 }
 
-fn begin_pick(app: &mut App, cx: &mut Cx) {
+/// The picker over the monitor under the mouse; false when no screenshot of it could be taken.
+fn begin_pick(app: &mut App, cx: &mut Cx) -> bool {
+    let monitor = platform::monitor_at_cursor();
+    let Some(shot) = platform::screenshot(&monitor) else { return false };
     // A new area replaces the one the bar waited on: its frame goes.
     platform::hide_area_frame();
-    let monitor = platform::monitor_at_cursor();
-    let Some(shot) = platform::screenshot(&monitor) else { return };
     if !matches!(app.mode, Mode::About | Mode::Settings) {
         app.previous = platform::foreground();
     }
+    // Nothing of a card or a key being set stays over the picker.
+    app.overlay = None;
     app.capturing = false;
+    app.capturing_key = None;
     if let Some(mut picker) = cx.get_mut(app.picker) {
         let (x, y) = platform::cursor_position();
         picker.control_mut().start(
@@ -291,6 +316,7 @@ fn begin_pick(app: &mut App, cx: &mut Cx) {
     app.size_info.clear();
     app.mode = Mode::Picking;
     show(app, cx, monitor.rect, WindowMode::Picker);
+    true
 }
 
 pub fn cancel_pick(app: &mut App, cx: &mut Cx) {
@@ -327,12 +353,7 @@ pub fn picked(app: &mut App, cx: &mut Cx, area: RectI, monitor_area: RectI) {
 fn record_area(app: &mut App, cx: &mut Cx) {
     let Some(area) = app.area else { return };
     if let Some(m) = app.monitor {
-        let desktop = Some(RectI::new(m.rect.x + area.x, m.rect.y + area.y, area.w, area.h));
-        if app.settings.last_area != desktop {
-            app.settings.last_area = desktop;
-            app.settings.save();
-            tray::set_last_area(true);
-        }
+        app.take_area = Some(RectI::new(m.rect.x + area.x, m.rect.y + area.y, area.w, area.h));
     }
     app.round += 1;
     show_bar(app, cx, area);
@@ -372,12 +393,18 @@ fn start_recorder(app: &App, armed: bool) -> Option<Recorder> {
     let (Some(monitor), Some(area)) = (app.monitor, app.area) else { return None };
     let folder = app.settings.folder.clone();
     let _ = std::fs::create_dir_all(&folder);
-    let path = folder.join(format!("{TITLE} {}.mp4", platform::file_stamp()));
+    // A file of its own for every take, also two started in the same second.
+    let stamp = platform::file_stamp();
+    let path = (1..)
+        .map(|n| folder.join(if n == 1 { format!("{TITLE} {stamp}.mp4") } else { format!("{TITLE} {stamp} {n}.mp4") }))
+        .find(|p| !p.exists())
+        .unwrap();
+    let round = app.round;
     let options = RecordOptions {
         sound: app.settings.sound,
         cursor: app.settings.cursor,
     };
-    Some(Recorder::start(&monitor, area, options, armed, path, |result| post(Event::Finished(result))))
+    Some(Recorder::start(&monitor, area, options, armed, path, move |result| post(Event::Finished(round, result))))
 }
 
 /// The bar turns to the recording clock.
@@ -462,6 +489,8 @@ fn cancel(app: &mut App) {
     }
     if app.settings.keep_area {
         app.area_kept = true;
+        // The take is gone: the bar must not offer the previous recording's Folder, Cut, Share.
+        app.saved = None;
         app.note = tr("Cancelled");
         app.mode = Mode::Saved;
         frame_color(app, FRAME_WAITING);
@@ -472,15 +501,29 @@ fn cancel(app: &mut App) {
     }
 }
 
-fn finished(app: &mut App, cx: &mut Cx, result: Result<PathBuf, String>) {
-    app.recorder = None;
-    // Cancelled from the bar: already handled. A new take may be under way (Rec right away).
-    if app.mode != Mode::Saving {
+fn finished(app: &mut App, cx: &mut Cx, round: u32, result: Result<PathBuf, String>) {
+    // An older take ending (cancelled, then a new one started at once): it owns nothing here.
+    if round != app.round {
         return;
+    }
+    app.recorder = None;
+    match (app.mode, &result) {
+        (Mode::Saving, _) => {}
+        // The worker failed before Stop (encoder, disk, permission): say so, never a frozen clock.
+        (Mode::Countdown | Mode::Recording, Err(_)) => {}
+        // Cancelled from the bar: already handled.
+        _ => return,
     }
     match result {
         // The bar always stays after a take, with Cut, until it is closed or a new take starts.
         Ok(path) => {
+            if let Some(area) = app.take_area
+                && app.settings.last_area != Some(area)
+            {
+                app.settings.last_area = Some(area);
+                app.settings.save();
+            }
+            tray::set_last_area(app.settings.last_area.is_some());
             app.saved = Some(path);
             app.note = tr("Saved!");
             app.mode = Mode::Saved;
@@ -503,9 +546,20 @@ fn finished(app: &mut App, cx: &mut Cx, result: Result<PathBuf, String>) {
 /// The bar waiting on the last area recorded, as after a take: the tray's "Last area" and the
 /// cutter closing when it was opened from the bar. Without a last area: pick one.
 fn bar_again(app: &mut App, cx: &mut Cx) {
-    let Some(r) = app.settings.last_area else { return begin_pick(app, cx) };
+    let Some(r) = app.settings.last_area else {
+        begin_pick(app, cx);
+        return;
+    };
     let m = platform::monitor_at(r.x + r.w / 2, r.y + r.h / 2);
     let area = RectI::new(r.x - m.rect.x, r.y - m.rect.y, r.w, r.h);
+    // The monitor it was on is gone or smaller now: pick a new area.
+    if area.x < 0 || area.y < 0 || area.x + area.w > m.rect.w || area.y + area.h > m.rect.h {
+        begin_pick(app, cx);
+        return;
+    }
+    app.overlay = None;
+    app.capturing = false;
+    app.capturing_key = None;
     app.monitor = Some(m);
     app.area = Some(area);
     app.note = "";
@@ -521,7 +575,17 @@ pub(crate) fn close_cutter(app: &mut App, cx: &mut Cx) {
     app.overlay = None;
     cutter::close(app, cx);
     if std::mem::take(&mut app.bar_before_cutter) {
+        // The bar as it was: its recording's Folder, Cut and Share, and Keep last selection's way.
+        let (saved, note) = (app.saved.take(), std::mem::take(&mut app.note));
         bar_again(app, cx);
+        if app.mode == Mode::Saved {
+            app.saved = saved;
+            app.note = note;
+            app.area_kept = app.settings.keep_area;
+            if !app.area_kept {
+                platform::hide_area_frame();
+            }
+        }
     } else {
         dismiss(app);
     }
@@ -530,7 +594,7 @@ pub(crate) fn close_cutter(app: &mut App, cx: &mut Cx) {
 pub(crate) fn dismiss(app: &mut App) {
     app.capturing = false;
     app.capturing_key = None;
-    app.settings_error.clear();
+    clear_error(app);
     // Over the trim window: only the card goes.
     if app.overlay.take().is_some() {
         return;
@@ -541,6 +605,15 @@ pub(crate) fn dismiss(app: &mut App) {
 }
 
 /// A take is under way: nothing else may take the window.
+/// Settings' warning line goes, except the one that still holds: the hotkey no app gave us.
+fn clear_error(app: &mut App) {
+    app.settings_error.clear();
+    #[cfg(not(target_os = "emscripten"))]
+    if tray::hotkey().is_none() {
+        app.settings_error = trf("{key} is used by another app: choose another hotkey", &[("key", &settings::shown(&app.settings.hotkey))]);
+    }
+}
+
 fn busy(app: &App) -> bool {
     matches!(app.mode, Mode::Picking | Mode::Countdown | Mode::Recording | Mode::Saving)
 }
@@ -578,7 +651,7 @@ pub(crate) fn show_panel(app: &mut App, cx: &mut Cx, mode: Mode, size: (f32, f32
             app.settings_tab = 1;
         }
         app.capturing = false;
-        app.settings_error.clear();
+        clear_error(app);
         if mode == Mode::Settings {
             app.starts_with_os = platform::starts_with_os();
         }
@@ -594,7 +667,13 @@ pub(crate) fn show_panel(app: &mut App, cx: &mut Cx, mode: Mode, size: (f32, f32
     let (w, h) = ((size.0 * m.scale).round() as i32, (size.1 * m.scale).round() as i32);
     app.monitor = Some(m);
     app.capturing = false;
-    app.settings_error.clear();
+    app.capturing_key = None;
+    clear_error(app);
+    // The bar waiting on its area gives way to the panel: its frame goes with it.
+    if app.mode == Mode::Saved {
+        platform::hide_area_frame();
+        app.area_kept = false;
+    }
     if mode == Mode::Settings {
         app.starts_with_os = platform::starts_with_os();
     }
@@ -619,7 +698,11 @@ fn build(app: &mut App) -> Build<SkiaLayout> {
         // Under the faces: it draws nothing, so it must never be the control under the mouse
         // (the tooltips and the hover of the buttons above it).
         Build::new(Placer).fill().assign(&mut app.placer),
-        SkiaLayer::new().fill().assign(&mut app.faces).children(faces(app)),
+        SkiaLayer::new()
+            .fill()
+            .assign(&mut app.faces)
+            .observe(|_me, app: &App| tray::set_busy(busy(app)))
+            .children(faces(app)),
     ))
 }
 
@@ -659,9 +742,7 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: crate::menu::Action
             app.update_asked = true;
             app.cutter.note = tr("Checking for updates…").to_string();
             app.cutter.note_tone = crate::cutter::Tone::Plain;
-            app.settings.updates = true;
-            app.settings.save();
-            crate::update::check(true);
+            crate::update::check_now();
             return;
         }
         #[cfg(not(target_os = "emscripten"))]
@@ -1118,7 +1199,8 @@ fn settings_face(app: &mut App) -> Build<SkiaLayout> {
                     .accessibility_label(tr("Record hotkey"))
                     .on_tapped(|_me, app: &mut App, _cx| {
                         app.capturing = !app.capturing;
-                        app.settings_error.clear();
+                        app.capturing_key = None;
+                        clear_error(app);
                     })
                     .is_visible(cfg!(not(target_os = "emscripten")))
                     .observe(|me, app: &App| {
@@ -1208,7 +1290,7 @@ fn cut_key_row(title: &'static str, which: CutKey) -> Build<SkiaShape> {
         .on_tapped(move |_me, app: &mut App, _cx| {
             app.capturing = false;
             app.capturing_key = if app.capturing_key == Some(which) { None } else { Some(which) };
-            app.settings_error.clear();
+            clear_error(app);
         })
         .children(
             setting_text(title, "").children(
@@ -1253,6 +1335,11 @@ impl CutKey {
 /// The key pressed for a trim window key: it takes it; a key another one had swaps with it.
 fn capture_cut_key(app: &mut App, which: CutKey, e: &KeyEvent) {
     let key = e.key;
+    let m = e.keyboard.modifiers;
+    // These keys work alone (Shift steps a second): a key held with Ctrl, Alt, Shift or Win waits.
+    if m.ctrl || m.alt || m.shift || m.meta {
+        return;
+    }
     if e.repeat || matches!(key, "ShiftLeft" | "ShiftRight" | "ControlLeft" | "ControlRight" | "AltLeft" | "AltRight" | "MetaLeft" | "MetaRight") {
         return;
     }
@@ -1476,9 +1563,13 @@ fn pick_language(app: &mut App, cx: &mut Cx, code: &'static str) {
     let faces = faces(app);
     cx.add_child(app.faces, faces);
     tray::show_texts();
-    if app.mode == Mode::Settings {
-        platform::set_title(tr("DrawnCut Settings"));
+    match app.mode {
+        Mode::Settings => platform::set_title(tr("DrawnCut Settings")),
+        Mode::Cutter => platform::set_title(tr("DrawnCut Trim")),
+        _ => {}
     }
+    // The new faces show the open video again: its picture, its timeline, its marks.
+    cutter::rebuilt(app, cx);
 }
 
 /// An on / off setting: a click anywhere on the row flips it and saves.
@@ -1488,7 +1579,7 @@ fn check_row(title: &'static str, hint: &'static str, get: fn(&App) -> bool, fli
         .accessibility_label(title)
         .accessibility_hint(hint)
         .on_tapped(move |_me, app: &mut App, _cx| {
-            app.settings_error.clear();
+            clear_error(app);
             flip(app);
             app.settings.save();
         })
@@ -1499,7 +1590,7 @@ fn check_row(title: &'static str, hint: &'static str, get: fn(&App) -> bool, fli
                 SkiaCheckbox::new()
                     .on_toggled(move |_me, app: &mut App, _cx, on| {
                         if on != get(app) {
-                            app.settings_error.clear();
+                            clear_error(app);
                             flip(app);
                             app.settings.save();
                         }
@@ -1552,6 +1643,10 @@ impl Control for Mailbox {
         for event in std::mem::take(&mut *INBOX.lock().unwrap()) {
             cx.postpone_before_draw(move |app: &mut App, cx| handle(app, cx, event));
         }
+        #[cfg(test)]
+        for event in tests::TEST_INBOX.take() {
+            cx.postpone_before_draw(move |app: &mut App, cx| handle(app, cx, event));
+        }
     }
 }
 
@@ -1569,7 +1664,7 @@ fn capture_hotkey(app: &mut App, e: &KeyEvent) {
     }
     if key == "Escape" {
         app.capturing = false;
-        app.settings_error.clear();
+        clear_error(app);
         return;
     }
     let m = e.keyboard.modifiers;
@@ -1591,7 +1686,7 @@ fn capture_hotkey(app: &mut App, e: &KeyEvent) {
             app.settings.hotkey = text;
             app.settings.save();
             app.capturing = false;
-            app.settings_error.clear();
+            clear_error(app);
         }
         Err(e) => app.settings_error = settings::shown(&e),
     }
@@ -1796,6 +1891,60 @@ mod tests {
         h.press_key("Space");
         h.settle();
         assert_eq!(h.ui.state.menu.open, None, "Space opened a menu: focused {:?}", h.ui.focused());
+    }
+
+    thread_local! {
+        /// Events a test sends to its own host (the shared inbox would let parallel tests take them).
+        pub(super) static TEST_INBOX: std::cell::RefCell<Vec<Event>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// `event` handled by the app of `h`, as if the tray, a worker or the window sent it.
+    fn send(h: &mut Headless<App>, event: Event) {
+        TEST_INBOX.with_borrow_mut(|v| v.push(event));
+        h.ui.waker().invalidate(ControlId::from(h.ui.state.mailbox), Dirty::APPLY);
+        h.frame_after(16.0);
+        h.settle();
+    }
+
+    /// A worker's end that belongs to an older take (cancelled, then a new one started at once)
+    /// leaves the take under way alone; a failure before Stop shows, never a frozen clock.
+    #[test]
+    fn a_take_ends_only_by_its_own_worker() {
+        i18n::set("en");
+        let size = (bar_width(), BAR.1);
+        let mut h = host_with(App { mode: Mode::Recording, round: 2, ..App::default() }, size, 1.0);
+        send(&mut h, Event::Finished(1, Err("cancelled".into())));
+        assert_eq!(h.ui.state.mode, Mode::Recording, "an old take's end stops nothing");
+        send(&mut h, Event::Finished(2, Err("disk full".into())));
+        // Failed, or already dismissed: settle runs its 10 s timer.
+        assert!(matches!(h.ui.state.mode, Mode::Failed | Mode::Idle), "the take's own failure ends it: {:?}", h.ui.state.mode);
+        assert!(h.ui.state.recorder.is_none());
+        assert!(h.ui.state.message.contains("disk full"), "{}", h.ui.state.message);
+    }
+
+    /// The title bar's close over a card on the trim window closes the card, never the video.
+    #[test]
+    fn the_close_button_over_a_card_closes_the_card() {
+        i18n::set("en");
+        let mut h = host(Mode::Cutter, cutter::SIZE, 1.0);
+        h.ui.state.overlay = Some(Mode::Settings);
+        send(&mut h, Event::CloseAsked);
+        assert_eq!((h.ui.state.mode, h.ui.state.overlay), (Mode::Cutter, None));
+    }
+
+    /// Settings closes by the tray's Last area: no key it was waiting for stays armed.
+    #[test]
+    fn last_area_drops_cards_and_keys_being_set() {
+        i18n::set("en");
+        let mut h = host(Mode::Cutter, cutter::SIZE, 1.0);
+        h.ui.state.overlay = Some(Mode::Settings);
+        h.ui.state.capturing = true;
+        h.ui.state.capturing_key = Some(CutKey::Play);
+        h.ui.state.settings.last_area = Some(RectI::new(10, 10, 200, 100));
+        send(&mut h, Event::LastArea);
+        let a = &h.ui.state;
+        assert_eq!((a.mode, a.overlay, a.capturing, a.capturing_key), (Mode::Saved, None, false, None));
+        assert!(a.saved.is_none());
     }
 
     fn labels(h: &mut Headless<App>) -> Vec<String> {

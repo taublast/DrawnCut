@@ -36,23 +36,32 @@ pub fn check(on: bool) {
     });
 }
 
+/// One check now, asked by the user (Help, Check for updates): answers also with the daily checks off.
+pub fn check_now() {
+    std::thread::spawn(|| post(Event::Releases(read())));
+}
+
 fn fetch() {
+    let body = read();
+    if ON.load(Ordering::Relaxed) {
+        post(Event::Releases(body));
+    }
+}
+
+fn read() -> String {
     let mut curl = std::process::Command::new("curl");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         curl.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let body = curl
+    curl
         .args(["-sfL", "--max-time", "20", "-H", "User-Agent: DrawnCut", "-H", "Accept: application/vnd.github+json", RELEASES])
         .output()
         .ok()
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
-    if ON.load(Ordering::Relaxed) {
-        post(Event::Releases(body));
-    }
+        .unwrap_or_default()
 }
 
 /// A release newer than this build: its version and its file for this build.
