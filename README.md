@@ -2,14 +2,20 @@
 
 ![DrawnCut: record your screen, cut to the exact frame](brand/banner/banner.png)
 
-Comfortably record an area of your screen at 60 fps with audio, then trim the result and share it as MP4. Free tool for Mac and Windows; a web video cutter is also available at [drawncut.com](https://drawncut.com).
+Comfortably record an area of your screen at 60 fps with audio, then trim the result and share it as MP4. Free tool for Mac and Windows.  
+A free web video cutter is also available.  
+Safe: video never leaves your device, no account needed, open-source!
+⭐ Please star if you like it!
 
-**[Download for Mac and Windows](https://drawncut.com/download)** · **[Cut a video in your browser](https://drawncut.com)**
+**[Download for Mac and Windows](https://drawncut.com/download)** · **[Trim existing video in your browser](https://drawncut.com)**
 
 ## How to use
 
+**Install**  
+**[Download latest release](https://drawncut.com/download)**
+
 **Record**
-1. Press your hotkey (you pick it in Settings).
+1. Press your hotkey (you pick it in Settings, default is Alt/Command + 4).
 2. Click a window, or drag over the part of the screen you want.
 3. Press the hotkey again to stop. Done: the video is in your Videos folder.
 
@@ -18,12 +24,15 @@ Comfortably record an area of your screen at 60 fps with audio, then trim the re
 2. Drag the two yellow handles to keep the part you want.
 3. Press **Save cut**. Your original stays untouched.
 
-That's it. No account, no watermark, no upload.
+**Options**
+
+TODO + screenshot
+explain aspect, leave on screen etc
 
 ## What you get
 
 - Smooth 60 fps video with sound, as smooth as what you see on screen
-- Cuts exact to one frame
+- Cuts result as you wish before sharing
 - Small MP4 files, ready for chat, X, YouTube or a bug report
 - Same area again with one key, for retakes
 - Countdown, mouse cursor on or off, any shape or 16:9, 9:16, 1:1
