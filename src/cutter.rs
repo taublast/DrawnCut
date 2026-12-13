@@ -680,7 +680,13 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
         .padding(PADDING)
         .row_spacing(SPACING)
         .background_color(app::SURFACE)
-        .observe(|me, app: &App| me.set_is_visible(app.mode == Mode::Cutter))
+        .observe(|me, app: &App| {
+            me.set_is_visible(app.mode == Mode::Cutter);
+            // A short window (a phone held sideways): a thinner timeline and no bottom row, so the
+            // picture keeps its room; Save cut and Share move up into the player's row.
+            let (timeline, bottom) = if app.short { (40.0, 0.0) } else { (TIMELINE, ROW) };
+            me.set_row_definitions(vec![GridLength::Auto, GridLength::STAR, GridLength::Absolute(ROW), GridLength::Absolute(timeline), GridLength::Absolute(bottom)]);
+        })
         .children((
             // The menus: titles when the window is wide, the hamburger when narrow.
             SkiaRow::new()
@@ -741,7 +747,7 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                         |_| post(Event::CutKey("Home")),
                     )
                     .margin((10, 0, 0, 0))
-                    .observe(|me, app: &App| me.set_is_visible(!narrow(app))),
+                    .observe(|me, app: &App| me.set_is_visible(!narrow(app) && !app.short)),
                     app::icon_button(
                         SkiaSvg::from_string(FRAME_BACK).width_request(16).height_request(16).center().tint_color(app::TEXT),
                         tr("Previous frame"),
@@ -766,13 +772,19 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                         tr("Go to the end of the cut (End)"),
                         |_| post(Event::CutKey("End")),
                     )
-                    .observe(|me, app: &App| me.set_is_visible(!narrow(app))),
+                    .observe(|me, app: &App| me.set_is_visible(!narrow(app) && !app.short)),
                
                 )),
+                SkiaRow::new()
+                    .spacing(8)
+                    .horizontal_options(LayoutOptions::End)
+                    .vertical_options(LayoutOptions::Center)
+                    .observe(|me, app: &App| me.set_is_visible(app.short))
+                    .children((share_button(), save_button())),
             )),
             Build::new(Timeline::default()).row(3).fill_x().height_request(TIMELINE).assign(&mut app.cutter.timeline).observe(|me, app: &App| me.set_is_visible(app.cutter.cut.is_some())),
             // Open, mark, what happens, save.
-            SkiaRow::new().row(4).fill_x().height_request(ROW).spacing(8).observe(ready).children((
+            SkiaRow::new().row(4).fill_x().height_request(ROW).spacing(8).observe(|me, app: &App| me.set_is_visible(app.cutter.cut.is_some() && !app.short)).children((
                 app::text_button(tr("Open video…"), tr("Open another video"), |app| choose(app))
                     .observe(|me, app: &App| me.set_is_visible(!narrow(app))),
                 SkiaLabel::new("")
@@ -782,7 +794,7 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                     .observe(|me, app: &App| {
                         // A narrow window shows here where the player is instead.
                         if narrow(app) {
-                            return me.set_text(position_text(app));
+                            return me.set_text(if app.cutter.note.is_empty() { position_text(app) } else { String::new() });
                         }
                         me.set_text(app.cutter.cut.as_ref().map_or(String::new(), |c| {
                             let (start, end, length) = (time_text(c.start), time_text(c.end), time_text(c.end - c.start));
@@ -825,29 +837,37 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                     }
                 })
                 .observe(|me, app: &App| me.set_is_visible(app.cutter.saved.is_some() && cfg!(not(target_os = "emscripten")))),
-                app::text_button(tr("Share"), tr("Share the cut"), |app| {
-                    if let Some(p) = &app.cutter.saved {
-                        platform::share(p);
-                    }
-                })
-                .observe(|me, app: &App| me.set_is_visible(app.cutter.saved.is_some() && platform::can_share())),
-                SkiaShape::new()
-                    .corner_radius(6)
-                    .background_color(app::CHOSEN)
-                    .padding((14, 6))
-                    .vertical_options(LayoutOptions::Center)
-                    .accessibility_role(Aria::BUTTON)
-                    .accessibility_label(tr("Save cut"))
-                    .accessibility_hint(tr("Saves the kept part as a new video next to the original"))
-                    .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { app::CHOSEN_HOVER } else { app::CHOSEN }))
-                    .on_tapped(|_me, app: &mut App, _cx| save(app))
-                    .observe(|me, app: &App| {
-                        let ready = app.cutter.cut.is_some() && !app.cutter.saving;
-                        me.set_opacity(if ready { 1.0 } else { 0.5 });
-                    })
-                    .children(SkiaLabel::new(tr("Save cut")).font_size(13).text_color(Color::WHITE)),
+                share_button(),
+                save_button(),
             )),
         ))
+}
+
+fn share_button() -> Build<SkiaShape> {
+    app::text_button(tr("Share"), tr("Share the cut"), |app| {
+        if let Some(p) = &app.cutter.saved {
+            platform::share(p);
+        }
+    })
+    .observe(|me, app: &App| me.set_is_visible(app.cutter.saved.is_some() && platform::can_share()))
+}
+
+fn save_button() -> Build<SkiaShape> {
+    SkiaShape::new()
+        .corner_radius(6)
+        .background_color(app::CHOSEN)
+        .padding((14, 6))
+        .vertical_options(LayoutOptions::Center)
+        .accessibility_role(Aria::BUTTON)
+        .accessibility_label(tr("Save cut"))
+        .accessibility_hint(tr("Saves the kept part as a new video next to the original"))
+        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { app::CHOSEN_HOVER } else { app::CHOSEN }))
+        .on_tapped(|_me, app: &mut App, _cx| save(app))
+        .observe(|me, app: &App| {
+            let ready = app.cutter.cut.is_some() && !app.cutter.saving;
+            me.set_opacity(if ready { 1.0 } else { 0.5 });
+        })
+        .children(SkiaLabel::new(tr("Save cut")).font_size(13).text_color(Color::WHITE))
 }
 
 // ---------------------------------------------------------------- the preview

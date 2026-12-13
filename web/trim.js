@@ -101,6 +101,24 @@ video.addEventListener("ended", () => {
   }
 });
 
+/// Waits until `v` shows its first picture. iPhone Safari reads only the file's header until a
+/// video plays, so it plays muted for a moment (no tap needed for that) and stops at 0.
+async function firstFrame(v) {
+  await within(new Promise((ok, fail) => {
+    v.onloadedmetadata = ok;
+    v.onerror = () => fail(new Error("the browser cannot play this video"));
+  }), "opening the video");
+  if (v.readyState < 2) {
+    const muted = v.muted;
+    v.muted = true;
+    await v.play().catch(() => {});
+    v.pause();
+    v.muted = muted;
+  }
+  v.currentTime = 0;
+  await within(new Promise((ok) => (v.readyState >= 2 && !v.seeking ? ok() : v.addEventListener("seeked", ok, { once: true }))), "showing the first frame");
+}
+
 /// `promise`, or an error naming `step` after 15 s: a stall shows as a message, never as nothing.
 const within = (promise, step) =>
   Promise.race([promise, new Promise((_, fail) => setTimeout(() => fail(new Error(`${step} took too long`)), 15000))]);
@@ -129,20 +147,7 @@ async function open(f) {
     const next = URL.createObjectURL(f);
     video.src = next;
     try {
-      // The first picture: iPhone Safari reads only the file's header until the video plays, so
-      // it plays muted for a moment (no tap needed for that) and stops on the first frame.
-      await within(new Promise((ok, fail) => {
-        video.onloadedmetadata = ok;
-        video.onerror = () => fail(new Error("the browser cannot play this video"));
-      }), "opening the video");
-      if (video.readyState < 2) {
-        video.muted = true;
-        await video.play().catch(() => {});
-        video.pause();
-        video.muted = false;
-      }
-      video.currentTime = 0;
-      await within(new Promise((ok) => (video.readyState >= 2 && !video.seeking ? ok() : video.addEventListener("seeked", ok, { once: true }))), "showing the first frame");
+      await firstFrame(video);
     } catch (e) {
       URL.revokeObjectURL(next);
       if (old.url) {
@@ -168,13 +173,25 @@ async function thumbnails(times, height) {
   const run = ++thumbRun;
   const v = document.createElement("video");
   v.muted = true;
+  v.playsInline = true;
+  // In the page, out of sight, as the player: iPhone Safari decodes nothing for a detached video.
+  v.style.cssText = video.style.cssText;
+  document.body.appendChild(v);
   v.src = url;
-  await new Promise((ok) => (v.onloadeddata = ok));
+  try {
+    await firstFrame(v);
+  } catch {
+    v.remove();
+    return;
+  }
   const width = Math.max(1, Math.round((height * v.videoWidth) / v.videoHeight));
   const canvas = new OffscreenCanvas(width, height);
   const g = canvas.getContext("2d", { willReadFrequently: true });
   for (const t of times) {
-    if (run !== thumbRun) return;
+    if (run !== thumbRun) {
+      v.remove();
+      return;
+    }
     await new Promise((ok) => {
       v.onseeked = ok;
       v.currentTime = t;
@@ -186,6 +203,7 @@ async function thumbnails(times, height) {
     M._trim_thumb(ptr, width, height);
   }
   v.removeAttribute("src");
+  v.remove();
   if (run === thumbRun) {
     M._trim_thumbs_done();
     wake();
