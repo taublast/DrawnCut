@@ -215,14 +215,14 @@
   "sr": "DrawnCut za <em>Mac i Windows</em>",
   "ru": "DrawnCut для <em>Mac и Windows</em>"
  },
- "Record part of your screen with one key, then trim the result to share as MP4.": {
-  "de": "Nimm mit einer Taste einen Teil deines Bildschirms auf und schneide das Ergebnis zum Teilen als MP4 zu.",
-  "es": "Graba parte de tu pantalla con una tecla y recorta el resultado para compartirlo en MP4.",
-  "fr": "Enregistrez une partie de votre écran d'une seule touche, puis découpez le résultat pour le partager en MP4.",
-  "it": "Registra parte dello schermo con un tasto, poi taglia il risultato da condividere in MP4.",
-  "pt": "Grave parte da tela com uma tecla e corte o resultado para compartilhar em MP4.",
-  "sr": "Snimi deo ekrana jednim tasterom, pa iseci rezultat za deljenje kao MP4.",
-  "ru": "Запишите часть экрана одной клавишей, затем обрежьте результат, чтобы поделиться им в MP4."
+ "Record part of your screen with one key, then trim it to the exact frame.": {
+  "de": "Nimm einen Teil des Bildschirms mit einer Taste auf und schneide ihn aufs Bild genau.",
+  "es": "Graba parte de tu pantalla con una tecla y recórtala al fotograma exacto.",
+  "fr": "Enregistrez une partie de l'écran d'une touche, puis coupez-la à l'image près.",
+  "it": "Registra parte dello schermo con un tasto e taglialo al fotogramma esatto.",
+  "pt": "Grave parte da tela com uma tecla e corte no quadro exato.",
+  "sr": "Snimite deo ekrana jednim tasterom i isecite ga tačno na kadar.",
+  "ru": "Записывайте часть экрана одной клавишей и обрезайте точно по кадрам."
  },
  "<b>What's new</b>": {
   "de": "<b>Neu</b>",
