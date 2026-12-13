@@ -54,13 +54,25 @@ def social(s, lang, url):
             f'<meta name="theme-color" content="#12141a" />\n<script type="application/ld+json">{data}</script>\n')
 
 def stamp(file):
-    """A short hash of a page file: its address changes with its content, so no browser keeps an old copy."""
-    return hashlib.sha256(open(os.path.join(here, file), "rb").read()).hexdigest()[:10]
+    """A short hash of a file as served: its address changes with its content, so no browser keeps an old copy."""
+    return hashlib.sha256(open(os.path.join(dist, file), "rb").read()).hexdigest()[:10]
+
+def stamp_code():
+    """The cutter's code files reach the page under stamped addresses, each file naming the next stamped:
+    the wasm in the emscripten glue, mediabunny in trim.js. Runs once before the pages are written."""
+    for path, old, new in [("DrawnCut.js", '"DrawnCut.wasm"', "DrawnCut.wasm"), ("trim.js", '"./mediabunny.min.js"', "mediabunny.min.js")]:
+        f = os.path.join(dist, path)
+        if not os.path.exists(f):
+            continue
+        t = open(f, encoding="utf-8").read()
+        t = re.sub(re.escape(old[:-1]) + r'(\?v=[0-9a-f]+)?"', old[:-1] + f'?v={stamp(new)}"', t)
+        open(f, "w", encoding="utf-8", newline="\n").write(t)
 
 def page(name, lang):
     s = open(os.path.join(here, name), encoding="utf-8").read()
-    for f in ["site.css", "downloads.js"]:
-        s = s.replace(f'"{f}"', f'"{f}?v={stamp(f)}"')
+    for f in ["site.css", "downloads.js", "DrawnCut.js", "drawnui_host.js", "./trim.js"]:
+        if os.path.exists(os.path.join(dist, f)):
+            s = s.replace(f'"{f}"', f'"{f}?v={stamp(f)}"')
     if lang != "en":
         for en, tr in texts.items():
             s = s.replace(en, tr[lang])
@@ -94,6 +106,8 @@ def page(name, lang):
     os.makedirs(os.path.dirname(out), exist_ok=True)
     open(out, "w", encoding="utf-8", newline="\n").write(s)
     return s
+
+stamp_code()
 
 for name in ["index.html", "download.html", "help.html"]:
     for lang, _ in LANGS:
