@@ -1,6 +1,6 @@
 # DrawnCut
 
-Records part of your screen at a true 60 fps with sound, into an MP4 ready to share. Made for showing smooth apps and games as smooth as they run.
+Comfortably record an area of your screen at 60 fps with audio, then trim the result and share it as MP4. Free tool for Mac and Windows; a web video cutter is also available at [drawncut.com](https://drawncut.com).
 
 ## Use
 
