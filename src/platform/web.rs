@@ -313,7 +313,9 @@ pub fn can_full_screen() -> bool {
 pub fn toggle_full_screen() {
     js("(function(){var d=document,s=d.querySelector('.stage');if(!s)return;\
         if(d.fullscreenElement||d.webkitFullscreenElement){(d.exitFullscreen||d.webkitExitFullscreen).call(d);}\
-        else if(s.classList.contains('filled')){s.classList.remove('filled');d.documentElement.classList.remove('filled');}\
+        else if(s.classList.contains('filled')){s.classList.remove('filled');d.documentElement.classList.remove('filled');\
+        var eat=function(e){e.preventDefault();e.stopPropagation();};d.addEventListener('click',eat,true);setTimeout(function(){d.removeEventListener('click',eat,true);},600);\
+        s.scrollIntoView({block:'start'});}\
         else if(d.fullscreenEnabled||d.webkitFullscreenEnabled){(s.requestFullscreen||s.webkitRequestFullscreen).call(s);}\
         else{s.classList.add('filled');d.documentElement.classList.add('filled');}})()");
 }
