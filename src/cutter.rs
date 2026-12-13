@@ -14,6 +14,8 @@ use std::sync::{Arc, Mutex};
 
 /// The cutter window's size, points.
 pub const SIZE: (f32, f32) = (960.0, 660.0);
+/// Below this canvas height (points) the empty trim window shows only its title and button.
+pub const SHORT: f32 = 420.0;
 const PADDING: f32 = 16.0;
 const SPACING: f32 = 12.0;
 const ROW: f32 = 36.0;
@@ -614,10 +616,12 @@ fn empty_state() -> Build<SkiaShape> {
         .observe(|me, app: &App| me.set_is_visible(app.cutter.cut.is_none()))
         .children(
             SkiaStack::new().spacing(14).center().children((
-                SkiaSvg::from_string(FILM).width_request(56).height_request(56).horizontal_options(LayoutOptions::Center).tint_color(ACCENT),
+                SkiaSvg::from_string(FILM).width_request(56).height_request(56).horizontal_options(LayoutOptions::Center).tint_color(ACCENT)
+                    .observe(|me, app: &App| me.set_is_visible(!app.short)),
                 // Dropping a file is the browser page's; the desktop window opens videos by its button.
                 SkiaLabel::new(tr("Drop a video here")).font_size(24).text_color(app::TEXT).horizontal_options(LayoutOptions::Center).is_visible(cfg!(target_os = "emscripten")),
-                SkiaLabel::new(tr("or")).font_size(14).text_color(app::MUTED).horizontal_options(LayoutOptions::Center).is_visible(cfg!(target_os = "emscripten")),
+                SkiaLabel::new(tr("or")).font_size(14).text_color(app::MUTED).horizontal_options(LayoutOptions::Center)
+                    .observe(|me, app: &App| me.set_is_visible(cfg!(target_os = "emscripten") && !app.short)),
                 SkiaShape::new()
                     .corner_radius(8)
                     .background_color(app::CHOSEN)
@@ -637,7 +641,9 @@ fn empty_state() -> Build<SkiaShape> {
                     .font_size(13)
                     .text_color(app::MUTED)
                     .horizontal_options(LayoutOptions::Center)
-                    .margin((0, 6, 0, 0)),
+                    .horizontal_text_alignment(TextAlignment::Center)
+                    .margin((0, 6, 0, 0))
+                    .observe(|me, app: &App| me.set_is_visible(!app.short)),
                 // Why the last video did not open: the editor's note row is hidden without a video.
                 SkiaLabel::new("")
                     .font_size(13)

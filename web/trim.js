@@ -75,15 +75,21 @@ function upload() {
   wake();
 }
 
+/// The next picture of the <video>: exactly per frame where the browser can say so (Safari 15.4+,
+/// Chrome, Firefox 132+), else every screen refresh while it plays.
+const nextFrame = video.requestVideoFrameCallback
+  ? (run) => video.requestVideoFrameCallback(run)
+  : (run) => requestAnimationFrame(() => (video.paused ? video.addEventListener("play", () => nextFrame(run), { once: true }) : run()));
+
 /// Every picture the <video> shows; past the kept part's end it starts that part again.
 function onVideoFrame() {
   if (loopEnd !== null && !video.paused && video.currentTime >= loopEnd) {
     video.currentTime = loopStart;
   }
   upload();
-  video.requestVideoFrameCallback(onVideoFrame);
+  nextFrame(onVideoFrame);
 }
-video.requestVideoFrameCallback(onVideoFrame);
+nextFrame(onVideoFrame);
 video.addEventListener("seeked", upload);
 video.addEventListener("ended", () => {
   if (loopEnd !== null) {

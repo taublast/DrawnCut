@@ -128,6 +128,8 @@ pub struct App {
     pub(crate) update: Option<crate::update::Update>,
     /// Help > Check for updates asked: the answer shows in the trim window.
     pub(crate) update_asked: bool,
+    /// The canvas is short (a phone held sideways): the empty trim window keeps only its title and button.
+    pub(crate) short: bool,
     pub(crate) menu: crate::menu::MenuState,
     mailbox: Handle<Mailbox>,
     placer: Handle<Placer>,
@@ -1749,7 +1751,10 @@ fn make_ui(app: App, font: Option<&[u8]>) -> Ui<App> {
                 crate::menu::window_unfocused(app, cx);
             }
         })
-        .on_canvas_resized(|app: &mut App, size, cx| crate::menu::set_narrow(app, cx, size.width < crate::menu::NARROW));
+        .on_canvas_resized(|app: &mut App, size, cx| {
+            app.short = size.height < cutter::SHORT;
+            crate::menu::set_narrow(app, cx, size.width < crate::menu::NARROW);
+        });
     // Arrows for the key hints: Open Sans has none, and the browser has no system fonts.
     // A subset of Noto Sans Math (SIL Open Font License).
     let ui = ui.font_fallback("Arrows", "assets/Arrows.ttf");
@@ -1945,6 +1950,22 @@ mod tests {
         let a = &h.ui.state;
         assert_eq!((a.mode, a.overlay, a.capturing, a.capturing_key), (Mode::Saved, None, false, None));
         assert!(a.saved.is_none());
+    }
+
+    /// The empty trim window keeps its "Choose a video" button on screen at every height a phone
+    /// held sideways gives it, and in a window as tall as the desktop one.
+    #[test]
+    fn choose_a_video_stays_on_screen_when_short() {
+        i18n::set("en");
+        for h_pt in [660.0, 400.0, 280.0, 200.0] {
+            let mut h = host(Mode::Cutter, (700.0, h_pt), 1.0);
+            h.ui.set_accessibility_enabled(true);
+            h.frame_after(drawnui::ACCESSIBILITY_INTERVAL_MS);
+            h.settle();
+            let node = h.ui.accessibility_nodes().iter().find(|n| n.label == "Choose a video").map(|n| n.rect);
+            let r = node.unwrap_or_else(|| panic!("no Choose a video at height {h_pt}"));
+            assert!(r.top >= 0.0 && r.bottom <= h_pt, "Choose a video off screen at height {h_pt}: {r:?}");
+        }
     }
 
     fn labels(h: &mut Headless<App>) -> Vec<String> {
