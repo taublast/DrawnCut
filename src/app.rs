@@ -205,11 +205,9 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
             app.settings.save();
         }
         Event::Folder(None) => {}
-        Event::PanelLost => {
-            if matches!(app.mode, Mode::About | Mode::Settings) {
-                dismiss(app);
-            }
-        }
+        // Settings and About stay open when another window takes the keyboard: they close only
+        // by their own buttons, Escape or the title bar.
+        Event::PanelLost => {}
         Event::CloseAsked => match app.mode {
             Mode::About | Mode::Settings => dismiss(app),
             Mode::Cutter => close_cutter(app, cx),
@@ -560,7 +558,7 @@ pub(crate) fn show_cutter(app: &mut App, cx: &mut Cx) {
         app,
         cx,
         RectI::new(m.rect.x + (m.rect.w - w) / 2, m.rect.y + (m.rect.h - h) / 2, w, h),
-        WindowMode::Window(tr("DrawnCut - Trim video")),
+        WindowMode::Window(tr("DrawnCut Trim")),
     );
 }
 
@@ -603,7 +601,7 @@ pub(crate) fn show_panel(app: &mut App, cx: &mut Cx, mode: Mode, size: (f32, f32
         app,
         cx,
         RectI::new(m.rect.x + (m.rect.w - w) / 2, m.rect.y + (m.rect.h - h) / 2, w, h),
-        WindowMode::Panel(if mode == Mode::Settings { tr("Settings") } else { tr("About DrawnCut") }),
+        WindowMode::Panel(if mode == Mode::Settings { tr("DrawnCut Settings") } else { tr("DrawnCut About") }),
     );
 }
 
@@ -1473,7 +1471,7 @@ fn pick_language(app: &mut App, cx: &mut Cx, code: &'static str) {
     cx.add_child(app.faces, faces);
     tray::show_texts();
     if app.mode == Mode::Settings {
-        platform::set_title(tr("Settings"));
+        platform::set_title(tr("DrawnCut Settings"));
     }
 }
 

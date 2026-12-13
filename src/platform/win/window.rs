@@ -282,7 +282,8 @@ fn place(hwnd: HWND, rect: RectI, mode: WindowMode) {
     let activate = mode != WindowMode::Bar;
     let flags = if activate { SWP_SHOWWINDOW } else { SWP_SHOWWINDOW | SWP_NOACTIVATE };
     unsafe {
-        let z = if matches!(mode, WindowMode::Window(_)) { HWND_NOTOPMOST } else { HWND_TOPMOST };
+        // Settings, About and the cutter are windows among the others; the picker and the bar float.
+        let z = if mode.title().is_some() { HWND_NOTOPMOST } else { HWND_TOPMOST };
         let _ = SetWindowPos(hwnd, Some(z), rect.x, rect.y, rect.w, rect.h, flags);
         if activate {
             let _ = SetForegroundWindow(hwnd);

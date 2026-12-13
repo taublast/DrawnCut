@@ -24,7 +24,6 @@ use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
 
 const LEVEL_NORMAL: isize = 0;
-const LEVEL_FLOATING: isize = 3;
 /// Over the menu bar (24) and the Dock (20).
 const LEVEL_STATUS: isize = 25;
 const LEVEL_PICKER: isize = 1000;
@@ -220,7 +219,7 @@ pub fn show_window(rect: RectI, mode: WindowMode) {
     let (level, behavior) = match mode {
         WindowMode::Picker => (LEVEL_PICKER, NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::FullScreenAuxiliary | NSWindowCollectionBehavior::IgnoresCycle),
         WindowMode::Bar => (LEVEL_STATUS, NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::FullScreenAuxiliary | NSWindowCollectionBehavior::IgnoresCycle),
-        WindowMode::Panel(_) => (LEVEL_FLOATING, NSWindowCollectionBehavior::MoveToActiveSpace | NSWindowCollectionBehavior::FullScreenAuxiliary | NSWindowCollectionBehavior::IgnoresCycle),
+        WindowMode::Panel(_) => (LEVEL_NORMAL, NSWindowCollectionBehavior::MoveToActiveSpace | NSWindowCollectionBehavior::FullScreenAuxiliary),
         WindowMode::Window(_) => (LEVEL_NORMAL, NSWindowCollectionBehavior::MoveToActiveSpace | NSWindowCollectionBehavior::FullScreenAuxiliary),
     };
     window.setLevel(level);

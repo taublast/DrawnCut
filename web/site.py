@@ -70,7 +70,7 @@ def stamp_code():
 
 def page(name, lang):
     s = open(os.path.join(here, name), encoding="utf-8").read()
-    for f in ["site.css", "downloads.js", "DrawnCut.js", "drawnui_host.js", "./trim.js"]:
+    for f in ["site.css", "downloads.js", "DrawnCut.js", "drawnui_host.js", "./trim.js", "icon-web.svg", "icon-desktop.svg", "favicon.ico"]:
         if os.path.exists(os.path.join(dist, f)):
             s = s.replace(f'"{f}"', f'"{f}?v={stamp(f)}"')
     if lang != "en":
