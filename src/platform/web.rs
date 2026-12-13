@@ -258,6 +258,7 @@ pub fn on_close_asked(_f: fn()) {}
 pub fn on_panel_lost(_f: fn()) {}
 pub fn park_window() {}
 pub fn start_resize() {}
+pub fn drag_window() {}
 pub fn set_title(_title: &str) {}
 pub fn show_window(_rect: RectI, _mode: WindowMode) {}
 pub fn open_path(_path: &Path) {}

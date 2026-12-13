@@ -27,6 +27,7 @@ const ORANGE_HOVER: Color = Color::from_rgb(250, 156, 74);
 const YELLOW: Color = Color::from_rgb(245, 185, 58);
 const YELLOW_HOVER: Color = Color::from_rgb(250, 202, 98);
 const CHIP: Color = Color::from_argb(20, 255, 255, 255);
+const MUTED_DOTS: Color = Color::from_rgb(120, 126, 140);
 const CHIP_HOVER: Color = Color::from_argb(46, 255, 255, 255);
 const ROW: Color = Color::from_argb(0, 255, 255, 255);
 const ROW_HOVER: Color = Color::from_argb(14, 255, 255, 255);
@@ -709,6 +710,7 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
         .accessibility_role(Aria::TOOLBAR)
         .accessibility_label(tr("Recording"))
         .children((
+            grip(),
             // Recording: red dot, clock, stop, cancel.
             bar_row(&[Mode::Recording]).children((
                 SkiaLayer::new()
@@ -844,11 +846,28 @@ fn bar_width() -> f32 {
     let pill = |t: &str| chars(t) * 7.2 + 20.0;
     let note = chars(tr("Saved!")).max(chars(tr("Cancelled"))) * 8.3;
     // Padding, the two square buttons and the spacing between six items.
-    (134.0 + note + pill(tr("New")) + pill(tr("Cut")) + pill(show_in_folder()) + pill(tr("Share"))).max(BAR.0)
+    (134.0 + GRIP + note + pill(tr("New")) + pill(tr("Cut")) + pill(show_in_folder()) + pill(tr("Share"))).max(BAR.0)
 }
 
 fn bar_row(modes: &'static [Mode]) -> Build<SkiaLayout> {
-    SkiaRow::new().fill().spacing(8).padding((14, 0, 6, 0)).observe(shown_in(modes))
+    SkiaRow::new().fill().spacing(8).padding((14 + GRIP as i32, 0, 6, 0)).observe(shown_in(modes))
+}
+
+/// Width of the grip at the bar's left end.
+const GRIP: f32 = 14.0;
+
+/// Six dots at the bar's left end: press and drag to move the bar where you like.
+fn grip() -> Build<SkiaLayout> {
+    let dot = || SkiaShape::new().shape_type(ShapeType::Circle).width_request(3).height_request(3).background_color(MUTED_DOTS);
+    let pair = move || SkiaRow::new().spacing(3).children((dot(), dot()));
+    SkiaLayer::new()
+        .width_request(GRIP + 8.0)
+        .vertical_options(LayoutOptions::Fill)
+        .background_color(Color::TRANSPARENT)
+        .tooltip(tr("Drag to move the bar"))
+        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { CHIP } else { Color::TRANSPARENT }))
+        .on_down(|_me, _app: &mut App, _cx, _at| platform::drag_window())
+        .children(SkiaStack::new().spacing(3).margin((6, 0, 0, 0)).vertical_options(LayoutOptions::Center).children((pair(), pair(), pair())))
 }
 
 fn cross() -> Build<SkiaLabel> {

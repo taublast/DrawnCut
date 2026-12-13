@@ -346,3 +346,14 @@ pub(super) fn bar_gives_keys_back() {
 fn rect(x: f64, y: f64, w: f64, h: f64) -> CGRect {
     CGRect::new(CGPoint::new(x, y), CGSize::new(w, h))
 }
+
+/// Moves the window with the mouse from a press on its own drag area (the bar's grip), the way
+/// a title bar does.
+pub fn drag_window() {
+    MAIN.with_borrow(|window| {
+        let Some(window) = window else { return };
+        if let Some(event) = NSApplication::sharedApplication(mtm()).currentEvent() {
+            window.performWindowDragWithEvent(&event);
+        }
+    });
+}

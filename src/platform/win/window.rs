@@ -322,3 +322,21 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
         }
     }
 }
+
+/// Moves the window with the mouse from a press on its own drag area (the bar's grip), the way
+/// a title bar does; the bar then stays where it was dropped.
+pub fn drag_window() {
+    let Some(hwnd) = main_window() else { return };
+    unsafe {
+        let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+        // Returns once the button is released.
+        SendMessageW(hwnd, WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(LPARAM(0)));
+        let mut r = RECT::default();
+        if GetWindowRect(hwnd, &mut r).is_ok() {
+            let mut placed = PLACED.lock().unwrap();
+            if placed.is_some() {
+                *placed = Some(RectI::new(r.left, r.top, r.right - r.left, r.bottom - r.top));
+            }
+        }
+    }
+}

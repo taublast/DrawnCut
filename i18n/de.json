@@ -133,5 +133,6 @@
  "Need an app?": "Brauchst du eine App?",
  "Hire me to build cross-platform apps for desktop, mobile and web.": "Engagiere mich für plattformübergreifende Apps für Desktop, Mobilgeräte und Web.",
  "Contacts": "Kontakt",
- "{key} starts a recording, {key} again stops it. Settings in the menu bar icon's menu.": "{key} startet eine Aufnahme, noch einmal {key} beendet sie. Einstellungen im Menü des Symbols in der Menüleiste."
+ "{key} starts a recording, {key} again stops it. Settings in the menu bar icon's menu.": "{key} startet eine Aufnahme, noch einmal {key} beendet sie. Einstellungen im Menü des Symbols in der Menüleiste.",
+ "Drag to move the bar": "Ziehen, um die Leiste zu verschieben"
 }

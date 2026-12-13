@@ -20,7 +20,7 @@ pub use system::{can_share, move_old_name, pick_file, pick_folder, set_starts_wi
 pub use video::{Frame, Player, VideoInfo, cut_video, thumbnails};
 #[allow(unused_imports)]
 pub use window::start_resize;
-pub use window::{after_frame, install_create_hook, on_close_asked, on_panel_lost, park_window, set_title, show_window};
+pub use window::{after_frame, drag_window, install_create_hook, on_close_asked, on_panel_lost, park_window, set_title, show_window};
 
 use super::{Monitor, Shot};
 use crate::selection::RectI;
