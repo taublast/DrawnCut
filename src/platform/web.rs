@@ -303,14 +303,17 @@ pub fn file_stamp() -> String {
     String::new()
 }
 
-/// The browser lets the page fill the screen (iPhone Safari does not).
+/// Every browser: where the page cannot go full screen (iPhone Safari) the stage fills the page.
 pub fn can_full_screen() -> bool {
-    js_text("(document.fullscreenEnabled || document.webkitFullscreenEnabled) ? '1' : ''") == "1"
+    true
 }
 
-/// The cutter's stage fills the screen, or leaves it again (Esc leaves too).
+/// The cutter's stage fills the screen, or leaves it again (Esc leaves too). Without the
+/// Fullscreen API (iPhone Safari) it fills the visible page instead.
 pub fn toggle_full_screen() {
-    js("(function(){var d=document,s=d.querySelector('.stage');\
+    js("(function(){var d=document,s=d.querySelector('.stage');if(!s)return;\
         if(d.fullscreenElement||d.webkitFullscreenElement){(d.exitFullscreen||d.webkitExitFullscreen).call(d);}\
-        else if(s){(s.requestFullscreen||s.webkitRequestFullscreen).call(s);}})()");
+        else if(s.classList.contains('filled')){s.classList.remove('filled');d.documentElement.classList.remove('filled');}\
+        else if(d.fullscreenEnabled||d.webkitFullscreenEnabled){(s.requestFullscreen||s.webkitRequestFullscreen).call(s);}\
+        else{s.classList.add('filled');d.documentElement.classList.add('filled');}})()");
 }

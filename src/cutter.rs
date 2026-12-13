@@ -726,8 +726,7 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                     }),
                 SkiaRow::new().spacing(6).center().children((
                     // Undo, redo; then the kept part's start and end here; then playback.
-                    // A narrow window (a phone) keeps the marks and the player; Undo, Redo, Home and End
-                    // stay in its menu.
+                    // A narrow window (a phone) keeps the marks and the player; Undo and Redo stay in its menu.
                     app::icon_button(icon(UNDO), undo_hint(), |_| post(Event::CutKey("Undo")))
                         .observe(|me, app: &App| {
                             me.set_is_visible(!narrow(app));
@@ -746,8 +745,7 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                         tr("Go to the start of the cut (Home)"),
                         |_| post(Event::CutKey("Home")),
                     )
-                    .margin((10, 0, 0, 0))
-                    .observe(|me, app: &App| me.set_is_visible(!narrow(app) && !app.short)),
+                    .observe(|me, app: &App| me.set_margin(if narrow(app) { (0.0, 0.0, 0.0, 0.0) } else { (10.0, 0.0, 0.0, 0.0) })),
                     app::icon_button(
                         SkiaSvg::from_string(FRAME_BACK).width_request(16).height_request(16).center().tint_color(app::TEXT),
                         tr("Previous frame"),
@@ -771,8 +769,7 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                         SkiaSvg::from_string(STEP_ON).width_request(16).height_request(16).center().tint_color(app::TEXT),
                         tr("Go to the end of the cut (End)"),
                         |_| post(Event::CutKey("End")),
-                    )
-                    .observe(|me, app: &App| me.set_is_visible(!narrow(app) && !app.short)),
+                    ),
                
                 )),
                 SkiaRow::new()

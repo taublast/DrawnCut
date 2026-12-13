@@ -91,3 +91,6 @@ main:has(.desk) + .share { background:#0c0d11; box-shadow:0 0 0 100vmax #0c0d11;
 #desktop { margin-top:24px; padding-top:40px; }
 .stage:fullscreen { height:100vh; max-height:none; min-height:0; margin:0; border:0; border-radius:0; }
 .stage:-webkit-full-screen { height:100vh; width:100vw; margin:0; border:0; border-radius:0; }
+/* No Fullscreen API (iPhone Safari): the stage fills the visible page. */
+.stage.filled { position:fixed; inset:0; z-index:1000; width:auto; height:100vh; height:100dvh; max-height:none; min-height:0; margin:0; border:0; border-radius:0; }
+html.filled, html.filled body { overflow:hidden; }
