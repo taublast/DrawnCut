@@ -1826,6 +1826,20 @@ mod tests {
         i18n::set("en");
     }
 
+    /// Settings as the README shows it (English, no hover, a neutral folder) into
+    /// DRAWNCUT_TEST_PNG: `cargo test readme_picture -- --ignored`.
+    #[test]
+    #[ignore]
+    fn readme_picture() {
+        let dir = std::env::var("DRAWNCUT_TEST_PNG").unwrap_or_else(|_| ".".into());
+        i18n::set("en");
+        let mut app = App { mode: Mode::Settings, ..App::default() };
+        app.settings.folder = PathBuf::from(r"C:\Users\You\Videos");
+        let mut h = host_with(app, SETTINGS_PANEL, 1.25);
+        h.settle();
+        h.save_png(&format!("{dir}/settings.png"));
+    }
+
     /// Opens DRAWNCUT_TEST_IN in the cutter, moves through it with the keys, sets the kept
     /// part, and draws the window in English, German and Russian into DRAWNCUT_TEST_PNG.
     /// Real decoder: `cargo test cutter_pictures -- --ignored`.

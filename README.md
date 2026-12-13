@@ -26,8 +26,20 @@ Safe: video never leaves your device, no account needed, open-source!
 
 **Options**
 
-TODO + screenshot
-explain aspect, leave on screen etc
+Open **Settings** from the tray icon (Windows) or the menu bar icon (Mac).
+
+<img src="brand/settings.png" width="420" alt="DrawnCut Settings">
+
+- **Aspect ratio**: Free lets you drag any shape. 16:9, 9:16, 1:1, 4:5 or 4:3 keep the area in that shape, ready for YouTube, Shorts, Reels or a post.
+- **3-2-1 countdown**: a short countdown before recording starts, so you can get ready.
+- **Record sound**: includes what your speakers play.
+- **Record mouse cursor**: draws the mouse pointer into the video. Off by default.
+- **Save recordings to**: the folder for your videos (your Videos folder at first).
+- **Keep the bar after recording**: the small bar stays on screen after you stop, so one press records the same area again. Handy for retakes.
+- **Language**: follows your system until you pick one.
+- **Start with Windows** / **Open at login**: DrawnCut waits in the tray or menu bar from the moment you sign in.
+- **Check for updates**: once a day, tells you when a new version is out.
+- **Keys** tab: change the record hotkey and the cutter's keys.
 
 ## What you get
 
