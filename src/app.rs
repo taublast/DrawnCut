@@ -20,6 +20,7 @@ pub(crate) const SURFACE: Color = Color::from_rgb(28, 31, 38);
 pub(crate) const TEXT: Color = Color::from_rgb(236, 238, 242);
 pub(crate) const MUTED: Color = Color::from_rgb(154, 161, 173);
 const RED: Color = Color::from_rgb(229, 72, 77);
+const RED_HOVER: Color = Color::from_rgb(240, 102, 106);
 const CHIP: Color = Color::from_argb(20, 255, 255, 255);
 const CHIP_HOVER: Color = Color::from_argb(46, 255, 255, 255);
 const ROW: Color = Color::from_argb(0, 255, 255, 255);
@@ -472,7 +473,7 @@ fn finished(app: &mut App, cx: &mut Cx, result: Result<PathBuf, String>) {
         // The bar always stays after a take, with Cut, until it is closed or a new take starts.
         Ok(path) => {
             app.saved = Some(path);
-            app.note = tr("Saved");
+            app.note = tr("Saved!");
             app.mode = Mode::Saved;
             return;
         }
@@ -781,20 +782,15 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                     .fill_x()
                     .vertical_options(LayoutOptions::Center)
                     .observe(|me, app: &App| me.set_text(app.note)),
-                text_button(tr("New area"), tr("Pick another area for the next recording"), |_| post(Event::NewArea)),
-                text_button(tr("Play"), tr("Play the recording"), |app| {
+                text_button(tr("New"), tr("Pick another area for the next recording"), |_| post(Event::NewArea)),
+                text_button(show_in_folder(), tr("Show the recording in its folder"), |app| {
                     if let Some(p) = &app.saved {
-                        platform::open_path(p);
+                        platform::reveal(p);
                     }
                 }),
                 text_button(tr("Cut"), tr("Cut the recording"), |app| {
                     if let Some(p) = &app.saved {
                         post(Event::Cut(p.clone()));
-                    }
-                }),
-                text_button(show_in_folder(), tr("Show the recording in its folder"), |app| {
-                    if let Some(p) = &app.saved {
-                        platform::reveal(p);
                     }
                 }),
                 text_button(tr("Share"), tr("Share the recording"), |app| {
@@ -803,7 +799,7 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                     }
                 })
                 .observe(|me, _app: &App| me.set_is_visible(platform::can_share())),
-                icon_button(cross(), tr("Close"), dismiss),
+                close_button(),
             )),
             bar_row(&[Mode::Failed]).children((
                 SkiaLabel::new("")
@@ -824,9 +820,9 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
 fn bar_width() -> f32 {
     let chars = |t: &str| t.chars().count() as f32;
     let pill = |t: &str| chars(t) * 7.2 + 20.0;
-    let note = chars(tr("Saved")).max(chars(tr("Cancelled"))) * 8.3;
-    // Padding, the two square buttons and the spacing between seven items.
-    (134.0 + note + pill(tr("New area")) + pill(tr("Play")) + pill(tr("Cut")) + pill(show_in_folder()) + pill(tr("Share"))).max(BAR.0)
+    let note = chars(tr("Saved!")).max(chars(tr("Cancelled"))) * 8.3;
+    // Padding, the two square buttons and the spacing between six items.
+    (134.0 + note + pill(tr("New")) + pill(tr("Cut")) + pill(show_in_folder()) + pill(tr("Share"))).max(BAR.0)
 }
 
 fn bar_row(modes: &'static [Mode]) -> Build<SkiaLayout> {
@@ -835,6 +831,13 @@ fn bar_row(modes: &'static [Mode]) -> Build<SkiaLayout> {
 
 fn cross() -> Build<SkiaLabel> {
     SkiaLabel::new("×").font_size(22).text_color(TEXT).center()
+}
+
+/// The Saved bar's Close: red, so it is easy to find.
+fn close_button() -> Build<SkiaShape> {
+    icon_button(SkiaLabel::new("×").font_size(22).text_color(Color::WHITE).center(), tr("Close"), dismiss)
+        .background_color(RED)
+        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { RED_HOVER } else { RED }))
 }
 
 /// A square button around an icon, lit under the mouse.
