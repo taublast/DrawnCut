@@ -981,7 +981,7 @@ fn settings_face(app: &mut App) -> Build<SkiaLayout> {
                     |a| a.settings.sound,
                     |a| a.settings.sound = !a.settings.sound,
                 ),
-                check_row(tr("Show mouse cursor"), "", |a| a.settings.cursor, |a| a.settings.cursor = !a.settings.cursor),
+                check_row(tr("Record mouse cursor"), "", |a| a.settings.cursor, |a| a.settings.cursor = !a.settings.cursor),
                 setting_row()
                     .accessibility_role(Aria::BUTTON)
                     .accessibility_label(tr("Save recordings to"))

@@ -61,7 +61,7 @@ impl Default for Settings {
             hotkey: if cfg!(target_os = "macos") { "Super+4" } else { "Alt+4" }.into(),
             countdown: false,
             sound: true,
-            cursor: true,
+            cursor: false,
             folder: platform::videos_folder(),
             keep_bar: false,
             updates: true,
