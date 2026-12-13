@@ -130,6 +130,15 @@ pub fn show_texts() {
 }
 
 /// Shows the newer version's download at the top of the menu, or takes it away (None).
+/// "Last area again" works only once an area was recorded.
+pub fn set_last_area(on: bool) {
+    TRAY.with_borrow(|t| {
+        if let Some(t) = t {
+            t.items[1].set_enabled(on);
+        }
+    });
+}
+
 pub fn show_update(version: Option<&str>) {
     TRAY.with_borrow_mut(|t| {
         let Some(t) = t else { return };

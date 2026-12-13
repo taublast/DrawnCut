@@ -13,3 +13,5 @@ pub fn set_hotkey(_text: &str) -> Result<(), String> {
 pub fn hotkey() -> Option<String> {
     None
 }
+
+pub fn set_last_area(_on: bool) {}

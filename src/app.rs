@@ -331,6 +331,7 @@ fn record_area(app: &mut App, cx: &mut Cx) {
         if app.settings.last_area != desktop {
             app.settings.last_area = desktop;
             app.settings.save();
+            tray::set_last_area(true);
         }
     }
     app.round += 1;
@@ -508,6 +509,7 @@ fn bar_again(app: &mut App, cx: &mut Cx) {
     app.monitor = Some(m);
     app.area = Some(area);
     app.note = "";
+    app.saved = None;
     app.mode = Mode::Saved;
     app.area_kept = true;
     show_bar(app, cx, area);
@@ -812,11 +814,14 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                         me.set_text(app.note)
                     }),
                 text_button(tr("New"), tr("Pick another area for the next recording"), |_| post(Event::NewArea)),
+                // Folder, Cut and Share act on a recording: hidden while the bar waits on the last
+                // area with nothing recorded since.
                 text_button(show_in_folder(), tr("Show the recording in its folder"), |app| {
                     if let Some(p) = &app.saved {
                         platform::reveal(p);
                     }
-                }),
+                })
+                .observe(|me, app: &App| me.set_is_visible(app.saved.is_some())),
                 // Cut in the brand yellow of drawncut.com, dark text on it.
                 tinted(
                     text_button_in(tr("Cut"), Color::from_rgb(26, 22, 12), tr("Cut the recording"), |app| {
@@ -826,13 +831,14 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                     }),
                     YELLOW,
                     YELLOW_HOVER,
-                ),
+                )
+                .observe(|me, app: &App| me.set_is_visible(app.saved.is_some())),
                 text_button(tr("Share"), tr("Share the recording"), |app| {
                     if let Some(p) = &app.saved {
                         platform::share(p);
                     }
                 })
-                .observe(|me, _app: &App| me.set_is_visible(platform::can_share())),
+                .observe(|me, app: &App| me.set_is_visible(app.saved.is_some() && platform::can_share())),
                 red_cross(tr("Close"), dismiss),
             )),
             bar_row(&[Mode::Failed]).children((
@@ -1672,6 +1678,7 @@ pub fn run() {
         let settings = Settings::load();
         i18n::set(&settings.language);
         tray::install(&settings.hotkey);
+        tray::set_last_area(settings.last_area.is_some());
         #[cfg(not(target_os = "emscripten"))]
         crate::update::check(settings.updates);
         platform::Recorder::warm_up();
@@ -1789,6 +1796,31 @@ mod tests {
         h.press_key("Space");
         h.settle();
         assert_eq!(h.ui.state.menu.open, None, "Space opened a menu: focused {:?}", h.ui.focused());
+    }
+
+    fn labels(h: &mut Headless<App>) -> Vec<String> {
+        h.ui.set_accessibility_enabled(true);
+        h.frame_after(drawnui::ACCESSIBILITY_INTERVAL_MS);
+        h.settle();
+        h.ui.accessibility_nodes().iter().map(|n| n.label.clone()).collect()
+    }
+
+    /// The bar after a take offers what acts on the recording; the bar waiting on the last area
+    /// (the tray's Last area again, nothing recorded since) offers none of it.
+    #[test]
+    fn the_bar_offers_recording_actions_only_with_a_recording() {
+        i18n::set("en");
+        let size = (bar_width(), BAR.1);
+        let recorded = App { mode: Mode::Saved, note: tr("Saved!"), saved: Some("C:/v/a.mp4".into()), ..App::default() };
+        let l = labels(&mut host_with(recorded, size, 1.0));
+        for want in ["Cut the recording", "Show the recording in its folder"] {
+            assert!(l.iter().any(|x| x == want), "missing {want}: {l:?}");
+        }
+        let waiting = App { mode: Mode::Saved, area_kept: true, ..App::default() };
+        let l = labels(&mut host_with(waiting, size, 1.0));
+        for gone in ["Cut the recording", "Show the recording in its folder", "Share the recording"] {
+            assert!(!l.iter().any(|x| x == gone), "{gone} shown with nothing recorded: {l:?}");
+        }
     }
 
     #[test]
