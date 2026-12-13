@@ -17,7 +17,7 @@ Safe: video never leaves your device, no account needed, open-source!
 - Same area again with one key, for retakes
 - Countdown, mouse cursor on or off, any shape or 16:9, 9:16, 1:1
 - Localized to different languages
-- 
+
 ## How to use
 
 **Install**  
@@ -49,15 +49,6 @@ Open **Settings** from the tray icon (Windows) or the menu bar icon (Mac).
 - **Start with Windows** / **Open at login**: DrawnCut waits in the tray or menu bar from the moment you sign in.
 - **Check for updates**: once a day, tells you when a new version is out.
 - **Keys** tab: change the record hotkey and the cutter's keys.
-
-## What you get
-
-- Smooth 60 fps video with sound, as smooth as what you see on screen
-- Cuts result as you wish before sharing
-- Small MP4 files, ready for chat, X, YouTube or a bug report
-- Same area again with one key, for retakes
-- Countdown, mouse cursor on or off, any shape or 16:9, 9:16, 1:1
-- In 8 languages: English, Deutsch, Español, Français, Italiano, Português, Srpski, Русский
 
 If DrawnCut saves you time, a ⭐ helps other people find it.
 
