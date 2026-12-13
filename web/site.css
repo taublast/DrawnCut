@@ -31,8 +31,8 @@ nav a.link:hover, nav a.link:focus-visible { color:var(--text); background:#ffff
 .btns { display:flex; flex-wrap:wrap; gap:12px; }
 .btn { display:inline-flex; align-items:center; gap:10px; padding:13px 20px; border-radius:12px; font-weight:600; text-decoration:none; border:1px solid var(--line); background:var(--panel); transition:background .1s, border-color .1s; }
 .btn:hover, .btn:focus-visible { background:#262a35; border-color:#3a3f4d; outline:none; }
-.btn.main { background:var(--yellow); color:#1c1f27; border-color:transparent; }
-.btn.main:hover, .btn.main:focus-visible { background:#ffc957; }
+.btn.main, .btn[data-os=win] { background:var(--yellow); color:#1c1f27; border-color:transparent; }
+.btn.main:hover, .btn.main:focus-visible, .btn[data-os=win]:hover, .btn[data-os=win]:focus-visible { background:#ffc957; }
 .btn svg { width:20px; height:20px; }
 .btn.soon, .btn.soon:hover { opacity:.45; cursor:default; pointer-events:none; }
 .btn[data-os=mac], .btn.main[data-os=mac] { background:#000; color:#fff; border-color:#ffffffb3; }
