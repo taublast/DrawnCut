@@ -437,6 +437,9 @@ fn image(f: &Frame) -> Option<skia::Image> {
 const PLAY: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z" fill="#000"/></svg>"##;
 const STEP_BACK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="4" y="5" width="2.5" height="14" rx="1" fill="#000"/><path d="M20 6v12a1 1 0 0 1-1.5.86L9 13a1.15 1.15 0 0 1 0-2l9.5-5.86A1 1 0 0 1 20 6z" fill="#000"/></svg>"##;
 const STEP_ON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="17.5" y="5" width="2.5" height="14" rx="1" fill="#000"/><path d="M4 6v12a1 1 0 0 0 1.5.86L15 13a1.15 1.15 0 0 0 0-2L5.5 5.14A1 1 0 0 0 4 6z" fill="#000"/></svg>"##;
+/// One frame back / on: a narrow chevron.
+const FRAME_BACK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+const FRAME_ON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 const PAUSE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1" fill="#000"/><rect x="14" y="4" width="4" height="16" rx="1" fill="#000"/></svg>"##;
 
 /// The Undo and Redo buttons' hints, with the keys of this system.
@@ -581,6 +584,11 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                 SkiaRow::new().spacing(6).center().children((
                     app::icon_button(
                         SkiaSvg::from_string(STEP_BACK).width_request(16).height_request(16).center().tint_color(app::TEXT),
+                        tr("Go to the start of the cut (Home)"),
+                        |_| post(Event::CutKey("Home")),
+                    ),
+                    app::icon_button(
+                        SkiaSvg::from_string(FRAME_BACK).width_request(16).height_request(16).center().tint_color(app::TEXT),
                         tr("Previous frame"),
                         |_| post(Event::CutKey("ArrowLeft")),
                     ),
@@ -594,9 +602,14 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                     )
                     .observe(|me, app: &App| me.set_accessibility_label(if playing(app) { tr("Pause") } else { tr("Play") })),
                     app::icon_button(
-                        SkiaSvg::from_string(STEP_ON).width_request(16).height_request(16).center().tint_color(app::TEXT),
+                        SkiaSvg::from_string(FRAME_ON).width_request(16).height_request(16).center().tint_color(app::TEXT),
                         tr("Next frame"),
                         |_| post(Event::CutKey("ArrowRight")),
+                    ),
+                    app::icon_button(
+                        SkiaSvg::from_string(STEP_ON).width_request(16).height_request(16).center().tint_color(app::TEXT),
+                        tr("Go to the end of the cut (End)"),
+                        |_| post(Event::CutKey("End")),
                     ),
                 )),
                 SkiaLabel::new("")

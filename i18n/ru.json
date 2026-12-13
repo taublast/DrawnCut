@@ -134,5 +134,7 @@
  "Hire me to build cross-platform apps for desktop, mobile and web.": "Делаю кросс-платформенные приложения для компьютера, телефона и браузера.",
  "Contacts": "Связаться",
  "{key} starts a recording, {key} again stops it. Settings in the menu bar icon's menu.": "{key} начинает запись, ещё раз {key} — останавливает. Настройки — в меню значка в строке меню.",
- "Drag to move the bar": "Перетащите, чтобы сдвинуть панель"
+ "Drag to move the bar": "Перетащите, чтобы сдвинуть панель",
+ "Go to the start of the cut (Home)": "К началу фрагмента (Home)",
+ "Go to the end of the cut (End)": "К концу фрагмента (End)"
 }

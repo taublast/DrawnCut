@@ -134,5 +134,7 @@
  "Hire me to build cross-platform apps for desktop, mobile and web.": "Me contrate para criar apps multiplataforma para computador, celular e web.",
  "Contacts": "Contato",
  "{key} starts a recording, {key} again stops it. Settings in the menu bar icon's menu.": "{key} começa a gravar e {key} de novo para. As configurações ficam no menu do ícone na barra de menus.",
- "Drag to move the bar": "Arraste para mover a barra"
+ "Drag to move the bar": "Arraste para mover a barra",
+ "Go to the start of the cut (Home)": "Ir para o início do corte (Home)",
+ "Go to the end of the cut (End)": "Ir para o fim do corte (End)"
 }
