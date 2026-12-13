@@ -619,5 +619,23 @@
   "pt": "<!--og:title Ferramentas grátis para gravar e cortar vídeos-->",
   "sr": "<!--og:title Besplatni alati za snimanje i sečenje videa-->",
   "ru": "<!--og:title Бесплатные инструменты для записи и обрезки видео-->"
+ },
+ "<h3>Where is the source code?</h3>": {
+  "de": "<h3>Wo ist der Quellcode?</h3>",
+  "es": "<h3>¿Dónde está el código fuente?</h3>",
+  "fr": "<h3>Où est le code source ?</h3>",
+  "it": "<h3>Dov'è il codice sorgente?</h3>",
+  "pt": "<h3>Onde está o código-fonte?</h3>",
+  "sr": "<h3>Gde je izvorni kod?</h3>",
+  "ru": "<h3>Где исходный код?</h3>"
+ },
+ "<p>On GitHub: ": {
+  "de": "<p>Auf GitHub: ",
+  "es": "<p>En GitHub: ",
+  "fr": "<p>Sur GitHub: ",
+  "it": "<p>Su GitHub: ",
+  "pt": "<p>No GitHub: ",
+  "sr": "<p>Na GitHub-u: ",
+  "ru": "<p>На GitHub: "
  }
 }
