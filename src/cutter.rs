@@ -440,6 +440,8 @@ const STEP_ON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" hei
 /// One frame back / on: a narrow chevron.
 const FRAME_BACK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 const FRAME_ON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+/// Four corners: fill the screen.
+const FULL_SCREEN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 const PAUSE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1" fill="#000"/><rect x="14" y="4" width="4" height="16" rx="1" fill="#000"/></svg>"##;
 
 /// The Undo and Redo buttons' hints, with the keys of this system.
@@ -611,6 +613,15 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                         tr("Go to the end of the cut (End)"),
                         |_| post(Event::CutKey("End")),
                     ),
+               
+                    // The browser only: the cutter fills the screen, and again back.
+                    app::icon_button(
+                        SkiaSvg::from_string(FULL_SCREEN).width_request(16).height_request(16).center().tint_color(app::TEXT),
+                        tr("Full screen"),
+                        |_| platform::toggle_full_screen(),
+                    )
+                    .margin((10, 0, 0, 0))
+                    .observe(|me, _app: &App| me.set_is_visible(platform::can_full_screen())),
                 )),
                 SkiaLabel::new("")
                     .font_size(13)

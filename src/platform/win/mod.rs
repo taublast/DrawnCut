@@ -233,3 +233,9 @@ pub fn set_foreground(window: isize) {
         }
     }
 }
+
+/// Full screen is the browser cutter's: the desktop cutter is a window of its own.
+pub fn can_full_screen() -> bool {
+    false
+}
+pub fn toggle_full_screen() {}

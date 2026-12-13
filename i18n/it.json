@@ -136,5 +136,6 @@
  "{key} starts a recording, {key} again stops it. Settings in the menu bar icon's menu.": "{key} avvia una registrazione, {key} di nuovo la ferma. Le impostazioni sono nel menu dell'icona nella barra dei menu.",
  "Drag to move the bar": "Trascina per spostare la barra",
  "Go to the start of the cut (Home)": "Vai all'inizio del taglio (Home)",
- "Go to the end of the cut (End)": "Vai alla fine del taglio (Fine)"
+ "Go to the end of the cut (End)": "Vai alla fine del taglio (Fine)",
+ "Full screen": "Schermo intero"
 }

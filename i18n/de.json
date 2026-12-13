@@ -136,5 +136,6 @@
  "{key} starts a recording, {key} again stops it. Settings in the menu bar icon's menu.": "{key} startet eine Aufnahme, noch einmal {key} beendet sie. Einstellungen im Menü des Symbols in der Menüleiste.",
  "Drag to move the bar": "Ziehen, um die Leiste zu verschieben",
  "Go to the start of the cut (Home)": "Zum Anfang des Schnitts (Pos1)",
- "Go to the end of the cut (End)": "Zum Ende des Schnitts (Ende)"
+ "Go to the end of the cut (End)": "Zum Ende des Schnitts (Ende)",
+ "Full screen": "Vollbild"
 }

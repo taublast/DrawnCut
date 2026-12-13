@@ -295,3 +295,15 @@ pub fn move_old_name() {}
 pub fn file_stamp() -> String {
     String::new()
 }
+
+/// The browser lets the page fill the screen (iPhone Safari does not).
+pub fn can_full_screen() -> bool {
+    js_text("(document.fullscreenEnabled || document.webkitFullscreenEnabled) ? '1' : ''") == "1"
+}
+
+/// The cutter's stage fills the screen, or leaves it again (Esc leaves too).
+pub fn toggle_full_screen() {
+    js("(function(){var d=document,s=d.querySelector('.stage');\
+        if(d.fullscreenElement||d.webkitFullscreenElement){(d.exitFullscreen||d.webkitExitFullscreen).call(d);}\
+        else if(s){(s.requestFullscreen||s.webkitRequestFullscreen).call(s);}})()");
+}
