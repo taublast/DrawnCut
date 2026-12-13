@@ -902,12 +902,12 @@ fn about_face() -> Build<SkiaLayout> {
                         trf("{key} starts a recording, {key} again stops it. Settings in the tray menu.", &[("key", &key)])
                     })
                 }),
-                SkiaLabel::new("github.com/taublast/DrawnCut.Releases")
+                SkiaLabel::new("github.com/taublast/DrawnCut")
                     .font_size(13)
                     .text_color(LINK)
                     .accessibility_role(Aria::LINK)
                     .on_hovered(|me, _app: &mut App, _cx, on| me.set_text_color(if on { Color::from_rgb(160, 195, 255) } else { LINK }))
-                    .on_tapped(|_me, _app: &mut App, cx| cx.open_url("https://github.com/taublast/DrawnCut.Releases/releases")),
+                    .on_tapped(|_me, _app: &mut App, cx| cx.open_url("https://github.com/taublast/DrawnCut/releases")),
                 // Who builds apps like this one, styled as the lines above.
                 SkiaLabel::new(tr("Need an app?")).font_size(15).text_color(TEXT).fill_x().margin((0, 8, 0, 0)),
                 SkiaLabel::new(tr("Hire me to build cross-platform apps for desktop, mobile and web.")).font_size(13).text_color(MUTED).fill_x(),
