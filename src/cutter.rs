@@ -170,9 +170,11 @@ pub fn open(app: &mut App, cx: &mut Cx, path: &Path) {
 fn ask_thumbs(path: &Path, info: VideoInfo) {
     let m = platform::monitor_at_cursor();
     let height = (THUMB * m.scale).round() as u32;
-    // As many pictures as fill the timeline's width at the video's shape.
+    // As many pictures as fill the widest timeline this screen can show at the video's shape:
+    // the window can be resized, and the timeline draws only as many as its own size holds.
     let width = THUMB * info.width as f32 / info.height.max(1) as f32;
-    let count = ((SIZE.0 - 2.0 * PADDING) / width.max(8.0)).ceil().clamp(1.0, 60.0) as i64;
+    let widest = SIZE.0.max(m.rect.w as f32 / m.scale.max(1.0));
+    let count = ((widest - 2.0 * PADDING) / width.max(8.0)).ceil().clamp(1.0, 60.0) as i64;
     let times = (0..count).map(|i| (2 * i + 1) * info.duration / (2 * count)).collect();
     let path = path.to_path_buf();
     platform::thumbnails(&path.clone(), times, height, move |frames| post(Event::Thumbs(path, frames)));
@@ -1042,18 +1044,21 @@ impl Control for Timeline {
         if self.duration == 0 {
             return;
         }
-        // The pictures, each cut to its slot's shape.
-        if !self.thumbs.is_empty() {
+        // The pictures, whole and at the video's shape: as many slots as the track's size holds,
+        // each showing the picture made nearest its middle. The track may be wider or narrower,
+        // taller or thinner than the pictures were asked for (a resized window, a phone).
+        if let Some(first) = self.thumbs.first() {
             canvas.save();
             canvas.clip_rrect(skia::RRect::new_rect_xy(track, 4.0 * s, 4.0 * s), None, true);
-            let slot = track.width() / self.thumbs.len() as f32;
-            for (i, image) in self.thumbs.iter().enumerate() {
-                let dst = skia::Rect::from_xywh(track.left + i as f32 * slot, track.top, slot + 1.0, track.height());
-                let (iw, ih) = (image.width() as f32, image.height() as f32);
-                let k = (dst.width() / iw).max(dst.height() / ih);
-                let (cw, ch) = (dst.width() / k, dst.height() / k);
-                let src = skia::Rect::from_xywh((iw - cw) / 2.0, (ih - ch) / 2.0, cw, ch);
-                canvas.draw_image_rect(image, Some((&src, skia::canvas::SrcRectConstraint::Fast)), dst, &skia::Paint::default());
+            let aspect = first.width() as f32 / first.height().max(1) as f32;
+            let slot = (track.height() * aspect).max(1.0);
+            let count = (track.width() / slot).ceil().max(1.0) as usize;
+            let len = self.thumbs.len();
+            for j in 0..count {
+                let middle = ((j as f32 + 0.5) * slot / track.width()).clamp(0.0, 1.0);
+                let image = &self.thumbs[((middle * len as f32) as usize).min(len - 1)];
+                let dst = skia::Rect::from_xywh(track.left + j as f32 * slot, track.top, slot + 0.5, track.height());
+                canvas.draw_image_rect(image, None, dst, &skia::Paint::default());
             }
             canvas.restore();
         }
