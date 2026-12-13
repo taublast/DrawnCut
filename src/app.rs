@@ -32,6 +32,9 @@ const CHIP_HOVER: Color = Color::from_argb(46, 255, 255, 255);
 const ROW: Color = Color::from_argb(0, 255, 255, 255);
 const ROW_HOVER: Color = Color::from_argb(14, 255, 255, 255);
 const LINK: Color = Color::from_rgb(120, 170, 255);
+/// Status that went well ("Saved as …", "Saved!") and status that failed.
+pub(crate) const GREEN: Color = Color::from_rgb(98, 212, 132);
+pub(crate) const ERROR: Color = Color::from_rgb(255, 128, 120);
 /// A chosen option: the checkboxes' blue.
 pub(crate) const CHOSEN: Color = Color::from_rgb(64, 120, 230);
 pub(crate) const CHOSEN_HOVER: Color = Color::from_rgb(88, 140, 240);
@@ -221,6 +224,7 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
                 tray::show_update(app.update.as_ref().map(|u| u.version.as_str()));
             }
             if std::mem::take(&mut app.update_asked) {
+                app.cutter.note_tone = if json.is_empty() { crate::cutter::Tone::Bad } else { crate::cutter::Tone::Plain };
                 app.cutter.note = match &app.update {
                     _ if json.is_empty() => tr("Could not reach GitHub").to_string(),
                     Some(update) => trf("DrawnCut {version} is out: Help, Download", &[("version", &update.version)]),
@@ -578,6 +582,8 @@ pub(crate) fn show_panel(app: &mut App, cx: &mut Cx, mode: Mode, size: (f32, f32
         if mode == Mode::Settings {
             app.starts_with_os = platform::starts_with_os();
         }
+        // The trim window may be under others (the tray asked): the card comes up with it.
+        platform::bring_to_front();
         return;
     }
     if app.mode == Mode::Cutter {
@@ -652,6 +658,7 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: crate::menu::Action
         Action::CheckForUpdates => {
             app.update_asked = true;
             app.cutter.note = tr("Checking for updates…").to_string();
+            app.cutter.note_tone = crate::cutter::Tone::Plain;
             app.settings.updates = true;
             app.settings.save();
             crate::update::check(true);
@@ -802,7 +809,10 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                     .text_color(TEXT)
                     .fill_x()
                     .vertical_options(LayoutOptions::Center)
-                    .observe(|me, app: &App| me.set_text(app.note)),
+                    .observe(|me, app: &App| {
+                        me.set_text_color(if app.note == tr("Saved!") { GREEN } else { TEXT });
+                        me.set_text(app.note)
+                    }),
                 text_button(tr("New"), tr("Pick another area for the next recording"), |_| post(Event::NewArea)),
                 text_button(show_in_folder(), tr("Show the recording in its folder"), |app| {
                     if let Some(p) = &app.saved {
@@ -918,7 +928,8 @@ fn text_button_in(text: &'static str, color: Color, label: &'static str, run: im
         .vertical_options(LayoutOptions::Center)
         .accessibility_role(Aria::BUTTON)
         .accessibility_label(label)
-        .tooltip(label)
+        // A tooltip that repeats the caption says nothing.
+        .tooltip(if label == text { "" } else { label })
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { CHIP_HOVER } else { CHIP }))
         .on_tapped(move |_me, app: &mut App, _cx| run(app))
         .children(SkiaLabel::new(text).font_size(13).text_color(color))
@@ -1673,6 +1684,17 @@ pub fn run() {
         if tray::hotkey().is_none() {
             app.settings_error = trf("{key} is used by another app: choose another hotkey", &[("key", &settings::shown(&settings.hotkey))]);
         }
+        // The first start of a new install or update opens Settings: the app lives in the tray
+        // (the menu bar), and an installer that closes leaves nothing on screen otherwise.
+        #[cfg(not(target_os = "emscripten"))]
+        if settings.welcomed != env!("CARGO_PKG_VERSION") {
+            let mut s = settings.clone();
+            s.welcomed = env!("CARGO_PKG_VERSION").into();
+            s.save();
+            post(Event::Settings);
+        }
+        let mut settings = settings;
+        settings.welcomed = env!("CARGO_PKG_VERSION").into();
         app.settings = settings;
         // The browser page is the trimmer alone.
         #[cfg(target_os = "emscripten")]
@@ -1724,8 +1746,7 @@ mod tests {
     }
 
     /// Help > About picked with the mouse, as the desktop host runs the canvas (screen-reader
-    /// snapshot and keyboard navigation on): the closed menu gives the keyboard focus back to its
-    /// title, and one Esc still closes About.
+    /// snapshot and keyboard navigation on): one Esc closes About.
     #[test]
     fn one_escape_closes_about_opened_from_the_menu() {
         i18n::set("en");
@@ -1745,6 +1766,31 @@ mod tests {
         h.press_key("Escape");
         h.settle();
         assert_eq!((h.ui.state.mode, h.ui.state.overlay), (Mode::Cutter, None), "one Esc closes About, the trim window stays");
+    }
+
+    /// A line picked with the mouse (Settings, a card over the trim window) and the card closed:
+    /// Space is the player's again, never a menu title's.
+    #[test]
+    fn space_after_a_mouse_picked_line_plays_not_opens_a_menu() {
+        i18n::set("en");
+        let mut h = host(Mode::Cutter, cutter::SIZE, 1.0);
+        h.ui.set_accessibility_enabled(true);
+        h.ui.set_keyboard_navigation(true);
+        h.frame_after(drawnui::ACCESSIBILITY_INTERVAL_MS);
+        h.settle();
+        let r = h.rect(h.ui.state.menu.titles[crate::menu::HELP_MENU]);
+        h.tap(r.center_x(), r.center_y());
+        let about = *h.ui.state.menu.items.last().unwrap();
+        let r = h.rect(about);
+        h.tap(r.center_x(), r.center_y());
+        h.frame_after(drawnui::ACCESSIBILITY_INTERVAL_MS);
+        h.settle();
+        h.press_key("Escape");
+        h.settle();
+        assert_eq!(h.ui.state.overlay, None);
+        h.press_key("Space");
+        h.settle();
+        assert_eq!(h.ui.state.menu.open, None, "Space opened a menu: focused {:?}", h.ui.focused());
     }
 
     #[test]

@@ -11,7 +11,7 @@ pub use frame::{hide_area_frame, show_area_frame};
 pub use recorder::Recorder;
 pub use video::{Frame, Player, VideoInfo, cut_video, thumbnails};
 pub use system::{move_old_name, pick_file, pick_folder, set_starts_with_os, settings_file, starts_with_os};
-pub use window::{after_frame, drag_window, install_create_hook, on_close_asked, on_panel_lost, park_window, set_title, show_window, start_resize};
+pub use window::{after_frame, bring_to_front, drag_window, install_create_hook, on_close_asked, on_panel_lost, park_window, set_title, show_window, start_resize};
 
 use super::{Monitor, Shot};
 use crate::selection::RectI;

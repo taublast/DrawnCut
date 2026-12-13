@@ -31,6 +31,9 @@ pub struct Settings {
     pub key_play: String,
     pub key_previous: String,
     pub key_next: String,
+    /// The version that last opened Settings at its first start: a new install or update opens
+    /// them once, so the user sees the app is running (it lives in the tray / menu bar).
+    pub welcomed: String,
 }
 
 /// A key code as people read it: "Space", "←", "P", "5".
@@ -71,6 +74,7 @@ impl Default for Settings {
             aspect: None,
             language: String::new(),
             last_area: None,
+            welcomed: String::new(),
         }
     }
 }
@@ -125,6 +129,7 @@ impl Settings {
                 "key_play" if !value.is_empty() => s.key_play = value.into(),
                 "key_previous" if !value.is_empty() => s.key_previous = value.into(),
                 "key_next" if !value.is_empty() => s.key_next = value.into(),
+                "welcomed" => s.welcomed = value.into(),
                 "last_area" => {
                     let n: Vec<i32> = value.split(',').filter_map(|v| v.trim().parse().ok()).collect();
                     if let [x, y, w, h] = n[..] {
@@ -139,7 +144,7 @@ impl Settings {
 
     fn to_text(&self) -> String {
         format!(
-            "hotkey={}\ncountdown={}\nsound={}\ncursor={}\nfolder={}\nkeep_area={}\naspect={}\nlanguage={}\nlast_area={}\nupdates={}\nkey_play={}\nkey_previous={}\nkey_next={}\n",
+            "hotkey={}\ncountdown={}\nsound={}\ncursor={}\nfolder={}\nkeep_area={}\naspect={}\nlanguage={}\nlast_area={}\nupdates={}\nkey_play={}\nkey_previous={}\nkey_next={}\nwelcomed={}\n",
             self.hotkey,
             self.countdown,
             self.sound,
@@ -152,7 +157,8 @@ impl Settings {
             self.updates,
             self.key_play,
             self.key_previous,
-            self.key_next
+            self.key_next,
+            self.welcomed
         )
     }
 }
@@ -201,6 +207,7 @@ mod tests {
             key_play: "KeyP".into(),
             key_previous: "Comma".into(),
             key_next: "Period".into(),
+            welcomed: "0.1.0".into(),
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         let d = Settings::parse("sound=maybe\nnonsense\nhotkey=\n");

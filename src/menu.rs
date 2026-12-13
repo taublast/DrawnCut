@@ -1015,6 +1015,10 @@ pub fn leave_bar(app: &mut App, cx: &mut Cx) {
     if let Some(back) = app.menu.bar_return.take() {
         cx.focus(back);
     }
+    // A menu bar keeps no focus once it lets go (desktop menu bars never do): without this the
+    // library hands the keyboard back to the closed popup's opener, the title, and Space or Enter
+    // then open its menu again instead of reaching the player.
+    cx.keep_accessibility_focus();
 }
 
 fn light_title(app: &mut App, cx: &mut Cx, index: usize) {

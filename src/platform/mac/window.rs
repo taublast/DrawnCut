@@ -225,6 +225,7 @@ pub fn show_window(rect: RectI, mode: WindowMode) {
     };
     window.setLevel(level);
     window.setCollectionBehavior(behavior);
+    dock_icon(titled);
     let frame = window.frameRectForContentRect(to_cocoa(content));
     // A titled window: the title bar above the content, as on Windows.
     window.setFrame_display(frame, true);
@@ -253,6 +254,23 @@ pub fn show_window(rect: RectI, mode: WindowMode) {
         }).ok();
     } else {
         PENDING.set(None);
+        place(mode);
+    }
+}
+
+/// A Dock icon (and Cmd+Tab) while Settings, About or the cutter is up, so a window gone under
+/// others is found again; the menu bar icon alone otherwise.
+fn dock_icon(on: bool) {
+    let app = NSApplication::sharedApplication(mtm());
+    let policy = if on { NSApplicationActivationPolicy::Regular } else { NSApplicationActivationPolicy::Accessory };
+    if app.activationPolicy() != policy {
+        app.setActivationPolicy(policy);
+    }
+}
+
+/// The window up now (a card over the cutter) comes in front of the others with the keyboard.
+pub fn bring_to_front() {
+    if let Some(mode) = MODE.get() {
         place(mode);
     }
 }
@@ -293,6 +311,7 @@ pub fn park_window() {
     window.setHasShadow(false);
     window.setLevel(LEVEL_STATUS);
     window.orderFrontRegardless();
+    dock_icon(false);
     // A closed panel gives the keyboard back to the app in use before, as a closed window does.
     if had_keyboard {
         let app = NSApplication::sharedApplication(mtm());

@@ -126,6 +126,7 @@ pub fn show_window(rect: RectI, mode: WindowMode) {
             ex & !(WS_EX_NOACTIVATE.0 as isize)
         };
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+        taskbar_button(hwnd, panel);
         // A panel: title bar with only the close button, no resizing border. A window (the
         // cutter) also resizes and maximizes.
         // Only the frame bits change: WS_VISIBLE stays, a hidden window would get no frames.
@@ -167,6 +168,31 @@ pub fn show_window(rect: RectI, mode: WindowMode) {
     *PLACED.lock().unwrap() = None;
 }
 
+/// A taskbar button while Settings, About or the cutter is up, so a window gone under others is
+/// found again; none for the bar, the picker and while parked. The taskbar reads the style when a
+/// window shows: hidden and shown again when it changes.
+unsafe fn taskbar_button(hwnd: HWND, on: bool) {
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let (tool, app) = (WS_EX_TOOLWINDOW.0 as isize, WS_EX_APPWINDOW.0 as isize);
+        let want = if on { (ex & !tool) | app } else { (ex | tool) & !app };
+        if want != ex {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want);
+            let _ = ShowWindow(hwnd, SW_SHOWNA);
+        }
+    }
+}
+
+/// The window up now (a card over the cutter) comes in front of the others with the keyboard.
+pub fn bring_to_front() {
+    let Some(hwnd) = main_window() else { return };
+    unsafe {
+        let _ = SetWindowPos(hwnd, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
 /// Windows 11: a dark title bar a step darker than the panel, so the header reads as its own
 /// strip, and a thin light edge around the window (older Windows ignore these).
 unsafe fn dark_title_bar(hwnd: HWND) {
@@ -195,6 +221,7 @@ pub fn park_window() {
         if IsZoomed(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
+        taskbar_button(hwnd, false);
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), PARKED, PARKED, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
         // A closed panel gives the keyboard to the window under it, as a closed window does.
         if had_keyboard {

@@ -197,7 +197,7 @@ fn icon() -> Icon {
 }
 
 /// The DrawnCut mark without its tile, black on transparent, `size` pixels square and filling
-/// it: the open ring, the dot and the cut stroke of brand/icon-desktop.svg (its 44..212 square).
+/// it: an open ring, a dot and a cut stroke (the menu bar glyph, drawn here; 44..212 of 256).
 #[cfg(target_os = "macos")]
 fn menu_bar_glyph(size: u32) -> (Vec<u8>, u32) {
     use drawnui::skia::{AlphaType, ColorType, ImageInfo, Paint, PaintCap, PaintStyle, PathBuilder, Rect, surfaces};

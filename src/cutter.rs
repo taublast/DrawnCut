@@ -32,6 +32,8 @@ pub struct Cutter {
     timeline: Handle<Timeline>,
     /// What the status line says: progress, the saved file, an error; empty = the key hints.
     pub(crate) note: String,
+    /// The status line's color: green when it went well, red when it failed.
+    pub(crate) note_tone: Tone,
     pub(crate) saving: bool,
     pub(crate) saved: Option<PathBuf>,
     /// The start and end before each change, newest last.
@@ -142,6 +144,7 @@ pub fn open(app: &mut App, cx: &mut Cx, path: &Path) {
                 view.control_mut().clear();
             }
             c.note = trf("Could not open the video: {error}", &[("error", &e)]);
+            c.note_tone = Tone::Bad;
         }
     }
     if let Some(mut t) = cx.get_mut(c.timeline) {
@@ -167,9 +170,19 @@ pub fn frame(app: &mut App, cx: &mut Cx) {
     sync(app, cx);
 }
 
+/// How the status line reads: as it is, a success, a failure.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum Tone {
+    #[default]
+    Plain,
+    Good,
+    Bad,
+}
+
 /// The video could not be opened.
 pub fn failed(app: &mut App, error: &str) {
     app.cutter.note = trf("Could not open the video: {error}", &[("error", error)]);
+    app.cutter.note_tone = Tone::Bad;
 }
 
 pub fn thumbs(app: &mut App, cx: &mut Cx, path: PathBuf, frames: Vec<Frame>) {
@@ -196,9 +209,13 @@ pub fn saved(app: &mut App, result: Result<PathBuf, String>) {
         Ok(path) => {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             c.note = trf("Saved as {name}", &[("name", &name)]);
+            c.note_tone = Tone::Good;
             c.saved = Some(path);
         }
-        Err(e) => c.note = trf("Not saved: {error}", &[("error", &e)]),
+        Err(e) => {
+            c.note = trf("Not saved: {error}", &[("error", &e)]);
+            c.note_tone = Tone::Bad;
+        }
     }
 }
 
@@ -306,6 +323,7 @@ pub fn save(app: &mut App) {
         c.saving = true;
         c.saved = None;
         c.note = trf("Saving… {percent}%", &[("percent", "0")]);
+        c.note_tone = Tone::Plain;
         return;
     }
     #[allow(unreachable_code)]
@@ -319,6 +337,7 @@ pub fn save(app: &mut App) {
     c.saving = true;
     c.saved = None;
     c.note = trf("Saving… {percent}%", &[("percent", "0")]);
+    c.note_tone = Tone::Plain;
     let _ = std::thread::Builder::new().name("cut".into()).spawn(move || {
         let last = Cell::new(0u32);
         let result = platform::cut_video(
@@ -666,6 +685,12 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                     .vertical_options(LayoutOptions::Center)
                     .accessibility_live(Aria::LIVE_POLITE)
                     .observe(|me, app: &App| {
+                        me.set_text_color(match app.cutter.note_tone {
+                            _ if app.cutter.note.is_empty() => app::MUTED,
+                            Tone::Plain => app::MUTED,
+                            Tone::Good => app::GREEN,
+                            Tone::Bad => app::ERROR,
+                        });
                         let s = &app.settings;
                         let key = |k: &str| crate::settings::key_label(k);
                         me.set_text(if app.cutter.note.is_empty() {

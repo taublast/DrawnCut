@@ -97,6 +97,9 @@ async function open(f) {
   thumbRun++;
   error = "";
   try {
+    // A copy in memory: the file on disk may be moved or deleted while the page plays it, and the
+    // save reads it again.
+    f = new File([await f.arrayBuffer()], f.name, { type: f.type });
     const input = new MB.Input({ source: new MB.BlobSource(f), formats: MB.ALL_FORMATS });
     const track = await input.getPrimaryVideoTrack();
     if (!track) throw new Error("no video in this file");
