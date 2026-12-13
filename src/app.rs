@@ -148,6 +148,8 @@ pub struct App {
     area: Option<RectI>,
     /// The bar waited on its area when the cutter opened: closing the cutter brings it back.
     pub(crate) bar_before_cutter: bool,
+    /// The bar's area frame stays up for the next take (Settings: Keep last selection, the tray's Last area).
+    area_kept: bool,
     /// Seconds left in the countdown.
     count: u32,
     /// Bumps with every recording, so an old timer never acts on a newer one.
@@ -173,8 +175,9 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
             Mode::Countdown => cancel(app),
             Mode::Recording => stop(app),
             Mode::Saving => {}
-            // The bar waits for the next take: the hotkey records the same area again.
-            Mode::Saved => record_area(app, cx),
+            // The bar waits for the next take: the hotkey records the kept area again, or picks one.
+            Mode::Saved if app.area_kept => record_area(app, cx),
+            Mode::Saved => begin_pick(app, cx),
             Mode::Cutter => {
                 cutter::close(app, cx);
                 app.bar_before_cutter = false;
@@ -430,7 +433,8 @@ fn tick(app: &mut App, cx: &mut Cx, round: u32) {
 }
 
 fn stop(app: &mut App) {
-    if app.settings.keep_bar {
+    app.area_kept = app.settings.keep_area;
+    if app.area_kept {
         frame_color(app, FRAME_WAITING);
     } else {
         platform::hide_area_frame();
@@ -446,7 +450,8 @@ fn cancel(app: &mut App) {
     if let Some(recorder) = &app.recorder {
         recorder.cancel();
     }
-    if app.settings.keep_bar {
+    if app.settings.keep_area {
+        app.area_kept = true;
         app.note = tr("Cancelled");
         app.mode = Mode::Saved;
         frame_color(app, FRAME_WAITING);
@@ -464,15 +469,11 @@ fn finished(app: &mut App, cx: &mut Cx, result: Result<PathBuf, String>) {
         return;
     }
     match result {
-        Ok(path) if app.settings.keep_bar => {
+        // The bar always stays after a take, with Cut, until it is closed or a new take starts.
+        Ok(path) => {
             app.saved = Some(path);
             app.note = tr("Saved");
             app.mode = Mode::Saved;
-            return;
-        }
-        Ok(path) => {
-            app.saved = Some(path);
-            dismiss(app);
             return;
         }
         Err(e) => {
@@ -499,6 +500,7 @@ fn bar_again(app: &mut App, cx: &mut Cx) {
     app.area = Some(area);
     app.note = "";
     app.mode = Mode::Saved;
+    app.area_kept = true;
     show_bar(app, cx, area);
     frame_color(app, FRAME_WAITING);
 }
@@ -771,7 +773,8 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                         .center(),
                     tr("Record the same area again"),
                     |_| post(Event::Record),
-                ),
+                )
+                .observe(|me, app: &App| me.set_is_visible(app.area_kept)),
                 SkiaLabel::new("")
                     .font_size(15)
                     .text_color(TEXT)
@@ -1011,10 +1014,10 @@ fn settings_face(app: &mut App) -> Build<SkiaLayout> {
                         )),
                     ),
                 check_row(
-                    tr("Keep the bar after recording"),
+                    tr("Keep last selection"),
                     tr("Record the same area again right away"),
-                    |a| a.settings.keep_bar,
-                    |a| a.settings.keep_bar = !a.settings.keep_bar,
+                    |a| a.settings.keep_area,
+                    |a| a.settings.keep_area = !a.settings.keep_area,
                 ),
                 language_row(app),
                 check_row(

@@ -44,7 +44,7 @@ Open **Settings** from the tray icon (Windows) or the menu bar icon (Mac).
 - **Record sound**: includes what your speakers play.
 - **Record mouse cursor**: draws the mouse pointer into the video. Off by default.
 - **Save recordings to**: the folder for your videos (your Videos folder at first).
-- **Keep the bar after recording**: the small bar stays on screen after you stop, so one press records the same area again. Handy for retakes.
+- **Keep last selection**: the area stays marked after you stop, so one press records it again. Handy for retakes.
 - **Language**: follows your system until you pick one.
 - **Start with Windows** / **Open at login**: DrawnCut waits in the tray or menu bar from the moment you sign in.
 - **Check for updates**: once a day, tells you when a new version is out.

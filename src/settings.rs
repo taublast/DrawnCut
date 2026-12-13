@@ -18,7 +18,7 @@ pub struct Settings {
     /// Where recordings go.
     pub folder: PathBuf,
     /// After a recording the bar stays, to record the same area again.
-    pub keep_bar: bool,
+    pub keep_area: bool,
     /// The shape the picked area is held to; None = free.
     pub aspect: Option<Ratio>,
     /// The app's language code ("de"); empty = the system's.
@@ -63,7 +63,7 @@ impl Default for Settings {
             sound: true,
             cursor: false,
             folder: platform::videos_folder(),
-            keep_bar: false,
+            keep_area: false,
             updates: true,
             key_play: "Space".into(),
             key_previous: "ArrowLeft".into(),
@@ -114,7 +114,7 @@ impl Settings {
                 "sound" => s.sound = flag(value, s.sound),
                 "cursor" => s.cursor = flag(value, s.cursor),
                 "folder" if !value.is_empty() => s.folder = value.into(),
-                "keep_bar" => s.keep_bar = flag(value, s.keep_bar),
+                "keep_area" | "keep_bar" => s.keep_area = flag(value, s.keep_area),
                 "aspect" => {
                     if let Some(r) = selection::RATIOS.iter().find(|r| selection::ratio_name(**r) == value) {
                         s.aspect = *r;
@@ -139,13 +139,13 @@ impl Settings {
 
     fn to_text(&self) -> String {
         format!(
-            "hotkey={}\ncountdown={}\nsound={}\ncursor={}\nfolder={}\nkeep_bar={}\naspect={}\nlanguage={}\nlast_area={}\nupdates={}\nkey_play={}\nkey_previous={}\nkey_next={}\n",
+            "hotkey={}\ncountdown={}\nsound={}\ncursor={}\nfolder={}\nkeep_area={}\naspect={}\nlanguage={}\nlast_area={}\nupdates={}\nkey_play={}\nkey_previous={}\nkey_next={}\n",
             self.hotkey,
             self.countdown,
             self.sound,
             self.cursor,
             self.folder.display(),
-            self.keep_bar,
+            self.keep_area,
             selection::ratio_name(self.aspect),
             self.language,
             self.last_area.map_or(String::new(), |r| format!("{},{},{},{}", r.x, r.y, r.w, r.h)),
@@ -193,7 +193,7 @@ mod tests {
             sound: false,
             cursor: false,
             folder: "D:\\Clips and demos".into(),
-            keep_bar: true,
+            keep_area: true,
             aspect: Some((9, 16)),
             language: "sr".into(),
             last_area: Some(RectI::new(-1920, 40, 800, 450)),

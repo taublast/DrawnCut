@@ -548,14 +548,14 @@
   "sr": "<li><b>Odbrojavanje 3-2-1</b> pre snimanja, <b>Snimaj zvuk</b> sa zvučnika, <b>Snimaj kursor</b>, isključeno na početku.</li>",
   "ru": "<li><b>Обратный отсчёт 3-2-1</b> перед записью, <b>Записывать звук</b> из динамиков, <b>Записывать курсор</b>, сначала выключено.</li>"
  },
- "<li><b>Keep the bar after recording</b>: one press records the same area again, handy for retakes. </li>": {
-  "de": "<li><b>Leiste nach der Aufnahme behalten</b>: Ein Druck nimmt denselben Bereich erneut auf, praktisch für Wiederholungen. </li>",
-  "es": "<li><b>Mantener la barra al terminar</b>: una pulsación graba la misma zona otra vez, útil para repetir tomas. </li>",
-  "fr": "<li><b>Garder la barre après l'enregistrement</b> : un appui enregistre à nouveau la même zone, pratique pour refaire une prise. </li>",
-  "it": "<li><b>Tieni la barra dopo la registrazione</b>: un tocco registra di nuovo la stessa area, comodo per rifare una ripresa. </li>",
-  "pt": "<li><b>Manter a barra após gravar</b>: um toque grava a mesma área de novo, prático para refazer. </li>",
-  "sr": "<li><b>Zadrži traku posle snimanja</b>: jedan pritisak ponovo snima isti deo, zgodno za ponovljene snimke. </li>",
-  "ru": "<li><b>Оставлять панель после записи</b>: одно нажатие снова записывает ту же область, удобно для повторных дублей. </li>"
+ "<li><b>Keep last selection</b>: the area stays marked after you stop, so one press records it again. Handy for retakes. </li>": {
+  "de": "<li><b>Letzte Auswahl behalten</b>: der Bereich bleibt nach dem Stoppen markiert, ein Druck nimmt ihn erneut auf. Praktisch für Wiederholungen. </li>",
+  "es": "<li><b>Conservar la última selección</b>: el área sigue marcada al parar, y una pulsación la graba otra vez. Útil para repetir tomas. </li>",
+  "fr": "<li><b>Garder la dernière sélection</b>: la zone reste marquée après l'arrêt, une pression l'enregistre à nouveau. Pratique pour refaire une prise. </li>",
+  "it": "<li><b>Mantieni l'ultima selezione</b>: l'area resta segnata dopo lo stop, una pressione la registra di nuovo. Comodo per rifare una ripresa. </li>",
+  "pt": "<li><b>Manter a última seleção</b>: a área continua marcada depois de parar, um toque grava de novo. Prático para repetir. </li>",
+  "sr": "<li><b>Zadrži poslednji izbor</b>: oblast ostaje označena posle zaustavljanja, jedan pritisak je snima ponovo. Zgodno za ponovne snimke. </li>",
+  "ru": "<li><b>Сохранять последнюю область</b>: область остаётся отмеченной после остановки, одно нажатие снова её записывает. Удобно для дублей. </li>"
  },
  "<li><b>Save recordings to</b>, <b>Language</b>, <b>Start with Windows</b> or <b>Open at login</b> on Mac, <b>Check for updates</b>.</li>": {
   "de": "<li><b>Aufnahmen speichern in</b>, <b>Sprache</b>, <b>Mit Windows starten</b> oder <b>Bei der Anmeldung öffnen</b> auf dem Mac, <b>Nach Updates suchen</b>.</li>",
