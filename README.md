@@ -52,6 +52,10 @@ Open **Settings** from the tray icon (Windows) or the menu bar icon (Mac).
 
 If DrawnCut saves you time, a ⭐ helps other people find it.
 
+**Share it:**
+
+[![X](https://img.shields.io/badge/X-000000?style=for-the-badge&logo=x&logoColor=white)](https://x.com/intent/post?text=DrawnCut%3A%20record%20your%20screen%20at%2060%20fps%20with%20sound%2C%20cut%20it%20to%20the%20exact%20frame.%20Free%20for%20Mac%20and%20Windows.&url=https%3A%2F%2Fdrawncut.com%2F) [![Facebook](https://img.shields.io/badge/Facebook-1877F2?style=for-the-badge&logo=facebook&logoColor=white)](https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Fdrawncut.com%2F) [![LinkedIn](https://img.shields.io/badge/LinkedIn-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fdrawncut.com%2F) [![Reddit](https://img.shields.io/badge/Reddit-FF4500?style=for-the-badge&logo=reddit&logoColor=white)](https://www.reddit.com/submit?url=https%3A%2F%2Fdrawncut.com%2F&title=DrawnCut%3A%20record%20your%20screen%20at%2060%20fps%20with%20sound%2C%20cut%20it%20to%20the%20exact%20frame.%20Free%20for%20Mac%20and%20Windows.) [![Telegram](https://img.shields.io/badge/Telegram-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/share/url?url=https%3A%2F%2Fdrawncut.com%2F&text=DrawnCut%3A%20record%20your%20screen%20at%2060%20fps%20with%20sound%2C%20cut%20it%20to%20the%20exact%20frame.%20Free%20for%20Mac%20and%20Windows.) [![WhatsApp](https://img.shields.io/badge/WhatsApp-25D366?style=for-the-badge&logo=whatsapp&logoColor=white)](https://wa.me/?text=DrawnCut%3A%20record%20your%20screen%20at%2060%20fps%20with%20sound%2C%20cut%20it%20to%20the%20exact%20frame.%20Free%20for%20Mac%20and%20Windows.%20https%3A%2F%2Fdrawncut.com%2F)
+
 ## Under the hood
 
 For the curious.
