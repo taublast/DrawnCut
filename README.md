@@ -78,7 +78,7 @@ cargo build --release
 
 ## Hire Me
 
-Need an app like this? I build cross-platform apps for desktop, mobile and web. **[Hire Me](https://taublast.github.io/about/)**
+Need an app like this? Building cross-platform apps for desktop, mobile and web. **[Contact](https://taublast.github.io/about/)**
 
 ## License
 
