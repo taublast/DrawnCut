@@ -60,13 +60,13 @@ If DrawnCut saves you time, a ⭐ helps other people find it.
 
 For the curious.
 
+- **One codebase, drawn UI.** Written in Rust with [DrawnUI for Rust](https://crates.io/crates/drawnui): the same code draws the app on Windows, Mac and in the browser, with pixel-pefect UI.
 - **Capture without slowing you down.** Frames come straight from the system as GPU textures: Windows.Graphics.Capture on Windows, ScreenCaptureKit on Mac. Cropping, color conversion and H.264 encoding run on the GPU and its media engine (NVENC, Quick Sync, AMF, VideoToolbox), so no frame passes through the CPU and the app you record keeps its frame rate.
 - **True 60 fps.** Video sits on an exact 1/60 s grid, and sound (what your speakers play) is stamped on the same clock.
 - **Invisible controls.** The recorder's own bar never shows in the video.
 - **Browser cutter.** The web version plays your video locally and encodes the cut with [Mediabunny](https://mediabunny.dev) (WebCodecs). Nothing leaves your computer.
-- **One codebase, drawn UI.** Written in Rust with [DrawnUI for Rust](https://crates.io/crates/drawnui): the same code draws the app on Windows, Mac and in the browser.
 
-### Build it yourself
+### Build yourself
 
 ```
 cargo build --release
