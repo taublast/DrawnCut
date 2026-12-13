@@ -178,6 +178,16 @@ fn ask_thumbs(path: &Path, info: VideoInfo) {
     platform::thumbnails(&path.clone(), times, height, move |frames| post(Event::Thumbs(path, frames)));
 }
 
+/// A narrow window (a phone upright): the menu is a hamburger and the rows keep what fits.
+fn narrow(app: &App) -> bool {
+    app.menu.narrow == Some(true)
+}
+
+/// Where the player is, of the whole video.
+fn position_text(app: &App) -> String {
+    app.cutter.cut.as_ref().map_or(String::new(), |c| format!("{} / {}", time_text(c.position), time_text(c.info.duration)))
+}
+
 /// The faces were built again (a language change): the open video shows in the new ones.
 pub fn rebuilt(app: &mut App, cx: &mut Cx) {
     let c = &app.cutter;
@@ -705,24 +715,33 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                     .vertical_options(LayoutOptions::Center)
                     .horizontal_options(LayoutOptions::Start)
                     .observe(|me, app: &App| {
-                        me.set_text(app.cutter.cut.as_ref().map_or(String::new(), |c| {
-                            format!("{} / {}", time_text(c.position), time_text(c.info.duration))
-                        }))
+                        me.set_is_visible(!narrow(app));
+                        me.set_text(position_text(app));
                     }),
                 SkiaRow::new().spacing(6).center().children((
                     // Undo, redo; then the kept part's start and end here; then playback.
+                    // A narrow window (a phone) keeps the marks and the player; Undo, Redo, Home and End
+                    // stay in its menu.
                     app::icon_button(icon(UNDO), undo_hint(), |_| post(Event::CutKey("Undo")))
-                        .observe(|me, app: &App| me.set_opacity(if app.cutter.undo.is_empty() { 0.5 } else { 1.0 })),
+                        .observe(|me, app: &App| {
+                            me.set_is_visible(!narrow(app));
+                            me.set_opacity(if app.cutter.undo.is_empty() { 0.5 } else { 1.0 })
+                        }),
                     app::icon_button(icon(REDO), redo_hint(), |_| post(Event::CutKey("Redo")))
-                        .observe(|me, app: &App| me.set_opacity(if app.cutter.redo.is_empty() { 0.5 } else { 1.0 })),
-                    app::icon_button(icon(MARK_START), tr("Start the cut at this frame (I)"), |_| post(Event::CutKey("KeyI"))).margin((16, 0, 0, 0)),
+                        .observe(|me, app: &App| {
+                            me.set_is_visible(!narrow(app));
+                            me.set_opacity(if app.cutter.redo.is_empty() { 0.5 } else { 1.0 })
+                        }),
+                    app::icon_button(icon(MARK_START), tr("Start the cut at this frame (I)"), |_| post(Event::CutKey("KeyI")))
+                        .observe(|me, app: &App| me.set_margin(if narrow(app) { (0.0, 0.0, 0.0, 0.0) } else { (16.0, 0.0, 0.0, 0.0) })),
                     app::icon_button(icon(MARK_END), tr("End the cut at this frame (O)"), |_| post(Event::CutKey("KeyO"))),
                     app::icon_button(
                         SkiaSvg::from_string(STEP_BACK).width_request(16).height_request(16).center().tint_color(app::TEXT),
                         tr("Go to the start of the cut (Home)"),
                         |_| post(Event::CutKey("Home")),
                     )
-                    .margin((10, 0, 0, 0)),
+                    .margin((10, 0, 0, 0))
+                    .observe(|me, app: &App| me.set_is_visible(!narrow(app))),
                     app::icon_button(
                         SkiaSvg::from_string(FRAME_BACK).width_request(16).height_request(16).center().tint_color(app::TEXT),
                         tr("Previous frame"),
@@ -746,19 +765,25 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                         SkiaSvg::from_string(STEP_ON).width_request(16).height_request(16).center().tint_color(app::TEXT),
                         tr("Go to the end of the cut (End)"),
                         |_| post(Event::CutKey("End")),
-                    ),
+                    )
+                    .observe(|me, app: &App| me.set_is_visible(!narrow(app))),
                
                 )),
             )),
             Build::new(Timeline::default()).row(3).fill_x().height_request(TIMELINE).assign(&mut app.cutter.timeline).observe(|me, app: &App| me.set_is_visible(app.cutter.cut.is_some())),
             // Open, mark, what happens, save.
             SkiaRow::new().row(4).fill_x().height_request(ROW).spacing(8).observe(ready).children((
-                app::text_button(tr("Open video…"), tr("Open another video"), |app| choose(app)),
+                app::text_button(tr("Open video…"), tr("Open another video"), |app| choose(app))
+                    .observe(|me, app: &App| me.set_is_visible(!narrow(app))),
                 SkiaLabel::new("")
                     .font_size(13)
                     .text_color(app::MUTED)
                                         .vertical_options(LayoutOptions::Center)
                     .observe(|me, app: &App| {
+                        // A narrow window shows here where the player is instead.
+                        if narrow(app) {
+                            return me.set_text(position_text(app));
+                        }
                         me.set_text(app.cutter.cut.as_ref().map_or(String::new(), |c| {
                             let (start, end, length) = (time_text(c.start), time_text(c.end), time_text(c.end - c.start));
                             trf("Start {start} · End {end} · Length {length}", &[("start", &start), ("end", &end), ("length", &length)])
@@ -783,7 +808,10 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                         });
                         let s = &app.settings;
                         let key = |k: &str| crate::settings::key_label(k);
-                        me.set_text(if app.cutter.note.is_empty() {
+                        me.set_text(if app.cutter.note.is_empty() && narrow(app) {
+                            // No keyboard on a phone: no key hints.
+                            String::new()
+                        } else if app.cutter.note.is_empty() {
                             let keys = [("play", key(&s.key_play)), ("previous", key(&s.key_previous)), ("next", key(&s.key_next))];
                             let keys: Vec<(&str, &str)> = keys.iter().map(|(n, k)| (*n, k.as_str())).collect();
                             trf("{play} plays · {previous} {next} step a frame · I start · O end", &keys)

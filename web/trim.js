@@ -21,6 +21,9 @@ let saving = false; // a trim being encoded: the video open stays until it is do
 const video = document.createElement("video");
 video.playsInline = true;
 video.preload = "auto";
+// In the page, out of sight: iPhone Safari decodes no picture for a <video> outside the document.
+video.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none";
+document.body.appendChild(video);
 
 const picker = document.createElement("input");
 picker.type = "file";
@@ -98,6 +101,10 @@ video.addEventListener("ended", () => {
   }
 });
 
+/// `promise`, or an error naming `step` after 15 s: a stall shows as a message, never as nothing.
+const within = (promise, step) =>
+  Promise.race([promise, new Promise((_, fail) => setTimeout(() => fail(new Error(`${step} took too long`)), 15000))]);
+
 async function open(f) {
   if (saving) {
     M._trim_busy();
@@ -113,19 +120,29 @@ async function open(f) {
     // save reads it again.
     f = new File([await f.arrayBuffer()], f.name, { type: f.type });
     const input = new MB.Input({ source: new MB.BlobSource(f), formats: MB.ALL_FORMATS });
-    const track = await input.getPrimaryVideoTrack();
+    const track = await within(input.getPrimaryVideoTrack(), "reading the video");
     if (!track) throw new Error("no video in this file");
-    const fps = (await track.computePacketStats(120)).averagePacketRate;
-    const duration = await input.computeDuration();
+    const fps = (await within(track.computePacketStats(120), "reading the frame rate")).averagePacketRate;
+    const duration = await within(input.computeDuration(), "reading the length");
     // The video open now stays playable until the new one is: back to it if this one fails.
     const old = { url, at: video.currentTime };
     const next = URL.createObjectURL(f);
     video.src = next;
     try {
-      await new Promise((ok, fail) => {
-        video.onloadeddata = ok;
+      // The first picture: iPhone Safari reads only the file's header until the video plays, so
+      // it plays muted for a moment (no tap needed for that) and stops on the first frame.
+      await within(new Promise((ok, fail) => {
+        video.onloadedmetadata = ok;
         video.onerror = () => fail(new Error("the browser cannot play this video"));
-      });
+      }), "opening the video");
+      if (video.readyState < 2) {
+        video.muted = true;
+        await video.play().catch(() => {});
+        video.pause();
+        video.muted = false;
+      }
+      video.currentTime = 0;
+      await within(new Promise((ok) => (video.readyState >= 2 && !video.seeking ? ok() : video.addEventListener("seeked", ok, { once: true }))), "showing the first frame");
     } catch (e) {
       URL.revokeObjectURL(next);
       if (old.url) {
