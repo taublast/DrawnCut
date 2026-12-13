@@ -76,6 +76,10 @@ cargo build --release
 - Mac: macOS 14 or newer. `./mac.sh dev` builds `DrawnCut.app` for this Mac; `./mac.sh` builds the signed, notarized release `.dmg`.
 - Web: `web.ps1` builds the browser cutter into `dist\`.
 
+## Hire Me
+
+Need an app like this? I build cross-platform apps for desktop, mobile and web. **[Hire Me](https://taublast.github.io/about/)**
+
 ## License
 
 MIT
