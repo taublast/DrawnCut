@@ -9,6 +9,15 @@ Safe: video never leaves your device, no account needed, open-source!
 
 **[Download for Mac and Windows](https://drawncut.com/download)** · **[Trim existing video in your browser](https://drawncut.com)**
 
+## Features
+
+- Smooth 60 fps video with sound, as smooth as what you see on screen
+- Cuts result as you wish before sharing
+- Small MP4 files with high FPS, ready to share on chat, X, YouTube etc
+- Same area again with one key, for retakes
+- Countdown, mouse cursor on or off, any shape or 16:9, 9:16, 1:1
+- Localized to different languages
+- 
 ## How to use
 
 **Install**  
