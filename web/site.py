@@ -36,7 +36,8 @@ OG_LOCALE = {"en": "en_US", "de": "de_DE", "es": "es_ES", "fr": "fr_FR", "it": "
 
 def social(s, lang, url):
     """Link previews (Open Graph, X) and the app's structured data, from the page's own title and description."""
-    title = re.search(r"<title>(.*?)</title>", s).group(1)
+    # A page can give its link previews a shorter title than its <title>: <!--og:title ...-->.
+    title = (re.search(r"<!--og:title (.*?)-->", s) or re.search(r"<title>(.*?)</title>", s)).group(1)
     desc = re.search(r'<meta name="description" content="(.*?)"', s).group(1)
     data = json.dumps({"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "DrawnCut",
                        "url": SITE + "/", "description": desc, "inLanguage": "sr-Latn" if lang == "sr" else lang,

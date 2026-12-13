@@ -610,5 +610,14 @@
   "pt": "<li>A gravação começa na hora. Pressione o atalho de novo, ou o botão de parar na barrinha, para terminar. O vídeo vai para a pasta Vídeos.</li>",
   "sr": "<li>Snimanje počinje odmah. Ponovo pritisni prečicu, ili dugme za zaustavljanje na maloj traci, da završiš. Video ide u tvoj folder Video.</li>",
   "ru": "<li>Запись начинается сразу. Чтобы закончить, нажмите клавишу ещё раз или кнопку остановки на маленькой панели. Видео сохраняется в папку «Видео».</li>"
+ },
+ "<!--og:title Free video recording and trimming tools-->": {
+  "de": "<!--og:title Kostenlose Tools zum Aufnehmen und Schneiden von Videos-->",
+  "es": "<!--og:title Herramientas gratis para grabar y recortar vídeo-->",
+  "fr": "<!--og:title Outils gratuits pour enregistrer et découper des vidéos-->",
+  "it": "<!--og:title Strumenti gratis per registrare e tagliare video-->",
+  "pt": "<!--og:title Ferramentas grátis para gravar e cortar vídeos-->",
+  "sr": "<!--og:title Besplatni alati za snimanje i sečenje videa-->",
+  "ru": "<!--og:title Бесплатные инструменты для записи и обрезки видео-->"
  }
 }
