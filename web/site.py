@@ -1,6 +1,6 @@
 """Writes the site's pages in every language into dist: English at the root, the others under
 /de/, /es/... Texts come from site-i18n.json (English text -> translation). Run by web.ps1."""
-import json, os, re, sys, datetime
+import json, os, re, sys, datetime, hashlib
 
 SITE = "https://drawncut.com"
 # English first, then by their own names, Latin script before Cyrillic (as in the app).
@@ -53,8 +53,14 @@ def social(s, lang, url):
             f'<meta name="twitter:card" content="summary_large_image" />\n<meta name="twitter:image" content="{SITE}/og.png" />\n'
             f'<meta name="theme-color" content="#12141a" />\n<script type="application/ld+json">{data}</script>\n')
 
+def stamp(file):
+    """A short hash of a page file: its address changes with its content, so no browser keeps an old copy."""
+    return hashlib.sha256(open(os.path.join(here, file), "rb").read()).hexdigest()[:10]
+
 def page(name, lang):
     s = open(os.path.join(here, name), encoding="utf-8").read()
+    for f in ["site.css", "downloads.js"]:
+        s = s.replace(f'"{f}"', f'"{f}?v={stamp(f)}"')
     if lang != "en":
         for en, tr in texts.items():
             s = s.replace(en, tr[lang])
