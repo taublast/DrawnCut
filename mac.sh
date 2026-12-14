@@ -8,12 +8,11 @@
 #                       here: the signature stays the same between builds, so the Screen Recording
 #                       permission given once stays (an ad-hoc signature changes with every build)
 #
-# Signing and notarizing go through the Apple ID that Xcode is signed in to (Xcode > Settings >
-# Accounts, a member of the team): `xcodebuild -exportArchive` with Developer ID and automatic
-# signing signs with the team's cloud-managed Developer ID certificate and submits for notarization.
-# Nothing of the account is stored here. The team: MAC_TEAM from the environment or
-# mac-signing.properties (MAC_TEAM=..., not in git). The disk image itself is notarized and stapled
-# with the notarytool profile MAC_NOTARY_PROFILE (default `notary`).
+# Signing and notarizing happen on this Mac: the team's "Developer ID Application" identity in the
+# login keychain signs the app and the disk image, and notarytool's stored credentials (profile
+# MAC_NOTARY_PROFILE, default `notary`, made once with `xcrun notarytool store-credentials`) send
+# both to Apple. No Xcode account is used. The team: MAC_TEAM from the environment or
+# mac-signing.properties (MAC_TEAM=..., not in git).
 set -eu
 cd "$(dirname "$0")"
 root="$PWD"
@@ -133,103 +132,68 @@ codesign --force --options runtime --sign - "$app"
 echo "built: $app"
 [ "$action" = build ] && exit 0
 
-# 3. Developer ID and notarization through Xcode's account: a hand-made archive is all
-# `xcodebuild -exportArchive` needs.
+# 3. Developer ID and notarization on this Mac: the Developer ID Application identity of the team
+# in the login keychain, and notarytool's stored credentials (`xcrun notarytool store-credentials`).
 # The team is never guessed: a keychain can hold certificates of several teams.
 team="${MAC_TEAM:-}"
 [ -n "$team" ] || { echo "set MAC_TEAM (the team to sign for) in the environment or mac-signing.properties"; exit 1; }
+profile="${MAC_NOTARY_PROFILE:-notary}"
+devid=$(security find-identity -v -p codesigning | sed -n "s/.*\"\(Developer ID Application: [^\"]*($team)\)\".*/\1/p" | head -1)
+[ -n "$devid" ] || { echo "no \"Developer ID Application: ... ($team)\" identity in the keychain" >&2; exit 1; }
+xcrun notarytool history --keychain-profile "$profile" > /dev/null 2>&1 || {
+    echo "notarytool has no working profile \"$profile\": run xcrun notarytool store-credentials $profile --apple-id <id> --team-id $team" >&2
+    exit 1
+}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-archive="$work/$name.xcarchive"
-rm -rf "$archive" "$work/uploaded" "$work/notarized"
-mkdir -p "$archive/Products/Applications"
-cp -R "$app" "$archive/Products/Applications/"
-cat > "$archive/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>ArchiveVersion</key><integer>2</integer>
-    <key>Name</key><string>$name</string>
-    <key>SchemeName</key><string>$name</string>
-    <key>CreationDate</key><date>$(date -u +%Y-%m-%dT%H:%M:%SZ)</date>
-    <key>ApplicationProperties</key><dict>
-        <key>ApplicationPath</key><string>Applications/$name.app</string>
-        <key>CFBundleIdentifier</key><string>$bundle_id</string>
-        <key>CFBundleShortVersionString</key><string>$version</string>
-        <key>CFBundleVersion</key><string>$build_number</string>
-    </dict>
-</dict>
-</plist>
-PLIST
-cat > "$tmp/exportOptions.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>method</key><string>developer-id</string>
-    <key>teamID</key><string>$team</string>
-    <key>signingStyle</key><string>automatic</string>
-    <key>destination</key><string>upload</string>
-</dict>
-</plist>
-PLIST
-echo "signing with Developer ID and submitting for notarization"
-if ! xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$tmp/exportOptions.plist" \
-        -exportPath "$work/uploaded" -allowProvisioningUpdates > "$work/upload.log" 2>&1; then
-    echo "could not sign through the Apple account; see $work/upload.log" >&2
-    exit 1
-fi
-release=
-echo "waiting for notarization"
-for _ in $(seq 1 45); do
-    sleep 20
-    rm -rf "$work/notarized"
-    if xcodebuild -exportNotarizedApp -archivePath "$archive" -exportPath "$work/notarized" > "$work/notarize.log" 2>&1; then
-        release="$work/notarized/$name.app"
-        break
-    fi
-    # "Invalid" is Apple's verdict, not a wait: stop and show why.
-    if grep -q 'error: Invalid' "$work/notarize.log"; then
-        echo "notarization was refused; Apple's reasons:" >&2
-        for log in "$archive"/Submissions/*/notarization-log.json; do
-            [ -f "$log" ] && python3 -c 'import json,sys
-d = json.load(open(sys.argv[1]))
-print(" ", d.get("status"), "-", d.get("statusSummary"))
-for i in d.get("issues") or []:
-    print("  -", i.get("severity"), i.get("path", ""), i.get("message"))' "$log" >&2
-        done
+
+# Sends a file to Apple and waits; Apple's reasons are shown when it is refused.
+notarize() {
+    local file=$1 log=$2
+    xcrun notarytool submit "$file" --keychain-profile "$profile" --wait > "$log" 2>&1 || true
+    if ! grep -q "status: Accepted" "$log"; then
+        echo "notarization of $(basename "$file") was refused or failed; see $log" >&2
+        local id
+        id=$(sed -n 's/^ *id: //p' "$log" | head -1)
+        [ -n "$id" ] && xcrun notarytool log "$id" --keychain-profile "$profile" >&2
         exit 1
     fi
-done
-[ -n "$release" ] || { echo "notarization did not finish in time; run again (Apple keeps working on it)" >&2; exit 1; }
-xcrun stapler validate "$release" >/dev/null
-spctl --assess --type execute "$release" >/dev/null
+}
+
+# The app: hardened runtime and a secure timestamp (notarization refuses either missing). The same
+# designated requirement as the dev builds, so macOS keeps the Screen Recording grant across them.
+echo "signing with $devid"
+codesign --force --options runtime --timestamp --sign "$devid" \
+    -r="designated => anchor apple generic and identifier \"$bundle_id\" and certificate leaf[subject.OU] = \"$team\"" "$app"
+codesign --verify --strict "$app"
+echo "notarizing the app"
+ditto -c -k --keepParent "$app" "$tmp/$name.zip"
+notarize "$tmp/$name.zip" "$work/notarize.log"
+xcrun stapler staple "$app" >/dev/null
+xcrun stapler validate "$app" >/dev/null
+spctl --assess --type execute "$app"
 echo "app notarized, stapled, and Gatekeeper accepts it"
 
-# 4. The disk image: the app and a link to Applications to drag it onto. There is no Developer ID
-# key on this Mac to sign the image with (cloud signing covers apps only), so the image is
-# notarized and stapled as it is: the app inside carries its own signature and ticket.
-# The mounted volume shows the app's icon (.VolumeIcon.icns and the volume's custom icon flag).
+# 4. The disk image: the app and a link to Applications to drag it onto, the app's icon on the
+# volume. Gatekeeper judges the file that was downloaded, so the image itself is signed,
+# notarized and stapled too.
 dmg="$work/drawncut-${version//./}-mac.dmg"
 stage="$tmp/stage"
 mkdir -p "$stage"
-ditto "$release" "$stage/$name.app"
+ditto "$app" "$stage/$name.app"
 ln -s /Applications "$stage/Applications"
-cp "$release/Contents/Resources/$name.icns" "$stage/.VolumeIcon.icns"
+cp "$app/Contents/Resources/$name.icns" "$stage/.VolumeIcon.icns"
 rm -f "$dmg" "$tmp/rw.dmg"
 hdiutil create -volname "$name $version" -srcfolder "$stage" -ov -format UDRW "$tmp/rw.dmg" >/dev/null
 mount=$(hdiutil attach "$tmp/rw.dmg" -nobrowse -noautoopen | awk -F '\t' '/\/Volumes\// {print $NF}')
 xcrun SetFile -a C "$mount"
 hdiutil detach "$mount" -quiet
 hdiutil convert "$tmp/rw.dmg" -format UDZO -o "$dmg" >/dev/null
+codesign --force --timestamp --sign "$devid" "$dmg"
 echo "notarizing the disk image"
-xcrun notarytool submit "$dmg" --keychain-profile "${MAC_NOTARY_PROFILE:-notary}" --wait > "$work/dmg-notarize.log" 2>&1 || {
-    echo "the disk image was not notarized; see $work/dmg-notarize.log" >&2
-    exit 1
-}
-grep -q "status: Accepted" "$work/dmg-notarize.log" || { cat "$work/dmg-notarize.log" >&2; exit 1; }
+notarize "$dmg" "$work/dmg-notarize.log"
 xcrun stapler staple "$dmg" >/dev/null
 xcrun stapler validate "$dmg" >/dev/null
+spctl --assess --type open --context context:primary-signature "$dmg"
 shasum -a 256 "$dmg"
 echo "release: $dmg"
