@@ -1,39 +1,39 @@
 {
- "Free video recording and trimming tools": {
-  "de": "Kostenlose Tools zum Aufnehmen und Schneiden von Videos",
-  "es": "Herramientas gratis para grabar y recortar vídeos",
-  "fr": "Outils gratuits pour enregistrer et couper des vidéos",
-  "it": "Strumenti gratis per registrare e tagliare video",
-  "pt": "Ferramentas grátis para gravar e cortar vídeos",
-  "sr": "Besplatni alati za snimanje i sečenje videa",
-  "ru": "Бесплатные инструменты для записи и обрезки видео"
+ "Free Online Video Trimmer – No Upload Required": {
+  "de": "Videos kostenlos online schneiden – ohne Upload",
+  "es": "Recortar vídeos gratis online sin subirlos",
+  "fr": "Couper une vidéo en ligne gratuitement, sans envoi",
+  "it": "Taglia video online gratis senza caricarli",
+  "pt": "Cortar vídeos online grátis sem os enviar",
+  "sr": "Besplatno skraćivanje videa bez otpremanja",
+  "ru": "Обрезать видео онлайн бесплатно без загрузки на сервер"
  },
- "Record any area of your screen at 60 fps with sound, then trim the result to share as MP4. Free for Mac and Windows, plus a free video cutter right in your browser.": {
-  "de": "Nimm einen beliebigen Bereich deines Bildschirms mit 60 fps und Ton auf und schneide das Ergebnis zum Teilen als MP4 zu. Kostenlos für Mac und Windows, dazu ein kostenloser Videoschnitt direkt im Browser.",
-  "es": "Graba cualquier zona de tu pantalla a 60 fps con sonido y recorta el resultado para compartirlo en MP4. Gratis para Mac y Windows, y además un cortador de vídeo gratis en tu navegador.",
-  "fr": "Enregistrez n'importe quelle zone de votre écran à 60 fps avec le son, puis découpez le résultat pour le partager en MP4. Gratuit pour Mac et Windows, avec en plus un découpeur vidéo gratuit dans votre navigateur.",
-  "it": "Registra qualsiasi area dello schermo a 60 fps con l'audio, poi taglia il risultato da condividere in MP4. Gratis per Mac e Windows, più un taglia-video gratis nel browser.",
-  "pt": "Grave qualquer área da sua tela a 60 fps com som e corte o resultado para compartilhar em MP4. Grátis para Mac e Windows, e ainda um cortador de vídeo grátis no navegador.",
-  "sr": "Snimaj bilo koji deo ekrana u 60 fps sa zvukom, pa iseci rezultat za deljenje kao MP4. Besplatno za Mac i Windows, a tu je i besplatno sečenje videa u pregledaču.",
-  "ru": "Записывайте любую область экрана с 60 fps и звуком, затем обрежьте результат, чтобы поделиться им в MP4. Бесплатно для Mac и Windows, а ещё бесплатная обрезка видео прямо в браузере."
+ "Trim MP4 videos frame by frame in your browser. Preview and save clips for free without uploads, accounts or watermarks.": {
+  "de": "Schneide MP4-Videos im Browser bildgenau zu. Vorschau und Export sind kostenlos, ohne Upload, Konto oder Wasserzeichen.",
+  "es": "Recorta vídeos MP4 fotograma a fotograma en tu navegador. Previsualiza y guarda tus clips gratis, sin subir archivos, registrarte ni añadir marcas de agua.",
+  "fr": "Coupez vos vidéos MP4 à l’image près dans votre navigateur. Prévisualisez et enregistrez vos extraits gratuitement, sans envoi, compte ni filigrane.",
+  "it": "Taglia video MP4 al fotogramma nel browser. Guarda l’anteprima e salva le clip gratis, senza caricare file, registrarti o aggiungere filigrane.",
+  "pt": "Corte vídeos MP4 ao fotograma no navegador. Pré-visualize e guarde excertos grátis, sem enviar ficheiros, criar conta ou adicionar marcas de água.",
+  "sr": "Skratite MP4 video kadar po kadar u pregledaču. Pregledajte i sačuvajte snimak besplatno, bez otpremanja, naloga ili vodenog žiga.",
+  "ru": "Обрезайте MP4 с точностью до кадра прямо в браузере. Просматривайте и сохраняйте фрагменты бесплатно, без отправки на сервер, регистрации и водяных знаков."
  },
- "Download DrawnCut for Mac and Windows": {
-  "de": "DrawnCut für Mac und Windows herunterladen",
-  "es": "Descarga DrawnCut para Mac y Windows",
-  "fr": "Télécharger DrawnCut pour Mac et Windows",
-  "it": "Scarica DrawnCut per Mac e Windows",
-  "pt": "Baixe o DrawnCut para Mac e Windows",
-  "sr": "Preuzmite DrawnCut za Mac i Windows",
-  "ru": "Скачать DrawnCut для Mac и Windows"
+ "Free 60 FPS Screen Recorder for Mac and Windows": {
+  "de": "Kostenloser Bildschirmrekorder für Mac und Windows mit 60 fps",
+  "es": "Grabador de pantalla gratis a 60 fps para Mac y Windows",
+  "fr": "Enregistreur d’écran gratuit à 60 i/s pour Mac et Windows",
+  "it": "Registratore dello schermo gratuito a 60 fps per Mac e Windows",
+  "pt": "Gravador de ecrã gratuito a 60 fps para Mac e Windows",
+  "sr": "Besplatno snimanje ekrana pri 60 fps za Mac i Windows",
+  "ru": "Бесплатная запись экрана в 60 FPS для Mac и Windows"
  },
- "DrawnCut records part of your screen at 60 fps with sound, then you trim the result to share as MP4. Free for Mac and Windows.": {
-  "de": "DrawnCut nimmt einen Teil deines Bildschirms mit 60 fps und Ton auf, dann schneidest du das Ergebnis zum Teilen als MP4 zu. Kostenlos für Mac und Windows.",
-  "es": "DrawnCut graba parte de tu pantalla a 60 fps con sonido y luego recortas el resultado para compartirlo en MP4. Gratis para Mac y Windows.",
-  "fr": "DrawnCut enregistre une partie de votre écran à 60 fps avec le son, puis vous découpez le résultat pour le partager en MP4. Gratuit pour Mac et Windows.",
-  "it": "DrawnCut registra parte dello schermo a 60 fps con l'audio, poi tagli il risultato da condividere in MP4. Gratis per Mac e Windows.",
-  "pt": "O DrawnCut grava parte da sua tela a 60 fps com som, e depois você corta o resultado para compartilhar em MP4. Grátis para Mac e Windows.",
-  "sr": "DrawnCut snima deo ekrana u 60 fps sa zvukom, a ti onda isečeš rezultat za deljenje kao MP4. Besplatno za Mac i Windows.",
-  "ru": "DrawnCut записывает часть экрана с 60 fps и звуком, а затем вы обрезаете результат, чтобы поделиться им в MP4. Бесплатно для Mac и Windows."
+ "Record any screen area at 60 fps with system audio. Retake, trim and save as MP4 with DrawnCut, free and open source for Mac and Windows.": {
+  "de": "Nimm jeden Bildschirmbereich mit 60 fps und Systemton auf. Wiederhole die Aufnahme, schneide sie zu und speichere sie als MP4. Kostenlos und quelloffen.",
+  "es": "Graba cualquier zona de la pantalla a 60 fps con audio del sistema. Repite, recorta y guarda en MP4 con DrawnCut, gratis y de código abierto.",
+  "fr": "Enregistrez une zone de l’écran à 60 i/s avec le son du système. Refaites la prise, coupez et exportez en MP4 avec DrawnCut, libre et gratuit.",
+  "it": "Registra un’area dello schermo a 60 fps con audio di sistema. Ripeti, taglia e salva in MP4 con DrawnCut, gratuito e open source.",
+  "pt": "Grave uma área do ecrã a 60 fps com som do sistema. Repita, corte e guarde em MP4 com o DrawnCut, gratuito e de código aberto.",
+  "sr": "Snimite deo ekrana pri 60 fps sa zvukom sistema. Ponovite snimanje, skratite i sačuvajte kao MP4. DrawnCut je besplatan i otvorenog koda.",
+  "ru": "Записывайте часть экрана при 60 FPS с системным звуком. Повторите дубль, обрежьте и сохраните в MP4. DrawnCut бесплатен, исходный код открыт."
  },
  ">Screen recorder<": {
   "de": ">Bildschirmrekorder<",
@@ -53,14 +53,14 @@
   "sr": ">Preuzimanje<",
   "ru": ">Скачать<"
  },
- "Trim any video <em>to the exact frame</em>": {
-  "de": "Schneide jedes Video <em>aufs Bild genau</em>",
-  "es": "Recorta cualquier vídeo <em>al fotograma exacto</em>",
-  "fr": "Coupez n'importe quelle vidéo <em>à l'image près</em>",
-  "it": "Taglia qualsiasi video <em>al fotogramma esatto</em>",
-  "pt": "Corte qualquer vídeo <em>no quadro exato</em>",
-  "sr": "Isecite bilo koji video <em>tačno na kadar</em>",
-  "ru": "Обрезка видео <em>с точностью до кадра</em>"
+ "Free online <em>video trimmer</em>": {
+  "de": "Videos online <em>kostenlos schneiden</em>",
+  "es": "Recorta vídeos <em>gratis online</em>",
+  "fr": "Coupez vos vidéos <em>en ligne gratuitement</em>",
+  "it": "Taglia video <em>online gratis</em>",
+  "pt": "Corte vídeos <em>online grátis</em>",
+  "sr": "Besplatno <em>skraćivanje videa</em> u pregledaču",
+  "ru": "Обрезка видео <em>онлайн бесплатно</em>"
  },
  "Right in your browser. Drop a video, set start and end, save.": {
   "de": "Direkt im Browser. Video ablegen, Anfang und Ende setzen, speichern.",
@@ -206,14 +206,14 @@
   "sr": ">Napravljeno uz DrawnUI<",
   "ru": ">Сделано на DrawnUI<"
  },
- "DrawnCut for <em>Mac and Windows</em>": {
-  "de": "DrawnCut für <em>Mac und Windows</em>",
-  "es": "DrawnCut para <em>Mac y Windows</em>",
-  "fr": "DrawnCut pour <em>Mac et Windows</em>",
-  "it": "DrawnCut per <em>Mac e Windows</em>",
-  "pt": "DrawnCut para <em>Mac e Windows</em>",
-  "sr": "DrawnCut za <em>Mac i Windows</em>",
-  "ru": "DrawnCut для <em>Mac и Windows</em>"
+ "Free screen recorder for <em>Mac and Windows</em>": {
+  "de": "Kostenloser Bildschirmrekorder für <em>Mac und Windows</em>",
+  "es": "Grabador de pantalla gratis para <em>Mac y Windows</em>",
+  "fr": "Enregistreur d’écran gratuit pour <em>Mac et Windows</em>",
+  "it": "Registratore dello schermo gratuito per <em>Mac e Windows</em>",
+  "pt": "Gravador de ecrã gratuito para <em>Mac e Windows</em>",
+  "sr": "Besplatno snimanje ekrana za <em>Mac i Windows</em>",
+  "ru": "Бесплатная запись экрана для <em>Mac и Windows</em>"
  },
  "Record part of your screen with one key, then trim it to the exact frame.": {
   "de": "Nimm einen Teil des Bildschirms mit einer Taste auf und schneide ihn aufs Bild genau.",
@@ -611,15 +611,6 @@
   "sr": "<li>Snimanje počinje odmah. Ponovo pritisni prečicu, ili dugme za zaustavljanje na maloj traci, da završiš. Video ide u tvoj folder Video.</li>",
   "ru": "<li>Запись начинается сразу. Чтобы закончить, нажмите клавишу ещё раз или кнопку остановки на маленькой панели. Видео сохраняется в папку «Видео».</li>"
  },
- "<!--og:title Free video recording and trimming tools-->": {
-  "de": "<!--og:title Kostenlose Tools zum Aufnehmen und Schneiden von Videos-->",
-  "es": "<!--og:title Herramientas gratis para grabar y recortar vídeo-->",
-  "fr": "<!--og:title Outils gratuits pour enregistrer et découper des vidéos-->",
-  "it": "<!--og:title Strumenti gratis per registrare e tagliare video-->",
-  "pt": "<!--og:title Ferramentas grátis para gravar e cortar vídeos-->",
-  "sr": "<!--og:title Besplatni alati za snimanje i sečenje videa-->",
-  "ru": "<!--og:title Бесплатные инструменты для записи и обрезки видео-->"
- },
  "<h3>Where is the source code?</h3>": {
   "de": "<h3>Wo ist der Quellcode?</h3>",
   "es": "<h3>¿Dónde está el código fuente?</h3>",
@@ -637,5 +628,95 @@
   "pt": "<p>No GitHub: ",
   "sr": "<p>Na GitHub-u: ",
   "ru": "<p>На GitHub: "
+ },
+ "How to trim videos online": {
+  "de": "So schneidest du Videos online zu",
+  "es": "Cómo recortar vídeos online",
+  "fr": "Comment couper une vidéo en ligne",
+  "it": "Come tagliare video online",
+  "pt": "Como cortar vídeos online",
+  "sr": "Kako skratiti video u pregledaču",
+  "ru": "Как обрезать видео онлайн"
+ },
+ "Open your video, drag both yellow handles to set start and end frames, then preview and save your clip as MP4.": {
+  "de": "Öffne dein Video und lege mit den beiden gelben Griffen Start- und Endbild fest. Prüfe die Vorschau und speichere den Clip als MP4.",
+  "es": "Abre tu vídeo y arrastra los dos controles amarillos para elegir el primer y último fotograma. Revisa el resultado y guárdalo en MP4.",
+  "fr": "Ouvrez votre vidéo et faites glisser les deux poignées jaunes pour choisir les images de début et de fin. Vérifiez l’aperçu et enregistrez en MP4.",
+  "it": "Apri il video e trascina i due cursori gialli per scegliere i fotogrammi iniziale e finale. Controlla l’anteprima e salva in MP4.",
+  "pt": "Abra o vídeo e arraste os dois controlos amarelos para escolher os fotogramas inicial e final. Veja a pré-visualização e guarde em MP4.",
+  "sr": "Otvorite video i prevucite dve žute ručice da odredite prvi i poslednji kadar. Pregledajte snimak i sačuvajte ga kao MP4.",
+  "ru": "Откройте видео и перетащите два жёлтых маркера, чтобы выбрать первый и последний кадры. Проверьте результат и сохраните в MP4."
+ },
+ "Where does my video go?": {
+  "de": "Wo bleibt mein Video?",
+  "es": "¿Adónde va mi vídeo?",
+  "fr": "Où va ma vidéo ?",
+  "it": "Dove finisce il video?",
+  "pt": "Para onde vai o meu vídeo?",
+  "sr": "Gde završava moj video?",
+  "ru": "Куда отправляется видео?"
+ },
+ "Your browser processes video on your device. DrawnCut never uploads it or changes your original file.": {
+  "de": "Dein Browser verarbeitet das Video auf deinem Gerät. DrawnCut lädt es nicht hoch und verändert die Originaldatei nicht.",
+  "es": "Tu navegador procesa el vídeo en tu dispositivo. DrawnCut no lo sube ni modifica el archivo original.",
+  "fr": "Votre navigateur traite la vidéo sur votre appareil. DrawnCut ne l’envoie pas et ne modifie pas l’original.",
+  "it": "Il browser elabora il video sul dispositivo. DrawnCut non lo carica online e non modifica il file originale.",
+  "pt": "O navegador processa o vídeo no seu dispositivo. O DrawnCut não envia o vídeo nem altera o ficheiro original.",
+  "sr": "Pregledač obrađuje video na vašem uređaju. DrawnCut ga ne šalje na server i ne menja original.",
+  "ru": "Браузер обрабатывает видео на вашем устройстве. DrawnCut не отправляет его на сервер и не меняет исходный файл."
+ },
+ "Can I trim videos without watermarks?": {
+  "de": "Kann ich Videos ohne Wasserzeichen schneiden?",
+  "es": "¿Puedo recortar vídeos sin marcas de agua?",
+  "fr": "Puis-je couper une vidéo sans filigrane ?",
+  "it": "Posso tagliare video senza filigrana?",
+  "pt": "Posso cortar vídeos sem marca de água?",
+  "sr": "Mogu li da skratim video bez vodenog žiga?",
+  "ru": "Можно ли обрезать видео без водяного знака?"
+ },
+ "Yes. DrawnCut adds no watermark. Export is free and requires no account.": {
+  "de": "Ja. DrawnCut fügt kein Wasserzeichen hinzu. Der Export ist kostenlos und ohne Konto möglich.",
+  "es": "Sí. DrawnCut no añade marcas de agua. Exportar es gratis y no requiere cuenta.",
+  "fr": "Oui. DrawnCut n’ajoute aucun filigrane. L’export est gratuit et sans inscription.",
+  "it": "Sì. DrawnCut non aggiunge filigrane. L’esportazione è gratuita e non richiede un account.",
+  "pt": "Sim. O DrawnCut não adiciona marcas de água. A exportação é gratuita e não exige conta.",
+  "sr": "Da. DrawnCut ne dodaje vodeni žig. Izvoz je besplatan i ne zahteva nalog.",
+  "ru": "Да. DrawnCut не добавляет водяных знаков. Экспорт бесплатный, регистрация не нужна."
+ },
+ "Which video formats can I trim?": {
+  "de": "Welche Videoformate kann ich schneiden?",
+  "es": "¿Qué formatos de vídeo puedo recortar?",
+  "fr": "Quels formats vidéo puis-je couper ?",
+  "it": "Quali formati video posso tagliare?",
+  "pt": "Que formatos de vídeo posso cortar?",
+  "sr": "Koje video formate mogu da skratim?",
+  "ru": "Какие форматы видео поддерживаются?"
+ },
+ "Try MP4, MOV, WebM, M4V or MKV. Support depends on your browser and video codecs. Saving requires H.264 encoding support.": {
+  "de": "Probiere MP4, MOV, WebM, M4V oder MKV. Die Unterstützung hängt von Browser und Videocodecs ab. Zum Speichern ist ein H.264-Encoder nötig.",
+  "es": "Prueba con MP4, MOV, WebM, M4V o MKV. La compatibilidad depende del navegador y los códecs. Para guardar necesitas compatibilidad con la codificación H.264.",
+  "fr": "Essayez MP4, MOV, WebM, M4V ou MKV. La compatibilité dépend du navigateur et des codecs. L’enregistrement nécessite un encodeur H.264.",
+  "it": "Prova MP4, MOV, WebM, M4V o MKV. La compatibilità dipende dal browser e dai codec. Per salvare serve un codificatore H.264.",
+  "pt": "Experimente MP4, MOV, WebM, M4V ou MKV. O suporte depende do navegador e dos codecs. Para guardar é necessário um codificador H.264.",
+  "sr": "Probajte MP4, MOV, WebM, M4V ili MKV. Podrška zavisi od pregledača i kodeka. Za čuvanje je potrebna podrška za H.264 kodiranje.",
+  "ru": "Попробуйте MP4, MOV, WebM, M4V или MKV. Поддержка зависит от браузера и кодеков. Для сохранения нужен кодировщик H.264."
+ },
+ "Can I trim large files?": {
+  "de": "Kann ich große Dateien schneiden?",
+  "es": "¿Puedo recortar archivos grandes?",
+  "fr": "Puis-je couper de gros fichiers ?",
+  "it": "Posso tagliare file grandi?",
+  "pt": "Posso cortar ficheiros grandes?",
+  "sr": "Mogu li da skratim velike datoteke?",
+  "ru": "Можно ли обрезать большие файлы?"
+ },
+ "Available memory limits clip size. If saving fails, select a shorter clip or try DrawnCut for desktop.": {
+  "de": "Der verfügbare Speicher begrenzt die Clipgröße. Falls das Speichern fehlschlägt, wähle einen kürzeren Ausschnitt oder nutze die Desktopversion von DrawnCut.",
+  "es": "El tamaño depende de la memoria disponible. Si no puedes guardar, elige un fragmento más corto o prueba DrawnCut para escritorio.",
+  "fr": "La mémoire disponible limite la taille de l’extrait. En cas d’échec, choisissez un extrait plus court ou essayez DrawnCut pour ordinateur.",
+  "it": "La memoria disponibile limita la dimensione della clip. Se il salvataggio fallisce, scegli un segmento più breve o prova DrawnCut per desktop.",
+  "pt": "O tamanho depende da memória disponível. Se não conseguir guardar, escolha um excerto mais curto ou experimente o DrawnCut para computador.",
+  "sr": "Veličina snimka zavisi od dostupne memorije. Ako čuvanje ne uspe, izaberite kraći deo ili probajte DrawnCut za računar.",
+  "ru": "Размер фрагмента зависит от доступной памяти. Если сохранить не удалось, выберите фрагмент покороче или попробуйте DrawnCut для компьютера."
  }
 }

@@ -96,3 +96,11 @@ main:has(.desk) + .share { background:#0c0d11; box-shadow:0 0 0 100vmax #0c0d11;
 /* No Fullscreen API (iPhone Safari): the stage fills the visible page. */
 .stage.filled { position:fixed; inset:0; z-index:1000; width:auto; height:100vh; height:100dvh; max-height:none; min-height:0; margin:0; border:0; border-radius:0; }
 html.filled, html.filled body { overflow:hidden; }
+
+.trim-guide { max-width:900px; margin-top:48px; }
+.trim-guide h2 { font-size:clamp(24px,3vw,32px); line-height:1.2; margin:0 0 12px; }
+.trim-guide p { color:var(--muted); margin:0 0 20px; }
+.trim-guide details { border-top:1px solid var(--line); }
+.trim-guide summary { cursor:pointer; padding:14px 0; font-weight:600; }
+.trim-guide summary::marker, .trim-guide summary:hover { color:var(--yellow); }
+.trim-guide + .desk { margin-top:0; }
