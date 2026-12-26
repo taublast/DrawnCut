@@ -51,6 +51,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#Built}\DrawnCut.exe"; DestDir: "{app}"; Flags: ignoreversion
+; The Microsoft C++ runtime the exe needs, from the newest Visual Studio redist (installer.ps1 passes Crt).
+Source: "{#Crt}\msvcp140.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Crt}\vcruntime140.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Crt}\vcruntime140_1.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "assets\*"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs
 
 [Icons]
