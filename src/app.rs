@@ -655,7 +655,7 @@ pub(crate) fn show_browser(app: &mut App, cx: &mut Cx) -> bool {
     let (w, h) = (((size.0 * m.scale).round() as i32).min(m.work.w - 40), ((size.1 * m.scale).round() as i32).min(m.work.h - 80));
     app.monitor = Some(m);
     app.mode = Mode::Browser;
-    show(app, cx, RectI::new(m.work.x + (m.work.w - w) / 2, m.work.y + (m.work.h - h) / 2, w, h), WindowMode::Browser(tr("DrawnCut Browser")));
+    show(app, cx, RectI::new(m.work.x + (m.work.w - w) / 2, m.work.y + (m.work.h - h) / 2, w, h), WindowMode::Browser(tr("DrawnCut Media Browser")));
     true
 }
 
@@ -1701,7 +1701,7 @@ fn pick_language(app: &mut App, cx: &mut Cx, code: &'static str) {
         Mode::Settings => platform::set_title(tr("DrawnCut Settings")),
         Mode::Cutter => platform::set_title(tr("DrawnCut Trim")),
         #[cfg(windows)]
-        Mode::Browser => platform::set_title(tr("DrawnCut Browser")),
+        Mode::Browser => platform::set_title(tr("DrawnCut Media Browser")),
         _ => {}
     }
     // The new faces show the open video again: its picture, its timeline, its marks.
@@ -2656,6 +2656,63 @@ mod tests {
         let above = folder.parent().unwrap().to_path_buf();
         std::fs::remove_dir_all(&folder).unwrap();
         wait_until(&mut h, "the folder above", |app| app.browser.showing(&above));
+    }
+
+    /// The file in the preview plays on while other folders are looked through, and after it the
+    /// rest of its own folder; back there it is selected again. A click beside the files ends it.
+    #[test]
+    #[cfg(windows)]
+    fn the_preview_stays_when_the_folder_is_left() {
+        let _one = WORKERS.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set("en");
+        let folder = media_folder("stay");
+        for file in ["song.mp3", "take 10.mp4", "Take 1.mov", "take 2.mp4"] {
+            std::fs::remove_file(folder.join(file)).unwrap();
+        }
+        tone(&folder.join("a.wav"), 1.5);
+        tone(&folder.join("b.wav"), 30.0);
+        tone(&folder.join("Older").join("other.wav"), 5.0);
+        let mut h = browse(&folder, crate::browser::SIZE, 1.0);
+        let names = |h: &Headless<App>| (h.ui.state.browser.chosen_name().to_string(), h.ui.state.browser.previewed_name().to_string());
+        h.press_key("KeyN");
+        h.press_key("Home");
+        h.press_key("ArrowDown");
+        wait_until(&mut h, "a plays", |app| app.browser.playing() && app.browser.position() > 1_000_000);
+        h.press_key("ArrowUp");
+        assert_eq!(names(&h), ("Older".into(), "a.wav".into()), "a folder selected leaves the preview alone");
+        assert!(h.ui.state.browser.playing());
+        let older = folder.join("Older");
+        h.press_key("Enter");
+        wait_until(&mut h, "the other folder", |app| app.browser.showing(&older));
+        assert_eq!(names(&h), ("".into(), "a.wav".into()));
+        assert!(h.ui.state.browser.playing(), "plays on");
+        wait_until(&mut h, "the next one of its own folder", |app| app.browser.previewed_name() == "b.wav" && app.browser.playing());
+        assert_eq!(names(&h).0, "");
+        wait_until(&mut h, "b is heard", |app| app.browser.position() > 3_000_000);
+        h.press_key("Backspace");
+        wait_until(&mut h, "back", |app| app.browser.showing(&folder));
+        assert_eq!(names(&h), ("Older".into(), "b.wav".into()));
+        send(&mut h, Event::Browse(crate::browser::Msg::Open(Some(folder.clone()))));
+        wait_until(&mut h, "read again", |app| app.browser.chosen_name() == "b.wav");
+        assert!(h.ui.state.browser.playing() && h.ui.state.browser.position() > 3_000_000, "goes on where it was");
+        labels(&mut h);
+        let r = h.ui.accessibility_nodes().iter().find(|n| n.label.starts_with("Name")).unwrap().rect;
+        h.tap(r.center_x(), r.center_y());
+        assert_eq!(names(&h).0, "b.wav", "a column's name only sorts");
+        // Muted lasts, and the volume saved stays one to be heard.
+        h.ui.state.settings.browsing.volume = 0.5;
+        h.press_key("KeyM");
+        assert!(h.ui.state.settings.to_text().contains("browser_volume=0.5"));
+        labels(&mut h);
+        let r = h.ui.accessibility_nodes().iter().find(|n| n.label == "Files").unwrap().rect;
+        h.tap(r.center_x(), r.top + 400.0);
+        assert_eq!(names(&h), ("".into(), "".into()), "a click beside the files");
+        assert!(!h.ui.state.browser.playing());
+        send(&mut h, Event::Browse(crate::browser::Msg::Open(Some(older.clone()))));
+        wait_until(&mut h, "the other one", |app| app.browser.showing(&older));
+        h.press_key("ArrowDown");
+        wait_until(&mut h, "another file", |app| app.browser.previewed_name() == "other.wav" && app.browser.playing());
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     /// A picture file of one color.

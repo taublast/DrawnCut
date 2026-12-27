@@ -21,9 +21,9 @@ pub enum View {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SoundLook {
     /// The album's picture.
+    #[default]
     Cover,
     /// The whole sound's shape, to see and press where it is.
-    #[default]
     Wave,
     /// Bars that move with the music.
     Bars,
@@ -70,7 +70,7 @@ pub struct Browsing {
     pub descending: bool,
     /// The preview's share of the window's width.
     pub preview: f32,
-    /// The preview's volume, 0..1.
+    /// The preview's volume, 0..1; Mute leaves it and lasts until the app closes.
     pub volume: f32,
     pub sound: SoundLook,
     /// The preview goes on with the next file at the end of one; else it plays the same one again.
@@ -290,14 +290,15 @@ impl Settings {
                 }
                 "browser_volume" => {
                     if let Ok(v) = value.parse::<f32>() {
-                        s.browsing.volume = v.clamp(0.0, 1.0);
+                        // Silence is never what a new start begins with.
+                        s.browsing.volume = if v > 0.0 { v.min(1.0) } else { 1.0 };
                     }
                 }
                 "browser_sound" => {
                     s.browsing.sound = match value {
-                        "cover" => SoundLook::Cover,
+                        "wave" => SoundLook::Wave,
                         "bars" => SoundLook::Bars,
-                        _ => SoundLook::Wave,
+                        _ => SoundLook::Cover,
                     }
                 }
                 "browser_auto_next" => s.browsing.auto_next = flag(value, s.browsing.auto_next),

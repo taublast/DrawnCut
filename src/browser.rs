@@ -130,6 +130,7 @@ pub struct Found {
     created: Option<SystemTime>,
 }
 
+#[derive(Clone)]
 struct File {
     found: Found,
     meta: Option<Meta>,
@@ -182,6 +183,8 @@ pub enum Msg {
     Frame,
     /// The shape of this file's sound.
     Wave(PathBuf, Vec<f32>),
+    /// This file's facts, for one that plays on from a folder left.
+    Facts(PathBuf, Meta),
     /// This sound's album cover, None = it has none.
     Cover(PathBuf, Option<Frame>),
 }
@@ -235,6 +238,11 @@ pub struct Browser {
     order: Vec<usize>,
     /// Index in `files`.
     selected: Option<usize>,
+    /// The file in the preview when it is not the one selected: its folder was left, or a folder
+    /// is selected. It stays until another file is chosen.
+    kept: Option<File>,
+    /// What plays after it: the rest of the folder it came from.
+    queue: VecDeque<Found>,
     reading: bool,
     error: String,
     generation: u32,
@@ -249,8 +257,7 @@ pub struct Browser {
     photo_loading: bool,
     preview: Preview,
     volume: Arc<AtomicU32>,
-    /// The volume before Mute.
-    loud: f32,
+    muted: bool,
     last_tap: Option<(usize, Instant)>,
     /// What a drag of a column's or the preview's edge started from; a column being moved, with
     /// where its left edge was and where the mouse has it now.
@@ -287,6 +294,21 @@ impl Browser {
         self.files.get(self.selected?)
     }
 
+    /// The file in the preview; a folder when nothing else is.
+    fn previewed(&self) -> Option<&File> {
+        let chosen = self.chosen();
+        chosen.filter(|f| f.found.kind.media()).or(self.kept.as_ref()).or(chosen)
+    }
+
+    fn row_of(&self, path: &Path) -> Option<usize> {
+        self.order.iter().position(|i| self.files[*i].found.path == path)
+    }
+
+    /// What plays below `row`.
+    fn after(&self, row: usize) -> impl Iterator<Item = &Found> {
+        self.order.iter().skip(row + 1).map(|i| &self.files[*i].found).filter(|f| f.kind.plays())
+    }
+
     fn selected_row(&self) -> Option<usize> {
         self.order.iter().position(|i| Some(*i) == self.selected)
     }
@@ -318,6 +340,11 @@ impl Browser {
     #[cfg(test)]
     pub fn chosen_name(&self) -> &str {
         self.chosen().map_or("", |f| &f.found.name)
+    }
+
+    #[cfg(test)]
+    pub fn previewed_name(&self) -> &str {
+        self.previewed().map_or("", |f| &f.found.name)
     }
 
     #[cfg(test)]
@@ -509,6 +536,11 @@ pub fn handle(app: &mut App, cx: &mut Cx, msg: Msg) {
         }
         Msg::Opened(path, result) => opened(app, cx, path, result),
         Msg::Frame => frame(app, cx),
+        Msg::Facts(path, meta) => {
+            if let Some(kept) = app.browser.kept.as_mut().filter(|f| f.found.path == path) {
+                kept.meta = Some(meta);
+            }
+        }
         Msg::Cover(path, picture) => {
             if app.browser.preview.path.as_ref() == Some(&path) {
                 let image = picture.as_ref().and_then(cutter::image);
@@ -537,9 +569,7 @@ fn open(app: &mut App, cx: &mut Cx, target: Option<PathBuf>) {
         return;
     }
     start_workers();
-    let volume = app.settings.browsing.volume;
-    app.browser.volume.store(volume.to_bits(), Relaxed);
-    app.browser.loud = if volume > 0.0 { volume } else { 1.0 };
+    app.browser.volume.store(volume(app).to_bits(), Relaxed);
     let recordings = app.settings.folder.clone();
     let _ = std::fs::create_dir_all(&recordings);
     let (target, step) = match target {
@@ -567,7 +597,8 @@ fn folder_read(app: &mut App, cx: &mut Cx, step: Step, result: Result<(PathBuf, 
     b.error.clear();
     let here = b.folder.replace(folder.clone());
     let moved = here.as_ref() != Some(&folder);
-    let again = b.chosen().map(|f| f.found.path.clone()).filter(|_| !moved);
+    // The file in the preview stays there and plays on.
+    keep(b);
     if let Some(here) = here.filter(|_| moved) {
         match step {
             Step::New => {
@@ -607,9 +638,6 @@ fn folder_read(app: &mut App, cx: &mut Cx, step: Step, result: Result<(PathBuf, 
         ..Default::default()
     });
     WORK.notify_all();
-    if moved {
-        stop(app, cx);
-    }
     follow(app, &folder);
     arrange(app);
     let b = &mut app.browser;
@@ -620,19 +648,34 @@ fn folder_read(app: &mut App, cx: &mut Cx, step: Step, result: Result<(PathBuf, 
         app.settings.browsing.folder = Some(folder);
         app.settings.save();
     }
-    let kept = select.is_none();
-    if let Some(path) = select.or(again)
-        && let Some(row) = app.browser.order.iter().position(|i| app.browser.files[*i].found.path == path)
-    {
-        // Read again: what plays goes on.
-        if kept {
-            app.browser.selected = Some(app.browser.order[row]);
+    let b = &mut app.browser;
+    let kept = b.kept.as_ref().map(|f| f.found.path.clone());
+    let row = select.as_ref().and_then(|path| b.row_of(path)).or_else(|| b.row_of(kept.as_ref()?));
+    if let Some(row) = row {
+        let id = b.order[row];
+        if Some(&b.files[id].found.path) == kept.as_ref()
+            && let Some(file) = b.kept.take()
+        {
+            // Back in its folder.
+            (b.files[id].meta, b.files[id].picture) = (file.meta, file.picture);
+            b.selected = Some(id);
+            b.queue.clear();
         } else {
             choose(app, cx, row, false);
         }
         // The rows have no places before they are laid out.
         cx.scroll_to_index(app.browser.scroll, row, RelativePositionType::Center, 0.0);
     }
+}
+
+/// The file in the preview will not be the one selected any more: it stays there, with what plays
+/// after it.
+fn keep(b: &mut Browser) {
+    let Some(file) = b.previewed().filter(|f| f.found.kind.media()).cloned() else { return };
+    if let Some(row) = b.row_of(&file.found.path) {
+        b.queue = b.after(row).cloned().collect();
+    }
+    b.kept = Some(file);
 }
 
 fn learned(app: &mut App, cx: &mut Cx, id: usize, meta: Option<Meta>, picture: Option<Option<skia::Image>>) {
@@ -702,6 +745,7 @@ fn changed(app: &mut App, cx: &mut Cx, folder: &Path, found: Vec<Found>) {
     let mut new: HashMap<PathBuf, Found> = found.into_iter().map(|f| (f.path.clone(), f)).collect();
     // To fetch the facts and the picture of, and all whose place may be another one now.
     let (mut fresh, mut touched, mut lost) = (Vec::new(), HashSet::new(), Vec::new());
+    let mut kept_gone = false;
     for (id, file) in b.files.iter_mut().enumerate().filter(|(_, f)| !f.gone) {
         match new.remove(&file.found.path) {
             Some(now) if now == file.found => {}
@@ -718,12 +762,16 @@ fn changed(app: &mut App, cx: &mut Cx, folder: &Path, found: Vec<Found>) {
         let was = &file.found;
         let same = |f: &Found| f.created.is_some() && (f.kind, f.size, f.created, f.modified) == (was.kind, was.size, was.created, was.modified);
         let Some(path) = new.values().find(|f| same(f)).map(|f| f.path.clone()) else {
+            kept_gone |= b.kept.as_ref().is_some_and(|k| k.found.path == was.path);
             file.gone = true;
             file.picture = None;
             continue;
         };
         // Another name for the same file.
         let old = std::mem::replace(&mut file.found, new.remove(&path).unwrap()).path;
+        if let Some(kept) = b.kept.as_mut().filter(|k| k.found.path == old) {
+            kept.found = file.found.clone();
+        }
         let p = &mut b.preview;
         for at in p.path.iter_mut().chain(p.wanted.as_mut().map(|(at, _)| at)).chain(b.photos.iter_mut().map(|(at, _)| at)) {
             if *at == old {
@@ -761,15 +809,19 @@ fn changed(app: &mut App, cx: &mut Cx, folder: &Path, found: Vec<Found>) {
     WORK.notify_all();
     let row = b.selected_row();
     rearrange(app, cx, &touched);
-    let Some(row) = row else { return };
+    if kept_gone {
+        app.browser.kept = None;
+        stop(app, cx);
+    }
     let b = &mut app.browser;
-    let id = b.selected.unwrap_or_default();
+    let (Some(row), Some(id)) = (row, b.selected) else { return load_photos(app) };
     if b.files[id].gone {
-        // The one that took its place is next, silent.
         b.selected = None;
-        match b.order.len() {
-            0 => stop(app, cx),
-            rows => pick(app, cx, row.min(rows - 1), false),
+        if b.files[id].found.kind.media() {
+            // The one that took its place is next, silent.
+            stop(app, cx);
+            let last = app.browser.order.len().saturating_sub(1);
+            pick(app, cx, row.min(last), false);
         }
     } else if fresh.contains(&id) && !b.preview.error.is_empty() && b.files[id].found.kind.plays() {
         // It could not play: it may be whole now.
@@ -952,12 +1004,34 @@ fn choose(app: &mut App, cx: &mut Cx, row: usize, play: bool) {
 /// `choose` with the list left where it is.
 fn pick(app: &mut App, cx: &mut Cx, row: usize, play: bool) {
     let Some(&id) = app.browser.order.get(row) else { return };
+    let found = app.browser.files[id].found.clone();
+    // A folder is only on the way to another file: the preview goes on.
+    if !found.kind.media() {
+        keep(&mut app.browser);
+        app.browser.selected = Some(id);
+        return sync(app, cx);
+    }
     // The last picture stays until the next one is there, after another picture only.
-    if app.browser.chosen().is_none_or(|f| f.found.kind != Kind::Image) {
+    if app.browser.previewed().is_none_or(|f| f.found.kind != Kind::Image) {
         set_photo(app, cx, None);
     }
     app.browser.selected = Some(id);
-    let found = app.browser.files[id].found.clone();
+    app.browser.kept = None;
+    app.browser.queue.clear();
+    show(app, cx, found, play);
+}
+
+/// A click beside the files: nothing is selected, and the preview is empty.
+fn clear(app: &mut App, cx: &mut Cx) {
+    let b = &mut app.browser;
+    (b.selected, b.kept, b.last_tap) = (None, None, None);
+    b.queue.clear();
+    b.photos.clear();
+    stop(app, cx);
+}
+
+/// The preview opens this file, and plays it with `play`.
+fn show(app: &mut App, cx: &mut Cx, found: Found, play: bool) {
     stop(app, cx);
     let p = &mut app.browser.preview;
     p.path = Some(found.path.clone());
@@ -1048,8 +1122,11 @@ fn bring_into_view(app: &App, cx: &mut Cx, row: usize) {
 fn load_photos(app: &mut App) {
     let b = &mut app.browser;
     let mut wanted = Vec::new();
+    if let Some(kept) = b.previewed().filter(|f| f.found.kind == Kind::Image) {
+        wanted.push(kept.found.path.clone());
+    }
     if let Some(row) = b.selected_row().filter(|row| b.at(*row).is_some_and(|f| f.found.kind == Kind::Image)) {
-        let beside = [Some(row), Some(row + 1), row.checked_sub(1)];
+        let beside = [Some(row + 1), row.checked_sub(1)];
         wanted.extend(beside.into_iter().flatten().filter_map(|row| b.at(row)).filter(|f| f.found.kind == Kind::Image).map(|f| f.found.path.clone()));
     }
     b.photos.retain(|(path, _)| wanted.contains(path));
@@ -1067,7 +1144,7 @@ fn load_photos(app: &mut App) {
 /// The picture chosen, or its small one until it is read.
 fn show_photo(app: &mut App, cx: &mut Cx) {
     let b = &mut app.browser;
-    let Some(file) = b.chosen().filter(|f| f.found.kind == Kind::Image) else { return };
+    let Some(file) = b.previewed().filter(|f| f.found.kind == Kind::Image) else { return };
     let sharp = b.photos.iter().find(|(path, _)| *path == file.found.path).map(|(_, image)| image.clone());
     let failed = matches!(sharp, Some(None));
     let image = sharp.flatten().or(file.picture.clone());
@@ -1093,9 +1170,14 @@ fn open_next(app: &mut App) {
     let Some((path, _)) = p.wanted.clone() else { return };
     p.opening = true;
     let volume = app.browser.volume.clone();
+    // One in the list gets its facts there.
+    let ask = app.browser.kept.as_ref().is_some_and(|f| f.meta.is_none());
     let _ = std::thread::Builder::new().name("open preview".into()).spawn(move || {
         let result = Player::open_media(&path, (1600, 900), volume, || post(Event::Browse(Msg::Frame)));
-        post(Event::Browse(Msg::Opened(path, result)));
+        post(Event::Browse(Msg::Opened(path.clone(), result)));
+        if ask {
+            post(Event::Browse(Msg::Facts(path.clone(), platform::with_shell(|| platform::meta(&path)))));
+        }
     });
 }
 
@@ -1157,9 +1239,21 @@ fn over(app: &mut App, cx: &mut Cx) {
     }
 }
 
-/// The next video or sound below plays; after the last one it stays there.
+/// The next video or sound below plays; after the last one it stays there. The one of a folder
+/// left goes on through that folder.
 fn play_next(app: &mut App, cx: &mut Cx) {
-    let b = &app.browser;
+    let b = &mut app.browser;
+    if let Some(kept) = &b.kept {
+        let next = match b.row_of(&kept.found.path) {
+            Some(row) => b.after(row).next().cloned(),
+            None => b.queue.pop_front(),
+        };
+        let Some(next) = next else { return sync(app, cx) };
+        b.kept = Some(File::new(next.clone()));
+        show(app, cx, next, true);
+        app.browser.preview.advancing = true;
+        return;
+    }
     let from = b.selected_row().map_or(0, |row| row + 1);
     let Some(row) = (from..b.order.len()).find(|row| b.at(*row).is_some_and(|f| f.found.kind.plays())) else { return sync(app, cx) };
     let on_files = b.selected_row().is_some_and(|row| on_row(app, cx, row));
@@ -1198,10 +1292,8 @@ fn stop(app: &mut App, cx: &mut Cx) {
 
 /// The window goes: nothing plays on, no file stays open.
 pub fn close(app: &mut App, cx: &mut Cx) {
-    stop(app, cx);
-    app.browser.selected = None;
+    clear(app, cx);
     app.browser.watch = None;
-    app.browser.photos.clear();
     set_photo(app, cx, None);
     if let Some(mut view) = cx.get_mut(app.browser.view) {
         view.control_mut().clear();
@@ -1268,7 +1360,7 @@ fn sync(app: &mut App, cx: &mut Cx) {
     let p = &app.browser.preview;
     let duration = p.info.map_or(0, |i| i.duration);
     let at = if duration > 0 { (p.position as f64 / duration as f64) as f32 } else { 0.0 };
-    let volume = app.settings.browsing.volume;
+    let volume = volume(app);
     for (track, value, on, text) in [
         (app.browser.seek, at, duration > 0, time_text(p.position)),
         (app.browser.wave, at, duration > 0, time_text(p.position)),
@@ -1283,7 +1375,7 @@ fn sync(app: &mut App, cx: &mut Cx) {
         }
     }
     // The bars move by themselves while a sound plays, and until they have come to rest.
-    let shown = app.settings.browsing.sound == SoundLook::Bars && app.browser.chosen().is_some_and(|f| f.found.kind == Kind::Sound);
+    let shown = app.settings.browsing.sound == SoundLook::Bars && app.browser.previewed().is_some_and(|f| f.found.kind == Kind::Sound);
     let Some(mut bars) = cx.get_mut(app.browser.bars) else { return };
     let b = bars.control_mut();
     if shown && app.browser.playing() && !b.moving {
@@ -1354,13 +1446,17 @@ fn tracked(app: &mut App, cx: &mut Cx, role: Role, value: f32, phase: GestureKin
     sync(app, cx);
 }
 
+/// The volume heard, 0 while muted.
+fn volume(app: &App) -> f32 {
+    if app.browser.muted { 0.0 } else { app.settings.browsing.volume }
+}
+
+/// All the way down mutes; the volume it then comes back to can be heard.
 fn set_volume(app: &mut App, cx: &mut Cx, value: f32) {
-    let value = value.clamp(0.0, 1.0);
-    app.settings.browsing.volume = value;
-    app.browser.volume.store(value.to_bits(), Relaxed);
-    if value > 0.0 {
-        app.browser.loud = value;
-    }
+    app.browser.muted = value <= 0.0;
+    let s = &mut app.settings.browsing;
+    s.volume = if value > 0.0 { value.min(1.0) } else { s.volume.max(0.25) };
+    app.browser.volume.store(volume(app).to_bits(), Relaxed);
     sync(app, cx);
 }
 
@@ -1370,9 +1466,8 @@ fn toggle_next(app: &mut App) {
 }
 
 fn mute(app: &mut App, cx: &mut Cx) {
-    let to = if app.settings.browsing.volume > 0.0 { 0.0 } else { app.browser.loud };
+    let to = if volume(app) > 0.0 { 0.0 } else { app.settings.browsing.volume.max(0.25) };
     set_volume(app, cx, to);
-    app.settings.save();
 }
 
 // ---------------------------------------------------------------- the keys
@@ -1611,6 +1706,12 @@ fn content(app: &mut App) -> Build<SkiaLayout> {
         .corner_radius(8)
         .background_color(PANE)
         .is_clipped_to_bounds(true)
+        .on_tapped(|_me, app: &mut App, cx| {
+            if cx.gesture().is_none_or(|g| g.button == MouseButton::Left) {
+                cx.focus(None::<ControlId>);
+                clear(app, cx)
+            }
+        })
         .on_context_menu(|_me, app: &mut App, cx, at| {
             menu(app, cx, at.location.into(), folder_menu);
             true
@@ -2410,8 +2511,11 @@ pub fn rebuilt(app: &mut App, cx: &mut Cx) {
         view.control_mut().follow(player.slot());
     }
     // The picture and the sound's shape come again with the file.
+    if let Some(file) = app.browser.previewed().filter(|f| f.found.kind.media()) {
+        let found = file.found.clone();
+        show(app, cx, found, false);
+    }
     if let Some(row) = app.browser.selected_row() {
-        choose(app, cx, row, false);
         cx.scroll_to_index(app.browser.scroll, row, RelativePositionType::Center, 0.0);
     }
     sync(app, cx);
@@ -2420,9 +2524,9 @@ pub fn rebuilt(app: &mut App, cx: &mut Cx) {
 // ---------------------------------------------------------------- the preview's face
 
 fn preview(app: &mut App) -> Build<SkiaLayout> {
-    let is = |app: &App, kind: Kind| app.browser.chosen().is_some_and(|f| f.found.kind == kind);
+    let is = |app: &App, kind: Kind| app.browser.previewed().is_some_and(|f| f.found.kind == kind);
     let sounds = move |app: &App, look: SoundLook| is(app, Kind::Sound) && app.browser.preview.error.is_empty() && app.settings.browsing.sound == look;
-    let media = |app: &App| app.browser.chosen().is_some_and(|f| f.found.kind.media());
+    let media = |app: &App| app.browser.previewed().is_some_and(|f| f.found.kind.media());
     SkiaGrid::new()
         .fill()
         .row_spacing(8)
@@ -2496,7 +2600,7 @@ fn preview(app: &mut App) -> Build<SkiaLayout> {
                         .observe(move |me, app: &App| me.set_is_visible(!media(app) || !app.browser.preview.error.is_empty()))
                         .children((
                             glyph(Shape::Play, 72.0, MUTED).horizontal_options(LayoutOptions::Center).observe(|me, app: &App| {
-                                let (shape, color) = app.browser.chosen().map_or((Shape::Play, MUTED), |f| (f.found.kind.glyph(), f.found.kind.color()));
+                                let (shape, color) = app.browser.previewed().map_or((Shape::Play, MUTED), |f| (f.found.kind.glyph(), f.found.kind.color()));
                                 if me.shape != shape {
                                     (me.control_mut().shape, me.control_mut().color) = (shape, color);
                                     me.mark(Dirty::DRAW);
@@ -2509,7 +2613,7 @@ fn preview(app: &mut App) -> Build<SkiaLayout> {
                                 .horizontal_text_alignment(TextAlignment::Center)
                                 .observe(|me, app: &App| {
                                     let b = &app.browser;
-                                    me.set_text(match b.chosen() {
+                                    me.set_text(match b.previewed() {
                                         _ if !b.preview.error.is_empty() => b.preview.error.clone(),
                                         Some(f) => trf("Press Enter to open {name}", &[("name", &f.found.name)]),
                                         None => tr("Choose a file to preview it here").to_string(),
@@ -2518,9 +2622,9 @@ fn preview(app: &mut App) -> Build<SkiaLayout> {
                         )),
                 )),
             SkiaStack::new().row(1).fill_x().spacing(2).children((
-                text(15.0, TEXT).fill_x().accessibility_live(Aria::LIVE_POLITE).observe(|me, app: &App| me.set_text(app.browser.chosen().map_or(String::new(), |f| f.found.name.clone()))),
+                text(15.0, TEXT).fill_x().accessibility_live(Aria::LIVE_POLITE).observe(|me, app: &App| me.set_text(app.browser.previewed().map_or(String::new(), |f| f.found.name.clone()))),
                 text(12.0, MUTED).fill_x().observe(|me, app: &App| {
-                    me.set_text(app.browser.chosen().map_or(String::new(), |f| {
+                    me.set_text(app.browser.previewed().map_or(String::new(), |f| {
                         let c = |column| cell_text(f, column);
                         if f.found.kind.media() {
                             joined([c(Column::Dimensions), joined([c(Column::FrameRate), c(Column::BitRate), c(Column::Size)]), c(Column::Modified)])
@@ -2574,7 +2678,7 @@ fn next_button() -> Build<SkiaShape> {
 
 /// A picture has nothing to play.
 fn for_sound<T: Control>(me: &mut Mut<'_, T>, app: &App) {
-    me.set_is_visible(app.browser.chosen().is_none_or(|f| f.found.kind != Kind::Image));
+    me.set_is_visible(app.browser.previewed().is_none_or(|f| f.found.kind != Kind::Image));
 }
 
 /// Play, going on, and the time, the volume; then what to do with the file, the main thing last.
@@ -2594,24 +2698,24 @@ fn controls(app: &mut App) -> Build<SkiaLayout> {
             me.set_text(p.info.map_or(String::new(), |i| format!("{} / {}", length_text(p.position), length_text(i.duration))));
         }),
         tool_button(tr("Sound on or off (M)"), |_| true, mute).observe(for_sound).children((
-            glyph(Shape::Loud, 18.0, TEXT).center().observe(|me, app: &App| me.set_is_visible(app.settings.browsing.volume > 0.0)),
-            glyph(Shape::Mute, 18.0, TEXT).center().observe(|me, app: &App| me.set_is_visible(app.settings.browsing.volume <= 0.0)),
+            glyph(Shape::Loud, 18.0, TEXT).center().observe(|me, app: &App| me.set_is_visible(volume(app) > 0.0)),
+            glyph(Shape::Mute, 18.0, TEXT).center().observe(|me, app: &App| me.set_is_visible(volume(app) <= 0.0)),
         )),
         Build::new(Track::new(Role::Volume)).width_request(84).height_request(20).vertical_options(LayoutOptions::Center).assign(&mut app.browser.level).observe(for_sound),
         tool(Shape::Reveal, tr("Show in Explorer"), |_| true, |app, _| {
-            if let Some(f) = app.browser.chosen() {
+            if let Some(f) = app.browser.previewed() {
                 platform::reveal(&f.found.path);
             }
         })
         .margin((4, 0, 0, 0))
-        .observe(|me, app: &App| me.set_is_visible(app.browser.chosen().is_some())),
+        .observe(|me, app: &App| me.set_is_visible(app.browser.previewed().is_some())),
         app::yellow_button(tr("Trim"), tr("Open the video in the trim window (Enter)"), |app, cx| {
-            if let Some(f) = app.browser.chosen() {
+            if let Some(f) = app.browser.previewed() {
                 let path = f.found.path.clone();
                 trim(app, cx, &path);
             }
         })
-        .observe(|me, app: &App| me.set_is_visible(app.browser.chosen().is_some_and(|f| f.found.kind == Kind::Video))),
+        .observe(|me, app: &App| me.set_is_visible(app.browser.previewed().is_some_and(|f| f.found.kind == Kind::Video))),
     ))
 }
 
