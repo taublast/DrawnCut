@@ -4,6 +4,7 @@
 //! starts and ends on the exact frames chosen.
 
 use super::recorder::{Encoder, shared_device};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -41,6 +42,8 @@ pub struct VideoInfo {
 struct Reader {
     path: PathBuf,
     reader: IMFSourceReader,
+    /// Where the picture begins in its track.
+    begin: i64,
     size: (u32, u32),
     info: VideoInfo,
     /// Time of the last frame read, None after a seek.
@@ -114,6 +117,86 @@ fn video_type(subtype: &GUID, size: (u32, u32)) -> Result<IMFMediaType> {
     }
 }
 
+/// Where the picture and the sound of an MP4 begin in their own tracks, in 100 ns units: its edit
+/// lists say it, and the source reader leaves them out. Frames that follow others in decoding
+/// order put the picture there, an AAC encoder's lead-in the sound. (0, 0) for other files.
+fn begins(path: &Path) -> (i64, i64) {
+    let mut at = (0, 0);
+    if let Ok(mut file) = std::fs::File::open(path)
+        && let Ok(end) = file.seek(SeekFrom::End(0))
+    {
+        let _ = tracks(&mut file, 0, end, &mut |kind, begin| match kind {
+            b"vide" if at.0 == 0 => at.0 = begin,
+            b"soun" if at.1 == 0 => at.1 = begin,
+            _ => {}
+        });
+    }
+    at
+}
+
+/// The boxes from `at` to `end`: `found` gets each track's kind and where it begins.
+fn tracks(file: &mut (impl Read + Seek), mut at: u64, end: u64, found: &mut impl FnMut(&[u8; 4], i64)) -> std::io::Result<()> {
+    while let Some((name, body, next)) = mp4_box(file, at, end)? {
+        if &name == b"moov" {
+            return tracks(file, body, next, found);
+        }
+        if &name == b"trak" {
+            let mut track = ([0u8; 4], 0i64, 0i64);
+            track_facts(file, body, next, &mut track)?;
+            let (kind, scale, begin) = track;
+            if scale > 0 && begin > 0 {
+                found(&kind, (begin as i128 * SECOND as i128 / scale as i128) as i64);
+            }
+        }
+        at = next;
+    }
+    Ok(())
+}
+
+/// A track's kind, its time units a second and where it begins in them.
+fn track_facts(file: &mut (impl Read + Seek), mut at: u64, end: u64, track: &mut ([u8; 4], i64, i64)) -> std::io::Result<()> {
+    while let Some((name, body, next)) = mp4_box(file, at, end)? {
+        let mut b = [0u8; 28];
+        let n = b.len().min((next - body) as usize);
+        file.seek(SeekFrom::Start(body))?;
+        file.read_exact(&mut b[..n])?;
+        let int = |i: usize| i32::from_be_bytes(b[i..i + 4].try_into().unwrap()) as i64;
+        let long = |i: usize| i64::from_be_bytes(b[i..i + 8].try_into().unwrap());
+        let wide = b[0] == 1;
+        match &name {
+            b"mdia" | b"edts" => track_facts(file, body, next, track)?,
+            b"hdlr" => track.0.copy_from_slice(&b[8..12]),
+            b"mdhd" => track.1 = int(if wide { 20 } else { 12 }),
+            // ponytail: the first edit alone; files put together from several parts play as stored.
+            b"elst" if int(4) > 0 => track.2 = if wide { long(16) } else { int(12) },
+            _ => {}
+        }
+        at = next;
+    }
+    Ok(())
+}
+
+/// The name of the box at `at`, where its content starts and where it ends.
+fn mp4_box(file: &mut (impl Read + Seek), at: u64, end: u64) -> std::io::Result<Option<([u8; 4], u64, u64)>> {
+    if at + 8 > end {
+        return Ok(None);
+    }
+    let mut b = [0u8; 16];
+    file.seek(SeekFrom::Start(at))?;
+    file.read_exact(&mut b[..8])?;
+    let name = b[4..8].try_into().unwrap();
+    let (head, size) = match u32::from_be_bytes(b[..4].try_into().unwrap()) {
+        0 => (8, end - at),
+        1 => {
+            file.read_exact(&mut b[8..])?;
+            (16, u64::from_be_bytes(b[8..].try_into().unwrap()))
+        }
+        size => (8, size as u64),
+    };
+    let next = at.saturating_add(size);
+    Ok((size >= head && next <= end).then_some((name, at + head, next)))
+}
+
 fn seek_to(reader: &IMFSourceReader, time: i64) -> Result<()> {
     unsafe { reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(time.max(0))) }
 }
@@ -128,12 +211,12 @@ impl Reader {
             reader.SetStreamSelection(VIDEO, true)?;
             reader.SetCurrentMediaType(VIDEO, None, &video_type(&MFVideoFormat_RGB32, size)?)?;
         }
-        Ok(Self { path: path.to_path_buf(), reader, size, info, last: None })
+        Ok(Self { path: path.to_path_buf(), reader, begin: begins(path).0, size, info, last: None })
     }
 
     fn seek(&mut self, time: i64) -> Result<()> {
         self.last = None;
-        seek_to(&self.reader, time)
+        seek_to(&self.reader, time + self.begin)
     }
 
     /// The next decoded sample and its time; None at the end.
@@ -145,7 +228,12 @@ impl Reader {
                 return Ok(None);
             }
             if let Some(sample) = sample {
-                let time = unsafe { sample.GetSampleTime()? };
+                let time = unsafe { sample.GetSampleTime()? } - self.begin;
+                // Before the video's start.
+                if time + self.info.frame / 2 < 0 {
+                    continue;
+                }
+                let time = time.max(0);
                 self.last = Some(time);
                 return Ok(Some((sample, time)));
             }
@@ -216,6 +304,8 @@ struct Sound {
     audio: drawnui_audio::Audio,
     stream: Option<drawnui_audio::AudioStream>,
     reader: IMFSourceReader,
+    /// Where the sound begins in its track.
+    begin: i64,
     rate: u32,
     /// Sound before this time is not pushed (a seek lands on the packet before it).
     from: i64,
@@ -245,7 +335,7 @@ impl Sound {
         unsafe {
             let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path), None).ok()?;
             read_floats(&reader, rate, 2).ok()?;
-            Some(Sound { audio, stream: None, reader, rate, from: 0, pushed: 0, volume: None, heard: None })
+            Some(Sound { audio, stream: None, reader, begin: begins(path).1, rate, from: 0, pushed: 0, volume: None, heard: None })
         }
     }
 
@@ -259,7 +349,7 @@ impl Sound {
     fn start(&mut self, time: i64) {
         self.apply_volume();
         self.stream = Some(self.audio.stream(drawnui_audio::Layout::Stereo, 1000));
-        let _ = seek_to(&self.reader, time);
+        let _ = seek_to(&self.reader, time + self.begin);
         self.from = time;
         self.pushed = time;
         if let Some(heard) = &self.heard {
@@ -288,6 +378,7 @@ impl Sound {
             let Some(sample) = sample else { continue };
             unsafe {
                 let Ok(t) = sample.GetSampleTime() else { continue };
+                let t = t - self.begin;
                 let Ok(buffer) = sample.ConvertToContiguousBuffer() else { continue };
                 let (mut data, mut len) = (std::ptr::null_mut(), 0u32);
                 if buffer.Lock(&mut data, None, Some(&mut len)).is_err() {
@@ -779,7 +870,10 @@ unsafe fn cut(src: &Path, dst: &Path, start: i64, end: i64, progress: &dyn Fn(f3
         }
         let rate = (SECOND as f64 / info.frame as f64 * 1000.0).round() as u32;
         let encoder = Encoder::new(&device, dst, size.0, size.1, (rate, 1000), sound)?;
-        seek_to(&reader, start)?;
+        let begin = begins(src);
+        seek_to(&reader, start + begin.0.min(begin.1))?;
+        // Every frame's time in the cut is after the one before it.
+        let mut free = 0;
 
         let video_stream = video_index(&reader);
         let (mut video_done, mut audio_done) = (false, sound.is_none());
@@ -800,7 +894,7 @@ unsafe fn cut(src: &Path, dst: &Path, start: i64, end: i64, progress: &dyn Fn(f3
                 continue;
             }
             let Some(sample) = sample else { continue };
-            let t = sample.GetSampleTime()?;
+            let t = sample.GetSampleTime()? - if is_video { begin.0 } else { begin.1 };
             if is_video {
                 if video_done || t + info.frame / 2 < start {
                     continue;
@@ -809,7 +903,11 @@ unsafe fn cut(src: &Path, dst: &Path, start: i64, end: i64, progress: &dyn Fn(f3
                     video_done = true;
                     continue;
                 }
-                sample.SetSampleTime(t - start)?;
+                // The first frame may begin a little before `start`: the writer drops one with a
+                // time below zero, and nothing can be shown without the first.
+                let at = (t - start).max(free);
+                free = at + 1;
+                sample.SetSampleTime(at)?;
                 sample.SetSampleDuration(info.frame)?;
                 encoder.writer.WriteSample(encoder.video, &sample)?;
                 progress(((t - start) as f32 / (end - start).max(1) as f32).clamp(0.0, 1.0));
@@ -894,7 +992,7 @@ mod tests {
         println!("frame at {} ({}x{})", f.time, f.width, f.height);
         assert!((f.time - SECOND).abs() <= info.frame);
         let t = Instant::now();
-        let out = cut_video(&src, &dst, SECOND / 2, 2 * SECOND, |_| {}, &AtomicBool::new(false)).expect("cut");
+        let out = cut_video(&src, &dst, SECOND / 2 + 1000, 2 * SECOND, |_| {}, &AtomicBool::new(false)).expect("cut");
         println!("cut in {} ms: {}", t.elapsed().as_millis(), out.display());
         let (_p, cut) = Player::open(&out, (640, 360), || {}).expect("open cut");
         println!("cut {cut:?}");
@@ -902,5 +1000,25 @@ mod tests {
         let (tx, rx) = channel();
         thumbnails(&out, vec![0, SECOND / 2, SECOND], 56, move |v| tx.send(v.len()).unwrap());
         assert_eq!(rx.recv().unwrap(), 3);
+    }
+
+    /// An MP4's edit lists say where its picture and its sound begin.
+    #[test]
+    fn tracks_begin_where_the_file_says() {
+        let part = |name: &str, body: Vec<u8>| [&(body.len() as u32 + 8).to_be_bytes()[..], name.as_bytes(), &body].concat();
+        let ints = |v: &[u32]| v.iter().flat_map(|n| n.to_be_bytes()).collect::<Vec<u8>>();
+        let track = |kind: &str, scale: u32, begin: u32| {
+            let edit = part("edts", part("elst", ints(&[0, 1, 4000, begin, 0x10000])));
+            let head = part("mdhd", ints(&[0, 0, 0, scale, 4000, 0]));
+            let kind = part("hdlr", [&ints(&[0, 0])[..], kind.as_bytes(), &[0; 13]].concat());
+            part("trak", [edit, part("mdia", [head, kind].concat())].concat())
+        };
+        let movie = part("moov", [part("mvhd", vec![0; 100]), track("vide", 15360, 1024), track("soun", 48000, 1024)].concat());
+        let file = std::env::temp_dir().join("drawncut-begins.mp4");
+        std::fs::write(&file, [part("ftyp", vec![0; 16]), part("mdat", vec![7; 99]), movie].concat()).unwrap();
+        assert_eq!(begins(&file), (666_666, 213_333));
+        std::fs::write(&file, b"ID3 not a movie at all, and long enough to be read").unwrap();
+        assert_eq!(begins(&file), (0, 0));
+        let _ = std::fs::remove_file(&file);
     }
 }
