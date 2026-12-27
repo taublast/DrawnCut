@@ -15,7 +15,8 @@ Prototype first: test recording quality. Items found on the way, one line each, 
 
 ## Media browser
 - Windows only until approved; then macOS (file facts, pictures, waveform, sound-only player) and the web's shape of it.
-- A folder open in the browser does not follow changes made outside: F5 reads it again.
+- Network folders and removable drives are looked at every 2 seconds for files that came, went or got another name; a file there that only grew needs F5.
+- Pictures: animated GIFs show their first frame; zoom and full screen.
 - Files: rename, delete and copy from the browser; type a name to jump to it.
 - A standalone app of its own.
 

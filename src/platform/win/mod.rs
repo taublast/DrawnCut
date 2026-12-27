@@ -8,7 +8,7 @@ mod system;
 mod video;
 mod window;
 
-pub use files::{Meta, compare_names, date_text, drives, hidden, meta, thumbnail, with_shell};
+pub use files::{Meta, Watch, compare_names, date_text, drives, hidden, meta, thumbnail, watch, with_shell};
 pub use frame::{hide_area_frame, show_area_frame};
 pub use recorder::Recorder;
 pub use video::{Frame, Player, VideoInfo, cut_video, thumbnails, waveform};

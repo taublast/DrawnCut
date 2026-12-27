@@ -1,9 +1,10 @@
-//! The media browser: a window to go through a folder's videos and sounds quickly. Toolbar with
+//! The media browser: a window to go through a folder's videos, sounds and pictures quickly. Toolbar with
 //! the address, the files as rows with columns, tiles or big pictures, and a preview that plays
 //! the file chosen: click one, or step on with the arrow keys, and it plays.
 //!
 //! Nothing here waits on the UI thread: a folder is read, a file's facts and picture are fetched
 //! and a file is opened on other threads, and what comes back too late is dropped (`generation`).
+//! Changes made outside come in by themselves (`changed`).
 
 use crate::app::{self, App, Event, MUTED, Mode, TEXT, post};
 use crate::cutter::{self, VideoView, time_text};
@@ -16,7 +17,7 @@ use drawnui::prelude::*;
 use drawnui::skia;
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -29,7 +30,7 @@ const PADDING: f32 = 12.0;
 const ROW: f32 = 30.0;
 /// A row's inner edge, and the icon before the name.
 const EDGE: f32 = 8.0;
-const ICON: f32 = 28.0;
+const ICON: f32 = 32.0;
 const SPLITTER: f32 = 12.0;
 const TILE: (f32, f32) = (272.0, 76.0);
 const BIG_MIN: f32 = 190.0;
@@ -44,6 +45,8 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 const PEAKS: usize = 480;
 /// The album cover's longest side, pixels; the visualizer's bars.
 const COVER: i32 = 1024;
+/// A picture's longest side in the preview, pixels.
+const PHOTO: i32 = 1920;
 const BARS: usize = 40;
 
 const PANE: Color = Color::from_rgb(22, 24, 30);
@@ -59,6 +62,7 @@ const ACCENT: Color = Color::from_rgb(245, 184, 61);
 const FOLDER: Color = Color::from_rgb(240, 192, 92);
 const VIDEO: Color = Color::from_rgb(122, 172, 255);
 const SOUND: Color = Color::from_rgb(188, 150, 255);
+const IMAGE: Color = Color::from_rgb(120, 206, 156);
 
 // ---------------------------------------------------------------- the files
 
@@ -68,6 +72,7 @@ pub enum Kind {
     Folder,
     Video,
     Sound,
+    Image,
 }
 
 impl Kind {
@@ -77,6 +82,9 @@ impl Kind {
         Some(match extension.as_str() {
             "mp4" | "m4v" | "mov" | "wmv" | "avi" | "mkv" | "webm" | "mpg" | "mpeg" | "ts" | "mts" | "m2ts" | "3gp" => Kind::Video,
             "mp3" | "m4a" | "wav" | "wma" | "flac" | "aac" | "ogg" | "opus" => Kind::Sound,
+            "jpg" | "jpeg" | "jfif" | "png" | "webp" | "gif" | "bmp" | "tif" | "tiff" | "heic" | "heif" | "avif" => Kind::Image,
+            // Straight from the camera.
+            "dng" | "cr2" | "cr3" | "nef" | "arw" | "raf" | "orf" | "rw2" | "pef" | "srw" => Kind::Image,
             _ => return None,
         })
     }
@@ -85,12 +93,18 @@ impl Kind {
         matches!(self, Kind::Video | Kind::Sound)
     }
 
+    /// A file, not a place to go into.
+    fn media(self) -> bool {
+        self.plays() || self == Kind::Image
+    }
+
     fn color(self) -> Color {
         match self {
             Kind::Drive => MUTED,
             Kind::Folder => FOLDER,
             Kind::Video => VIDEO,
             Kind::Sound => SOUND,
+            Kind::Image => IMAGE,
         }
     }
 
@@ -100,12 +114,13 @@ impl Kind {
             Kind::Folder => Shape::Folder,
             Kind::Video => Shape::Film,
             Kind::Sound => Shape::Note,
+            Kind::Image => Shape::Image,
         }
     }
 }
 
 /// A folder's entry as the disk gives it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Found {
     path: PathBuf,
     name: String,
@@ -121,6 +136,21 @@ struct File {
     picture: Option<skia::Image>,
     asked_meta: Cell<bool>,
     asked_picture: Cell<bool>,
+    /// It left the folder. It stays here, so the others keep their ids.
+    gone: bool,
+}
+
+impl File {
+    fn new(found: Found) -> File {
+        File {
+            found,
+            meta: None,
+            picture: None,
+            asked_meta: Cell::new(false),
+            asked_picture: Cell::new(false),
+            gone: false,
+        }
+    }
 }
 
 /// How the browser got to a folder: it decides what Back and Forward hold.
@@ -129,8 +159,6 @@ pub enum Step {
     New,
     Back,
     Forward,
-    /// The same folder read again.
-    Stay,
 }
 
 pub enum Msg {
@@ -141,7 +169,13 @@ pub enum Msg {
     /// A folder was read: the folder, the file to choose in it, its files.
     Read(u32, Step, Result<(PathBuf, Option<PathBuf>, Vec<Found>), String>),
     /// A file's facts and picture, each when it was asked for.
-    Learned(u32, usize, Option<Meta>, Option<Option<Frame>>),
+    Learned(u32, usize, Option<Meta>, Option<Option<skia::Image>>),
+    /// This folder's files as they are now.
+    Changed(PathBuf, Vec<Found>),
+    /// This folder is no more; the nearest one above that is.
+    Gone(PathBuf, PathBuf),
+    /// This picture for the preview, None = it cannot be shown.
+    Photo(PathBuf, Option<skia::Image>),
     /// The preview opened this file.
     Opened(PathBuf, Result<(Player, VideoInfo), String>),
     /// The preview has a new picture, moved on or stopped.
@@ -194,6 +228,8 @@ pub struct Browser {
     folder: Option<PathBuf>,
     back: Vec<PathBuf>,
     forward: Vec<PathBuf>,
+    /// Tells of changes in it.
+    watch: Option<platform::Watch>,
     /// As the disk gave them; `order` is how they show.
     files: Vec<File>,
     order: Vec<usize>,
@@ -202,8 +238,15 @@ pub struct Browser {
     reading: bool,
     error: String,
     generation: u32,
+    /// The generation of the folder shown.
+    shown: u32,
     /// Files whose facts are still being fetched.
     missing: usize,
+    /// Files that came or changed since, with facts still to come.
+    late: HashSet<usize>,
+    /// The picture chosen and its neighbours, for the preview.
+    photos: Vec<(PathBuf, Option<skia::Image>)>,
+    photo_loading: bool,
     preview: Preview,
     volume: Arc<AtomicU32>,
     /// The volume before Mute.
@@ -228,6 +271,7 @@ pub struct Browser {
     seek: Handle<Track>,
     wave: Handle<Track>,
     cover: Handle<Picture>,
+    photo: Handle<Picture>,
     bars: Handle<Bars>,
     level: Handle<Track>,
     sort_button: Handle<SkiaShape>,
@@ -256,6 +300,19 @@ impl Browser {
     #[cfg(test)]
     pub fn names(&self) -> Vec<&str> {
         self.order.iter().map(|i| self.files[*i].found.name.as_str()).collect()
+    }
+
+    /// The preview's picture, once it is the sharp one: its size.
+    #[cfg(test)]
+    pub fn photo_size(&self) -> Option<(i32, i32)> {
+        let path = &self.chosen()?.found.path;
+        let (_, image) = self.photos.iter().find(|(p, _)| p == path)?;
+        image.as_ref().map(|i| (i.width(), i.height()))
+    }
+
+    #[cfg(test)]
+    pub fn fact(&self, name: &str, column: Column) -> String {
+        self.files.iter().find(|f| !f.gone && f.found.name == name).map_or(String::new(), |f| cell_text(f, column))
     }
 
     #[cfg(test)]
@@ -326,7 +383,7 @@ fn work() {
             }
         };
         let msg = if job.picture {
-            Msg::Learned(generation, job.id, None, Some(platform::thumbnail(&job.path, PICTURE)))
+            Msg::Learned(generation, job.id, None, Some(picture_of(&job.path, PICTURE)))
         } else {
             Msg::Learned(generation, job.id, Some(platform::meta(&job.path)), None)
         };
@@ -334,10 +391,22 @@ fn work() {
     }
 }
 
+/// The file's picture at most `size` pixels wide and high.
+fn picture_of(path: &Path, size: i32) -> Option<skia::Image> {
+    let frame = platform::thumbnail(path, size)?;
+    let alpha = || frame.bgra.iter().skip(3).step_by(4);
+    // Only a picture of its own may be see-through; without any alpha it is one that says nothing of it.
+    if Kind::of(path) == Some(Kind::Image) && alpha().any(|a| *a < 255) && alpha().any(|a| *a > 0) {
+        let info = skia::ImageInfo::new((frame.width, frame.height), skia::ColorType::BGRA8888, skia::AlphaType::Unpremul, None);
+        return skia::images::raster_from_data(&info, skia::Data::new_copy(&frame.bgra), frame.width as usize * 4);
+    }
+    cutter::image(&frame)
+}
+
 /// A file came on screen: its facts, and its picture where the view shows one, are next.
 fn ask(app: &App, id: usize) {
     let file = &app.browser.files[id];
-    if !file.found.kind.plays() {
+    if !file.found.kind.media() {
         return;
     }
     let picture = app.settings.browsing.view != View::Details;
@@ -423,9 +492,21 @@ pub fn handle(app: &mut App, cx: &mut Cx, msg: Msg) {
         Msg::Folder(Some(folder)) => read(app, folder, None, Step::New),
         Msg::Folder(None) => {}
         Msg::Read(generation, step, result) if generation == app.browser.generation => folder_read(app, cx, step, result),
-        Msg::Learned(generation, id, meta, picture) if generation == app.browser.generation => learned(app, cx, id, meta, picture),
+        Msg::Learned(generation, id, meta, picture) if generation == app.browser.shown => learned(app, cx, id, meta, picture),
         // Of a folder left since.
         Msg::Read(..) | Msg::Learned(..) => {}
+        Msg::Changed(folder, found) => changed(app, cx, &folder, found),
+        Msg::Gone(folder, above) => {
+            if app.browser.folder.as_ref() == Some(&folder) {
+                read(app, above, None, Step::New);
+            }
+        }
+        Msg::Photo(path, image) => {
+            app.browser.photo_loading = false;
+            app.browser.photos.push((path, image));
+            show_photo(app, cx);
+            load_photos(app);
+        }
         Msg::Opened(path, result) => opened(app, cx, path, result),
         Msg::Frame => frame(app, cx),
         Msg::Cover(path, picture) => {
@@ -489,7 +570,7 @@ fn folder_read(app: &mut App, cx: &mut Cx, step: Step, result: Result<(PathBuf, 
     let again = b.chosen().map(|f| f.found.path.clone()).filter(|_| !moved);
     if let Some(here) = here.filter(|_| moved) {
         match step {
-            Step::New | Step::Stay => {
+            Step::New => {
                 b.back.push(here);
                 b.forward.clear();
             }
@@ -503,23 +584,16 @@ fn folder_read(app: &mut App, cx: &mut Cx, step: Step, result: Result<(PathBuf, 
             }
         }
     }
-    b.files = found
-        .into_iter()
-        .map(|found| File {
-            found,
-            meta: None,
-            picture: None,
-            asked_meta: Cell::new(false),
-            asked_picture: Cell::new(false),
-        })
-        .collect();
+    b.shown = b.generation;
+    b.late.clear();
+    b.files = found.into_iter().map(File::new).collect();
     b.selected = None;
     b.last_tap = None;
     let media: VecDeque<Job> = b
         .files
         .iter()
         .enumerate()
-        .filter(|(_, f)| f.found.kind.plays())
+        .filter(|(_, f)| f.found.kind.media())
         .map(|(id, f)| Job {
             id,
             path: f.found.path.clone(),
@@ -536,6 +610,7 @@ fn folder_read(app: &mut App, cx: &mut Cx, step: Step, result: Result<(PathBuf, 
     if moved {
         stop(app, cx);
     }
+    follow(app, &folder);
     arrange(app);
     let b = &mut app.browser;
     cx.items_reset(b.list);
@@ -560,20 +635,25 @@ fn folder_read(app: &mut App, cx: &mut Cx, step: Step, result: Result<(PathBuf, 
     }
 }
 
-fn learned(app: &mut App, cx: &mut Cx, id: usize, meta: Option<Meta>, picture: Option<Option<Frame>>) {
+fn learned(app: &mut App, cx: &mut Cx, id: usize, meta: Option<Meta>, picture: Option<Option<skia::Image>>) {
     let b = &mut app.browser;
     let Some(file) = b.files.get_mut(id) else { return };
-    if let Some(frame) = picture {
-        file.picture = frame.as_ref().and_then(cutter::image);
+    if let Some(picture) = picture {
+        file.picture = picture;
         forget_pictures(b, id);
     }
     if let Some(meta) = meta {
         b.files[id].meta = Some(meta);
         b.missing = b.missing.saturating_sub(1);
         // Sorted by what the files say of themselves: in order once all have said it.
-        if b.missing == 0 && matches!(app.settings.browsing.sort, Column::Length | Column::Dimensions | Column::FrameRate | Column::BitRate) {
-            sort_again(app, cx);
-            return;
+        if b.missing == 0 {
+            let late = std::mem::take(&mut b.late);
+            if matches!(app.settings.browsing.sort, Column::Length | Column::Dimensions | Column::FrameRate | Column::BitRate) {
+                if late.is_empty() {
+                    return sort_again(app, cx);
+                }
+                rearrange(app, cx, &late);
+            }
         }
     }
     let b = &app.browser;
@@ -581,6 +661,154 @@ fn learned(app: &mut App, cx: &mut Cx, id: usize, meta: Option<Meta>, picture: O
         && cx.find::<SkiaLayout>(b.list).is_some_and(|l| l.cell_in_use(row).is_some())
     {
         cx.items_changed(b.list, row);
+    }
+}
+
+/// The folder as it is now, read on a thread.
+fn look(folder: &Path) -> Option<Msg> {
+    match list_folder(folder.to_path_buf(), None) {
+        Ok((_, _, found)) => Some(Msg::Changed(folder.to_path_buf(), found)),
+        Err(_) if folder.is_dir() => None,
+        Err(_) => {
+            let above = folder.ancestors().skip(1).find(|f| f.is_dir()).unwrap_or(Path::new(""));
+            Some(Msg::Gone(folder.to_path_buf(), above.to_path_buf()))
+        }
+    }
+}
+
+/// The list follows `folder` from now on.
+fn follow(app: &mut App, folder: &Path) {
+    let mut last = None;
+    let here = folder.to_path_buf();
+    app.browser.watch = platform::watch(folder, move || {
+        let Some(now) = look(&here) else { return };
+        if let Msg::Changed(_, found) = &now {
+            if last.as_ref() == Some(found) {
+                return;
+            }
+            last = Some(found.clone());
+        }
+        post(Event::Browse(now));
+    });
+}
+
+/// The folder's files as they are now: they come, go, change and get other names in the list; the
+/// rest of it, the file chosen and what plays stay as they are.
+fn changed(app: &mut App, cx: &mut Cx, folder: &Path, found: Vec<Found>) {
+    let b = &mut app.browser;
+    if b.folder.as_deref() != Some(folder) {
+        return;
+    }
+    let mut new: HashMap<PathBuf, Found> = found.into_iter().map(|f| (f.path.clone(), f)).collect();
+    // To fetch the facts and the picture of, and all whose place may be another one now.
+    let (mut fresh, mut touched, mut lost) = (Vec::new(), HashSet::new(), Vec::new());
+    for (id, file) in b.files.iter_mut().enumerate().filter(|(_, f)| !f.gone) {
+        match new.remove(&file.found.path) {
+            Some(now) if now == file.found => {}
+            Some(now) => {
+                file.found = now;
+                fresh.push(id);
+            }
+            None => lost.push(id),
+        }
+    }
+    for id in lost {
+        let file = &mut b.files[id];
+        touched.insert(id);
+        let was = &file.found;
+        let same = |f: &Found| f.created.is_some() && (f.kind, f.size, f.created, f.modified) == (was.kind, was.size, was.created, was.modified);
+        let Some(path) = new.values().find(|f| same(f)).map(|f| f.path.clone()) else {
+            file.gone = true;
+            file.picture = None;
+            continue;
+        };
+        // Another name for the same file.
+        let old = std::mem::replace(&mut file.found, new.remove(&path).unwrap()).path;
+        let p = &mut b.preview;
+        for at in p.path.iter_mut().chain(p.wanted.as_mut().map(|(at, _)| at)).chain(b.photos.iter_mut().map(|(at, _)| at)) {
+            if *at == old {
+                at.clone_from(&path);
+            }
+        }
+    }
+    for (_, found) in new {
+        fresh.push(b.files.len());
+        b.files.push(File::new(found));
+    }
+    touched.extend(&fresh);
+    if touched.is_empty() {
+        return;
+    }
+    if let Some(jobs) = JOBS.lock().unwrap().as_mut() {
+        for &id in &fresh {
+            let file = &b.files[id];
+            if !file.found.kind.media() {
+                continue;
+            }
+            file.asked_meta.set(false);
+            file.asked_picture.set(false);
+            b.photos.retain(|(path, _)| *path != file.found.path);
+            jobs.learned.remove(&id);
+            jobs.rest.push_front(Job {
+                id,
+                path: file.found.path.clone(),
+                picture: false,
+            });
+            b.missing += 1;
+            b.late.insert(id);
+        }
+    }
+    WORK.notify_all();
+    let row = b.selected_row();
+    rearrange(app, cx, &touched);
+    let Some(row) = row else { return };
+    let b = &mut app.browser;
+    let id = b.selected.unwrap_or_default();
+    if b.files[id].gone {
+        // The one that took its place is next, silent.
+        b.selected = None;
+        match b.order.len() {
+            0 => stop(app, cx),
+            rows => pick(app, cx, row.min(rows - 1), false),
+        }
+    } else if fresh.contains(&id) && !b.preview.error.is_empty() && b.files[id].found.kind.plays() {
+        // It could not play: it may be whole now.
+        let row = b.selected_row().unwrap_or(row);
+        pick(app, cx, row, false);
+    } else {
+        load_photos(app);
+        sync(app, cx);
+    }
+}
+
+/// The files in order again after those `touched` came, went or changed: only their rows move, so
+/// what is on screen stays in its place.
+fn rearrange(app: &mut App, cx: &mut Cx, touched: &HashSet<usize>) {
+    let old = app.browser.order.clone();
+    arrange(app);
+    app.browser.last_tap = None;
+    let (list, new) = (app.browser.list, &app.browser.order);
+    let part = |all: &[usize], keep: &dyn Fn(usize) -> bool| all.iter().copied().filter(|id| keep(*id)).collect::<Vec<_>>();
+    let (before, after): (HashSet<usize>, HashSet<usize>) = (old.iter().copied().collect(), new.iter().copied().collect());
+    let both = |id: usize| before.contains(&id) && after.contains(&id);
+    let others = |id: usize| both(id) && !touched.contains(&id);
+    let stay = if part(&old, &both) == part(new, &both) {
+        part(new, &both)
+    } else if part(&old, &others) == part(new, &others) {
+        part(new, &others)
+    } else {
+        return cx.items_reset(list);
+    };
+    let stay: HashSet<usize> = stay.into_iter().collect();
+    for row in (0..old.len()).rev().filter(|row| !stay.contains(&old[*row])) {
+        cx.items_removed(list, row, 1);
+    }
+    for (row, id) in new.iter().enumerate() {
+        if !stay.contains(id) {
+            cx.items_inserted(list, row, 1);
+        } else if touched.contains(id) {
+            cx.items_changed(list, row);
+        }
     }
 }
 
@@ -603,12 +831,12 @@ fn arrange(app: &mut App) {
     let (sort, descending) = (app.settings.browsing.sort, app.settings.browsing.descending);
     let b = &mut app.browser;
     let files = &b.files;
-    b.order = (0..files.len()).collect();
+    b.order = (0..files.len()).filter(|i| !files[*i].gone).collect();
     b.order.sort_by(|x, y| compare(&files[*x], &files[*y], sort, descending));
 }
 
 fn compare(a: &File, b: &File, sort: Column, descending: bool) -> Ordering {
-    let folder = |f: &File| !f.found.kind.plays();
+    let folder = |f: &File| !f.found.kind.media();
     let meta = |f: &File| f.meta.unwrap_or_default();
     let names = || match a.found.kind {
         Kind::Drive => a.found.path.cmp(&b.found.path),
@@ -700,10 +928,14 @@ fn go_forward(app: &mut App) {
     }
 }
 
+/// For the folders Windows gives no word of.
 fn refresh(app: &mut App) {
-    if let Some(folder) = app.browser.folder.clone() {
-        read(app, folder, None, Step::Stay);
-    }
+    let Some(folder) = app.browser.folder.clone() else { return };
+    let _ = std::thread::Builder::new().name("folder".into()).spawn(move || {
+        if let Some(now) = look(&folder) {
+            post(Event::Browse(now));
+        }
+    });
 }
 
 fn pick_folder(app: &App) {
@@ -713,9 +945,18 @@ fn pick_folder(app: &App) {
 
 /// The file in `row` is the one chosen: it shows in the preview, and plays with `play`.
 fn choose(app: &mut App, cx: &mut Cx, row: usize, play: bool) {
-    let Some(&id) = app.browser.order.get(row) else { return };
-    app.browser.selected = Some(id);
+    pick(app, cx, row, play);
     bring_into_view(app, cx, row);
+}
+
+/// `choose` with the list left where it is.
+fn pick(app: &mut App, cx: &mut Cx, row: usize, play: bool) {
+    let Some(&id) = app.browser.order.get(row) else { return };
+    // The last picture stays until the next one is there, after another picture only.
+    if app.browser.chosen().is_none_or(|f| f.found.kind != Kind::Image) {
+        set_photo(app, cx, None);
+    }
+    app.browser.selected = Some(id);
     let found = app.browser.files[id].found.clone();
     stop(app, cx);
     let p = &mut app.browser.preview;
@@ -724,6 +965,8 @@ fn choose(app: &mut App, cx: &mut Cx, row: usize, play: bool) {
         p.wanted = Some((found.path, play));
         open_next(app);
     }
+    show_photo(app, cx);
+    load_photos(app);
     sync(app, cx);
 }
 
@@ -736,6 +979,7 @@ fn activate(app: &mut App, cx: &mut Cx, row: usize) {
         Kind::Drive | Kind::Folder => read(app, path, None, Step::New),
         Kind::Video => trim(app, cx, &path),
         Kind::Sound => choose(app, cx, row, true),
+        Kind::Image => {}
     }
 }
 
@@ -798,6 +1042,47 @@ fn bring_into_view(app: &App, cx: &mut Cx, row: usize) {
 }
 
 // ---------------------------------------------------------------- the preview
+
+/// Reads the picture chosen for the preview on a thread, then the ones beside it, so the next key
+/// finds them ready. One at a time: held arrow keys skip the ones passed.
+fn load_photos(app: &mut App) {
+    let b = &mut app.browser;
+    let mut wanted = Vec::new();
+    if let Some(row) = b.selected_row().filter(|row| b.at(*row).is_some_and(|f| f.found.kind == Kind::Image)) {
+        let beside = [Some(row), Some(row + 1), row.checked_sub(1)];
+        wanted.extend(beside.into_iter().flatten().filter_map(|row| b.at(row)).filter(|f| f.found.kind == Kind::Image).map(|f| f.found.path.clone()));
+    }
+    b.photos.retain(|(path, _)| wanted.contains(path));
+    if b.photo_loading {
+        return;
+    }
+    let Some(path) = wanted.into_iter().find(|path| b.photos.iter().all(|(p, _)| p != path)) else { return };
+    b.photo_loading = true;
+    let _ = std::thread::Builder::new().name("open picture".into()).spawn(move || {
+        let image = platform::with_shell(|| picture_of(&path, PHOTO));
+        post(Event::Browse(Msg::Photo(path, image)));
+    });
+}
+
+/// The picture chosen, or its small one until it is read.
+fn show_photo(app: &mut App, cx: &mut Cx) {
+    let b = &mut app.browser;
+    let Some(file) = b.chosen().filter(|f| f.found.kind == Kind::Image) else { return };
+    let sharp = b.photos.iter().find(|(path, _)| *path == file.found.path).map(|(_, image)| image.clone());
+    let failed = matches!(sharp, Some(None));
+    let image = sharp.flatten().or(file.picture.clone());
+    b.preview.error = if failed { tr("Could not show this picture").into() } else { String::new() };
+    if image.is_some() {
+        set_photo(app, cx, image);
+    }
+}
+
+fn set_photo(app: &App, cx: &mut Cx, image: Option<skia::Image>) {
+    if let Some(mut photo) = cx.get_mut(app.browser.photo) {
+        photo.control_mut().image = image;
+        photo.mark(Dirty::DRAW);
+    }
+}
 
 /// Opens the file wanted on a thread, one at a time: held arrow keys skip the ones passed.
 fn open_next(app: &mut App) {
@@ -915,6 +1200,9 @@ fn stop(app: &mut App, cx: &mut Cx) {
 pub fn close(app: &mut App, cx: &mut Cx) {
     stop(app, cx);
     app.browser.selected = None;
+    app.browser.watch = None;
+    app.browser.photos.clear();
+    set_photo(app, cx, None);
     if let Some(mut view) = cx.get_mut(app.browser.view) {
         view.control_mut().clear();
     }
@@ -1268,7 +1556,7 @@ fn cell_text(file: &File, column: Column) -> String {
         Column::Modified => date(f.modified),
         Column::Created => date(f.created),
         Column::Type => type_text(f),
-        _ if !f.kind.plays() => String::new(),
+        _ if !f.kind.media() => String::new(),
         Column::Size => size_text(f.size),
         Column::Length if m.duration > 0 => length_text(m.duration),
         Column::Dimensions if m.width > 0 => format!("{} × {}", m.width, m.height),
@@ -1285,7 +1573,7 @@ fn joined(parts: [String; 3]) -> String {
 /// The two lines under a tile's name.
 fn facts(file: &File, line: usize) -> String {
     let c = |column| cell_text(file, column);
-    if !file.found.kind.plays() {
+    if !file.found.kind.media() {
         return if line == 0 { type_text(&file.found) } else { String::new() };
     }
     match line {
@@ -1301,6 +1589,7 @@ fn spoken(file: &File) -> String {
         Kind::Folder => tr("Folder"),
         Kind::Video => tr("Video"),
         Kind::Sound => tr("Audio"),
+        Kind::Image => tr("Image"),
     };
     let length = cell_text(file, Column::Length);
     if length.is_empty() { format!("{}, {kind}", file.found.name) } else { format!("{}, {kind}, {length}", file.found.name) }
@@ -1322,6 +1611,10 @@ fn content(app: &mut App) -> Build<SkiaLayout> {
         .corner_radius(8)
         .background_color(PANE)
         .is_clipped_to_bounds(true)
+        .on_context_menu(|_me, app: &mut App, cx, at| {
+            menu(app, cx, at.location.into(), folder_menu);
+            true
+        })
         .children((SkiaLayer::new().fill().assign(&mut app.browser.host).children(files_view(app)), empty_note()));
     let preview = preview(app);
     SkiaGrid::new()
@@ -1375,14 +1668,20 @@ fn tool_button(label: &'static str, on: impl Fn(&App) -> bool + 'static, run: im
         .on_tapped(move |_me, app: &mut App, cx| run(app, cx))
 }
 
-/// Where you are at the left, as every file window: back, forward, up, the recordings; the
+/// Where you are at the left, as every file window: back, forward, up, refresh, your folder; the
 /// address; another folder; then how the files show.
 fn toolbar(app: &mut App) -> Build<SkiaLayout> {
     SkiaRow::new().fill().spacing(6).accessibility_role(Aria::GROUP).accessibility_label(tr("Folder")).children((
         tool(Shape::Back, tr("Back (Alt+Left)"), |app| !app.browser.back.is_empty(), |app, _| go_back(app)),
         tool(Shape::Forward, tr("Forward (Alt+Right)"), |app| !app.browser.forward.is_empty(), |app, _| go_forward(app)),
         tool(Shape::Up, tr("Up one folder (Backspace)"), |app| above(app).is_some(), |app, _| go_up(app)),
-        tool(Shape::Record, tr("Recordings folder"), |_| true, |app, _| read(app, app.settings.folder.clone(), None, Step::New)),
+        tool(Shape::Refresh, tr("Refresh (F5)"), |_| true, |app, _| refresh(app)),
+        // Videos, Music, Pictures and the rest.
+        tool(Shape::Home, tr("User folder"), |_| true, |app, _| {
+            if let Some(home) = std::env::home_dir() {
+                read(app, home, None, Step::New)
+            }
+        }),
         SkiaEditor::new()
             .fill_x()
             .vertical_options(LayoutOptions::Center)
@@ -1498,7 +1797,7 @@ fn empty_note() -> Build<SkiaLabel> {
         .observe(|me, app: &App| {
             let b = &app.browser;
             me.set_is_visible(b.order.is_empty());
-            me.set_text(if b.reading { "" } else { tr("No videos or audio files in this folder") });
+            me.set_text(if b.reading { "" } else { tr("No videos, audio files or images in this folder") });
         })
 }
 
@@ -1519,9 +1818,9 @@ fn status() -> Build<SkiaLayout> {
                 me.set_text(if !b.error.is_empty() {
                     b.error.clone()
                 } else {
-                    let count = |k: Kind| b.files.iter().filter(|f| f.found.kind == k).count().to_string();
-                    let counts = [("videos", &*count(Kind::Video)), ("audio", &*count(Kind::Sound)), ("folders", &*count(Kind::Folder))];
-                    trf("Videos: {videos}  ·  Audio: {audio}  ·  Folders: {folders}", &counts)
+                    let count = |k: Kind| b.files.iter().filter(|f| !f.gone && f.found.kind == k).count().to_string();
+                    let counts = [("videos", &*count(Kind::Video)), ("audio", &*count(Kind::Sound)), ("images", &*count(Kind::Image)), ("folders", &*count(Kind::Folder))];
+                    trf("Videos: {videos}  ·  Audio: {audio}  ·  Images: {images}  ·  Folders: {folders}", &counts)
                 });
             }),
         SkiaLabel::new(tr("↑ ↓ next file  ·  Space play / pause  ·  Shift ← → 5 seconds  ·  Enter trim"))
@@ -1656,18 +1955,16 @@ fn bind(cell: &FileCell, app: &App, row: usize, cx: &mut Cx) {
     ask(app, id);
     if let Some(mut root) = cx.get_mut(cell.root) {
         root.set_accessibility_label(spoken(file));
-        // Names are cut where a tile or a picture ends.
-        root.set_tooltip(if app.settings.browsing.view == View::Details { String::new() } else { file.found.name.clone() });
     }
     if let Some(mut glyph) = cx.get_mut(cell.glyph) {
         let g = glyph.control_mut();
         (g.shape, g.color) = (file.found.kind.glyph(), file.found.kind.color());
         // A folder's or drive's icon is all it has to show: it fills the picture's place.
-        let whole = !file.found.kind.plays();
+        let whole = !file.found.kind.media();
         let size = match app.settings.browsing.view {
             View::Details => None,
-            View::Tiles => Some(if whole { 60.0 } else { 26.0 }),
-            View::Big => Some(if whole { 92.0 } else { 40.0 }),
+            View::Tiles => Some(if whole { 63.0 } else { 26.0 }),
+            View::Big => Some(if whole { 100.0 } else { 40.0 }),
         };
         if let Some(size) = size {
             glyph.set_width_request(size);
@@ -1747,7 +2044,7 @@ fn details_row(columns: &[Column]) -> (Build<SkiaShape>, FileCell) {
     let (mut root, mut mark) = (Handle::default(), Handle::default());
     let mut labels = Vec::new();
     let mut cells: Vec<Detached> = vec![
-        glyph(Shape::Film, 18.0, VIDEO)
+        glyph(Shape::Film, 22.0, VIDEO)
             .assign(&mut mark)
             .vertical_options(LayoutOptions::Center)
             .observe(|me, app: &App| me.set_margin((EDGE + place(app, Column::Name).0, 0.0, 0.0, 0.0)))
@@ -2073,7 +2370,7 @@ fn file_menu(app: &App) -> Vec<Detached> {
     let opens = match file.found.kind {
         Kind::Drive | Kind::Folder => Some(tr("Open")),
         Kind::Video => Some(tr("Trim video…")),
-        Kind::Sound => None,
+        Kind::Sound | Kind::Image => None,
     };
     if let Some(title) = opens {
         // The preview may have gone on to another file since the menu opened.
@@ -2089,7 +2386,14 @@ fn file_menu(app: &App) -> Vec<Detached> {
     let copied = path.clone();
     lines.push(menu_line(tr("Copy path"), Aria::MENU_ITEM, None, move |_app, cx| cx.set_clipboard(copied.display().to_string())));
     lines.push(menu_line(tr("Show in Explorer"), Aria::MENU_ITEM, None, move |_app, _cx| platform::reveal(&path)));
+    lines.push(menu_gap());
+    lines.extend(folder_menu(app));
     lines
+}
+
+/// Beside the files.
+fn folder_menu(_app: &App) -> Vec<Detached> {
+    vec![menu_line(tr("Refresh (F5)"), Aria::MENU_ITEM, None, |app, _cx| refresh(app))]
 }
 
 pub fn popup_closed(app: &mut App, id: PopupId) {
@@ -2118,7 +2422,7 @@ pub fn rebuilt(app: &mut App, cx: &mut Cx) {
 fn preview(app: &mut App) -> Build<SkiaLayout> {
     let is = |app: &App, kind: Kind| app.browser.chosen().is_some_and(|f| f.found.kind == kind);
     let sounds = move |app: &App, look: SoundLook| is(app, Kind::Sound) && app.browser.preview.error.is_empty() && app.settings.browsing.sound == look;
-    let plays = |app: &App| app.browser.chosen().is_some_and(|f| f.found.kind.plays());
+    let media = |app: &App| app.browser.chosen().is_some_and(|f| f.found.kind.media());
     SkiaGrid::new()
         .fill()
         .row_spacing(8)
@@ -2138,6 +2442,10 @@ fn preview(app: &mut App) -> Build<SkiaLayout> {
                         .assign(&mut app.browser.view)
                         .on_tapped(|_me, app: &mut App, cx| toggle_play(app, cx))
                         .observe(move |me, app: &App| me.set_is_visible(is(app, Kind::Video) && app.browser.preview.error.is_empty())),
+                    Build::new(Picture { whole: true, natural: true, ..Default::default() })
+                        .fill()
+                        .assign(&mut app.browser.photo)
+                        .observe(move |me, app: &App| me.set_is_visible(is(app, Kind::Image) && app.browser.preview.error.is_empty())),
                     Build::new(Track::new(Role::Wave))
                         .fill_x()
                         .height_request(180)
@@ -2180,14 +2488,14 @@ fn preview(app: &mut App) -> Build<SkiaLayout> {
                             look_button(Shape::Wave, tr("Waveform"), SoundLook::Wave),
                             look_button(Shape::Bars, tr("Visualizer"), SoundLook::Bars),
                         ))),
-                    // Nothing chosen, a folder, or why it does not play.
+                    // Nothing chosen, a folder, or why it does not show.
                     SkiaStack::new()
                         .center()
                         .spacing(12)
                         .margin(24)
-                        .observe(move |me, app: &App| me.set_is_visible(!plays(app) || !app.browser.preview.error.is_empty()))
+                        .observe(move |me, app: &App| me.set_is_visible(!media(app) || !app.browser.preview.error.is_empty()))
                         .children((
-                            glyph(Shape::Play, 44.0, MUTED).horizontal_options(LayoutOptions::Center).observe(|me, app: &App| {
+                            glyph(Shape::Play, 72.0, MUTED).horizontal_options(LayoutOptions::Center).observe(|me, app: &App| {
                                 let (shape, color) = app.browser.chosen().map_or((Shape::Play, MUTED), |f| (f.found.kind.glyph(), f.found.kind.color()));
                                 if me.shape != shape {
                                     (me.control_mut().shape, me.control_mut().color) = (shape, color);
@@ -2204,7 +2512,7 @@ fn preview(app: &mut App) -> Build<SkiaLayout> {
                                     me.set_text(match b.chosen() {
                                         _ if !b.preview.error.is_empty() => b.preview.error.clone(),
                                         Some(f) => trf("Press Enter to open {name}", &[("name", &f.found.name)]),
-                                        None => tr("Choose a video or an audio file to play it here").to_string(),
+                                        None => tr("Choose a file to preview it here").to_string(),
                                     });
                                 }),
                         )),
@@ -2214,7 +2522,7 @@ fn preview(app: &mut App) -> Build<SkiaLayout> {
                 text(12.0, MUTED).fill_x().observe(|me, app: &App| {
                     me.set_text(app.browser.chosen().map_or(String::new(), |f| {
                         let c = |column| cell_text(f, column);
-                        if f.found.kind.plays() {
+                        if f.found.kind.media() {
                             joined([c(Column::Dimensions), joined([c(Column::FrameRate), c(Column::BitRate), c(Column::Size)]), c(Column::Modified)])
                         } else {
                             type_text(&f.found)
@@ -2222,7 +2530,7 @@ fn preview(app: &mut App) -> Build<SkiaLayout> {
                     }))
                 }),
             )),
-            Build::new(Track::new(Role::Seek)).row(2).fill().assign(&mut app.browser.seek),
+            Build::new(Track::new(Role::Seek)).row(2).fill().assign(&mut app.browser.seek).observe(for_sound),
             controls(app).row(3),
         ))
 }
@@ -2264,26 +2572,32 @@ fn next_button() -> Build<SkiaShape> {
         .children(glyph(Shape::Next, 18.0, TEXT).center())
 }
 
+/// A picture has nothing to play.
+fn for_sound<T: Control>(me: &mut Mut<'_, T>, app: &App) {
+    me.set_is_visible(app.browser.chosen().is_none_or(|f| f.found.kind != Kind::Image));
+}
+
 /// Play, going on, and the time, the volume; then what to do with the file, the main thing last.
 fn controls(app: &mut App) -> Build<SkiaLayout> {
     let ready = |app: &App| app.browser.preview.player.is_some();
     SkiaRow::new().fill().spacing(8).children((
         tool_button(tr("Play or pause (Space)"), ready, toggle_play)
             .observe(|me, app: &App| me.set_accessibility_label(if app.browser.playing() { tr("Pause") } else { tr("Play") }))
+            .observe(for_sound)
             .children((
                 glyph(Shape::Play, 18.0, TEXT).center().observe(|me, app: &App| me.set_is_visible(!app.browser.playing())),
                 glyph(Shape::Pause, 18.0, TEXT).center().observe(|me, app: &App| me.set_is_visible(app.browser.playing())),
             )),
-        next_button(),
+        next_button().observe(for_sound),
         text(13.0, TEXT).vertical_options(LayoutOptions::Center).fill_x().observe(|me, app: &App| {
             let p = &app.browser.preview;
             me.set_text(p.info.map_or(String::new(), |i| format!("{} / {}", length_text(p.position), length_text(i.duration))));
         }),
-        tool_button(tr("Sound on or off (M)"), |_| true, mute).children((
+        tool_button(tr("Sound on or off (M)"), |_| true, mute).observe(for_sound).children((
             glyph(Shape::Loud, 18.0, TEXT).center().observe(|me, app: &App| me.set_is_visible(app.settings.browsing.volume > 0.0)),
             glyph(Shape::Mute, 18.0, TEXT).center().observe(|me, app: &App| me.set_is_visible(app.settings.browsing.volume <= 0.0)),
         )),
-        Build::new(Track::new(Role::Volume)).width_request(84).height_request(20).vertical_options(LayoutOptions::Center).assign(&mut app.browser.level),
+        Build::new(Track::new(Role::Volume)).width_request(84).height_request(20).vertical_options(LayoutOptions::Center).assign(&mut app.browser.level).observe(for_sound),
         tool(Shape::Reveal, tr("Show in Explorer"), |_| true, |app, _| {
             if let Some(f) = app.browser.chosen() {
                 platform::reveal(&f.found.path);
@@ -2309,13 +2623,17 @@ pub enum Shape {
     #[default]
     Film,
     Note,
+    Image,
     Folder,
+    /// Its front, over the back in a darker shade.
+    FolderFront,
     Drive,
     Reveal,
     Back,
     Forward,
     Up,
-    Record,
+    Refresh,
+    Home,
     Sort,
     Columns,
     Rows,
@@ -2340,13 +2658,16 @@ impl Shape {
         match self {
             Shape::Film => ("M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM10 9l5 3-5 3z", false),
             Shape::Note => ("M9 18V6l10-2v12M9 18a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0zM19 16a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0z", false),
-            Shape::Folder => ("M3 7a2 2 0 0 1 2-2h4.2l2 2.4H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", false),
+            Shape::Image => ("M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3.5 17l5-5 4 4 3-3 5 4.5M17 9.2a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 0 1 2.4 0z", false),
+            Shape::Folder => ("M1.5 6.2a2.2 2.2 0 0 1 2.2-2.2h5.1a2 2 0 0 1 1.5.7l1.6 1.9h8.4a2.2 2.2 0 0 1 2.2 2.2v9.5a2.2 2.2 0 0 1-2.2 2.2H3.7a2.2 2.2 0 0 1-2.2-2.2z", true),
+            Shape::FolderFront => ("M1.5 10.6a1.6 1.6 0 0 1 1.6-1.6h17.8a1.6 1.6 0 0 1 1.6 1.6v7.7a2.2 2.2 0 0 1-2.2 2.2H3.7a2.2 2.2 0 0 1-2.2-2.2z", true),
             Shape::Drive => ("M5 6h14l2 7v4a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17v-4zM3 13h18M17 16h.5", false),
             Shape::Reveal => ("M10 19H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4.2l2 2.4H19a2 2 0 0 1 2 2v1.6M13 20l7-7M15 13h5v5", false),
             Shape::Back => ("M19 12H5M11 6l-6 6 6 6", false),
             Shape::Forward => ("M5 12h14M13 6l6 6-6 6", false),
             Shape::Up => ("M12 19V5M6 11l6-6 6 6", false),
-            Shape::Record => ("M21 12a9 9 0 1 1-18 0a9 9 0 0 1 18 0zM15 12a3 3 0 1 1-6 0a3 3 0 0 1 6 0z", false),
+            Shape::Refresh => ("M20 12a8 8 0 1 1-2.35-5.65L20 8.7M20 4v4.7h-4.7", false),
+            Shape::Home => ("M4 11l8-7 8 7M6 9.5V20h12V9.5M10 20v-5.5h4V20", false),
             Shape::Sort => ("M7 5v14M3.5 15.5L7 19l3.5-3.5M13 6h8M13 12h6M13 18h4", false),
             Shape::Columns => ("M4 5h16v14H4zM9.5 5v14M15 5v14", false),
             Shape::Rows => ("M4 6h16M4 12h16M4 18h16", false),
@@ -2388,33 +2709,43 @@ impl Control for Glyph {
     }
 
     fn paint(&self, cx: &mut PaintCx) {
-        let (text, filled) = self.shape.path();
-        let path = PATHS.with_borrow_mut(|paths| match paths.iter().find(|(s, _)| *s == self.shape) {
-            Some((_, path)) => path.clone(),
-            None => {
-                let path = skia::utils::parse_path::from_svg(text).unwrap_or_default();
-                paths.push((self.shape, path.clone()));
-                path
-            }
-        });
-        let r = cx.rect;
-        let k = r.width().min(r.height()) / 24.0;
-        let mut paint = skia::Paint::default();
-        paint.set_anti_alias(true);
-        paint.set_color(self.color);
-        if !filled {
-            paint.set_style(skia::PaintStyle::Stroke);
-            // The same weight at every size.
-            paint.set_stroke_width((1.6 * cx.scale / k).clamp(1.2, 3.2));
-            paint.set_stroke_cap(skia::PaintCap::Round);
-            paint.set_stroke_join(skia::PaintJoin::Round);
+        if self.shape == Shape::Folder {
+            let part = |c: u8| (c as f32 * 0.76) as u8;
+            let back = Color::from_rgb(part(self.color.r()), part(self.color.g()), part(self.color.b()));
+            draw_shape(cx, Shape::Folder, back);
+            return draw_shape(cx, Shape::FolderFront, self.color);
         }
-        cx.canvas.save();
-        cx.canvas.translate((r.center_x() - 12.0 * k, r.center_y() - 12.0 * k));
-        cx.canvas.scale((k, k));
-        cx.canvas.draw_path(&path, &paint);
-        cx.canvas.restore();
+        draw_shape(cx, self.shape, self.color);
     }
+}
+
+fn draw_shape(cx: &mut PaintCx, shape: Shape, color: Color) {
+    let (text, filled) = shape.path();
+    let path = PATHS.with_borrow_mut(|paths| match paths.iter().find(|(s, _)| *s == shape) {
+        Some((_, path)) => path.clone(),
+        None => {
+            let path = skia::utils::parse_path::from_svg(text).unwrap_or_default();
+            paths.push((shape, path.clone()));
+            path
+        }
+    });
+    let r = cx.rect;
+    let k = r.width().min(r.height()) / 24.0;
+    let mut paint = skia::Paint::default();
+    paint.set_anti_alias(true);
+    paint.set_color(color);
+    if !filled {
+        paint.set_style(skia::PaintStyle::Stroke);
+        // The same weight at every size.
+        paint.set_stroke_width((1.6 * cx.scale / k).clamp(1.2, 3.2));
+        paint.set_stroke_cap(skia::PaintCap::Round);
+        paint.set_stroke_join(skia::PaintJoin::Round);
+    }
+    cx.canvas.save();
+    cx.canvas.translate((r.center_x() - 12.0 * k, r.center_y() - 12.0 * k));
+    cx.canvas.scale((k, k));
+    cx.canvas.draw_path(&path, &paint);
+    cx.canvas.restore();
 }
 
 /// A file's picture, whole, in a box of 16:9 unless its height is given.
@@ -2423,6 +2754,8 @@ pub struct Picture {
     image: Option<skia::Image>,
     /// Takes all the room it gets instead.
     whole: bool,
+    /// One smaller than what was asked for shows no bigger than it is.
+    natural: bool,
 }
 
 impl Control for Picture {
@@ -2437,9 +2770,17 @@ impl Control for Picture {
     fn paint(&self, cx: &mut PaintCx) {
         let Some(image) = &self.image else { return };
         let r = cx.rect;
-        let k = (r.width() / image.width() as f32).min(r.height() / image.height() as f32);
+        let mut k = (r.width() / image.width() as f32).min(r.height() / image.height() as f32);
+        let longest = image.width().max(image.height());
+        if self.natural && longest != PICTURE && longest != PHOTO {
+            k = k.min(1.0);
+        }
         let (w, h) = (image.width() as f32 * k, image.height() as f32 * k);
         let dst = skia::Rect::from_xywh(r.center_x() - w / 2.0, r.center_y() - h / 2.0, w, h);
+        if !image.is_opaque() {
+            // Dark and light drawings both stand out on it.
+            cx.canvas.draw_rect(dst, skia::Paint::default().set_color(skia::Color::from_rgb(132, 137, 148)));
+        }
         let sampling = skia::SamplingOptions::new(skia::FilterMode::Linear, skia::MipmapMode::Linear);
         cx.canvas.draw_image_rect_with_sampling_options(image, None, dst, sampling, &skia::Paint::default());
     }

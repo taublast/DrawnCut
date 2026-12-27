@@ -1,17 +1,21 @@
 //! What the media browser asks Windows: the drives, a media file's length and size, its picture
-//! from Explorer's own thumbnail cache, dates as this Windows writes them, Explorer's name order.
+//! from Explorer's own thumbnail cache, dates as this Windows writes them, Explorer's name order,
+//! and word of changes in a folder.
 
 use super::video::Frame;
 use std::cmp::Ordering;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
-use windows::Win32::Foundation::{PROPERTYKEY, SIZE, SYSTEMTIME};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, PROPERTYKEY, SIZE, SYSTEMTIME, WAIT_EVENT, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::Globalization::{DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::EnhancedStorage::*;
-use windows::Win32::Storage::FileSystem::{GetLogicalDrives, GetVolumeInformationW};
+use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+use windows::Win32::System::IO::DeviceIoControl;
+use windows::Win32::System::Ioctl::{IOCTL_STORAGE_GET_HOTPLUG_INFO, STORAGE_HOTPLUG_INFO};
+use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects, WaitForSingleObject};
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::Win32::UI::Shell::PropertiesSystem::{GPS_DEFAULT, IPropertyStore, SHGetPropertyStoreFromParsingName};
 use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_THUMBNAILONLY, StrCmpLogicalW};
@@ -54,6 +58,10 @@ pub fn meta(path: &Path) -> Meta {
         if matches!(number(PKEY_Video_Orientation), 90 | 270) {
             (m.width, m.height) = (m.height, m.width);
         }
+        if m.width == 0 {
+            m.width = number(PKEY_Image_HorizontalSize) as u32;
+            m.height = number(PKEY_Image_VerticalSize) as u32;
+        }
         m.fps = number(PKEY_Video_FrameRate) as f32 / 1000.0;
         m.bitrate = match number(PKEY_Video_TotalBitrate) {
             0 => number(PKEY_Audio_EncodingBitrate) as u32,
@@ -63,7 +71,7 @@ pub fn meta(path: &Path) -> Meta {
     m
 }
 
-/// The file's picture (a video's frame, an audio file's cover) at most `size` pixels wide and
+/// The file's picture (a photo, a video's frame, an audio file's cover) at most `size` pixels wide and
 /// high, as Explorer shows it; None when it has none.
 pub fn thumbnail(path: &Path, size: i32) -> Option<Frame> {
     unsafe {
@@ -119,6 +127,89 @@ pub fn drives() -> Vec<(PathBuf, String)> {
         .collect()
 }
 
+/// Tells of changes in a folder until it is dropped.
+pub struct Watch {
+    stop: isize,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = SetEvent(HANDLE(self.stop as _));
+        }
+    }
+}
+
+/// Changes come in bursts: the first one is told after this long, milliseconds.
+const BURST: u32 = 400;
+/// How often a folder that Windows gives no word of is looked at.
+const LOOK: u32 = 2000;
+
+/// Calls `changed` on a thread of its own once now, then after every change in `folder` (empty =
+/// the drives). Windows wakes it for a folder on a built-in disk; a network folder's or a
+/// removable drive's time is looked at instead: an open watch would keep the drive from being
+/// taken out.
+pub fn watch(folder: &Path, mut changed: impl FnMut() + Send + 'static) -> Option<Watch> {
+    let stop = unsafe { CreateEventW(None, true, false, None) }.ok()?.0 as isize;
+    let folder = folder.to_path_buf();
+    let run = move || unsafe {
+        let stop = HANDLE(stop as _);
+        let what = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
+        let word = if built_in(&folder) { FindFirstChangeNotificationW(&HSTRING::from(folder.as_path()), false, what).ok() } else { None };
+        let mut last = state(&folder);
+        changed();
+        loop {
+            if let Some(word) = word {
+                if WaitForMultipleObjects(&[stop, word], false, INFINITE) != WAIT_EVENT(WAIT_OBJECT_0.0 + 1) || WaitForSingleObject(stop, BURST) != WAIT_TIMEOUT {
+                    break;
+                }
+                let _ = FindNextChangeNotification(word);
+            } else {
+                if WaitForSingleObject(stop, LOOK) != WAIT_TIMEOUT {
+                    break;
+                }
+                let now = state(&folder);
+                if now == last {
+                    continue;
+                }
+                last = now;
+            }
+            changed();
+        }
+        if let Some(word) = word {
+            let _ = FindCloseChangeNotification(word);
+        }
+        let _ = CloseHandle(stop);
+    };
+    std::thread::Builder::new().name("folder watch".into()).spawn(run).ok()?;
+    Some(Watch { stop })
+}
+
+/// The drives present, or when the folder last changed.
+fn state(folder: &Path) -> (u32, Option<SystemTime>) {
+    if folder.as_os_str().is_empty() {
+        return (unsafe { GetLogicalDrives() }, None);
+    }
+    (0, std::fs::metadata(folder).and_then(|m| m.modified()).ok())
+}
+
+/// On a disk that stays in the computer.
+fn built_in(folder: &Path) -> bool {
+    let text = folder.to_string_lossy();
+    if text.as_bytes().get(1) != Some(&b':') {
+        return false;
+    }
+    let drive = HSTRING::from(format!("\\\\.\\{}", &text[..2]));
+    unsafe {
+        let Ok(disk) = CreateFileW(&drive, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None) else { return false };
+        let mut plug = STORAGE_HOTPLUG_INFO::default();
+        let mut read = 0;
+        let known = DeviceIoControl(disk, IOCTL_STORAGE_GET_HOTPLUG_INFO, None, 0, Some(&mut plug as *mut _ as _), size_of::<STORAGE_HOTPLUG_INFO>() as u32, Some(&mut read), None).is_ok();
+        let _ = CloseHandle(disk);
+        known && !plug.MediaRemovable && !plug.MediaHotplug && !plug.DeviceHotplug
+    }
+}
+
 /// Hidden and system files stay out of the browser, as in Explorer.
 pub fn hidden(m: &std::fs::Metadata) -> bool {
     const HIDDEN: u32 = 0x2;
@@ -165,5 +256,12 @@ mod tests {
     fn dates_and_drives_read() {
         assert!(date_text(SystemTime::now()).len() > 8);
         assert!(drives().iter().any(|(root, _)| root.exists()));
+    }
+
+    #[test]
+    fn a_built_in_disk_is_told_from_the_rest() {
+        assert!(built_in(&std::env::temp_dir()));
+        assert!(!built_in(Path::new("")));
+        assert!(!built_in(Path::new("\\\\server\\share")));
     }
 }

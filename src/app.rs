@@ -1024,7 +1024,7 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                         me.set_text_color(if app.note == tr("Saved!") { GREEN } else { TEXT });
                         me.set_text(app.note)
                     }),
-                text_button(tr("New"), tr("Pick another area for the next recording"), |_| post(Event::NewArea)),
+                text_button(tr("New"), tr("Pick another area for the next recording"), |_| post(Event::NewArea)).tooltip(tr("Pick another area for the next recording")),
                 // Folder, Cut and Share act on a recording: hidden while the bar waits on the last
                 // area with nothing recorded since.
                 text_button(show_in_folder(), tr("Show the recording in its folder"), |app| {
@@ -1135,7 +1135,7 @@ pub(crate) fn yellow_button(text: &'static str, label: &'static str, run: impl F
     tinted(text_button_in(text, Color::from_rgb(26, 22, 12), label, |_| {}), YELLOW, YELLOW_HOVER).on_tapped(move |_me, app: &mut App, cx| run(app, cx))
 }
 
-/// A pill with a word, lit under the mouse.
+/// A pill with a word, lit under the mouse; `label` is what a screen reader says.
 pub(crate) fn text_button(text: &'static str, label: &'static str, run: impl Fn(&mut App) + 'static) -> Build<SkiaShape> {
     text_button_in(text, TEXT, label, run)
 }
@@ -1149,8 +1149,6 @@ fn text_button_in(text: &'static str, color: Color, label: &'static str, run: im
         .vertical_options(LayoutOptions::Center)
         .accessibility_role(Aria::BUTTON)
         .accessibility_label(label)
-        // A tooltip that repeats the caption says nothing.
-        .tooltip(if label == text { "" } else { label })
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { CHIP_HOVER } else { CHIP }))
         .on_tapped(move |_me, app: &mut App, _cx| run(app))
         .children(SkiaLabel::new(text).font_size(13).text_color(color))
@@ -2446,7 +2444,11 @@ mod tests {
     /// The browser on `folder`, as the menu opens it.
     #[cfg(windows)]
     fn browse(folder: &std::path::Path, size: (f32, f32), scale: f32) -> Headless<App> {
-        let mut h = host(Mode::Idle, size, scale);
+        browse_in(host(Mode::Idle, size, scale), folder)
+    }
+
+    #[cfg(windows)]
+    fn browse_in(mut h: Headless<App>, folder: &std::path::Path) -> Headless<App> {
         *WAKE.lock().unwrap() = Some((h.ui.waker(), ControlId::from(h.ui.state.mailbox)));
         REAL_EVENTS.set(true);
         INBOX.lock().unwrap().clear();
@@ -2598,6 +2600,76 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
     }
 
+    /// Files made, renamed, written on and deleted outside show in the list by themselves; the file
+    /// chosen, its picture and the place in the list stay.
+    #[test]
+    #[cfg(windows)]
+    fn the_browser_follows_the_folder() {
+        let _one = WORKERS.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set("en");
+        let folder = media_folder("follow");
+        for file in ["song.mp3", "take 10.mp4", "Take 1.mov", "take 2.mp4"] {
+            std::fs::remove_file(folder.join(file)).unwrap();
+        }
+        let _ = std::fs::remove_dir(folder.join("Older"));
+        for i in 10..90 {
+            photo(&folder.join(format!("p{i}.bmp")), 60, 40);
+        }
+        for view in [crate::settings::View::Details, crate::settings::View::Tiles] {
+            let mut h = host(Mode::Idle, crate::browser::SIZE, 1.0);
+            h.ui.state.settings.browsing.view = view;
+            let mut h = browse_in(h, &folder);
+            for _ in 0..41 {
+                h.press_key("ArrowRight");
+            }
+            wait_until(&mut h, "the picture", |app| app.browser.chosen_name() == "p50.bmp" && app.browser.photo_size() == Some((60, 40)));
+            let place = |h: &mut Headless<App>, name: &str| {
+                labels(h);
+                h.ui.accessibility_nodes().iter().find(|n| n.label.starts_with(name)).expect("on screen").rect.top
+            };
+            let at = place(&mut h, "p50.bmp");
+            // Eight above it, so that tiles keep their columns too.
+            for i in 0..8 {
+                photo(&folder.join(format!("a{i}.bmp")), 30, 20);
+            }
+            wait_until(&mut h, "new files", |app| app.browser.names().len() == 88);
+            wait_until(&mut h, "their facts", |app| app.browser.fact("a7.bmp", crate::settings::Column::Dimensions) == "30 × 20");
+            assert_eq!(h.ui.state.browser.chosen_name(), "p50.bmp");
+            assert_eq!(place(&mut h, "p50.bmp"), at, "{view:?}: what is on screen stays in its place");
+            for i in 0..8 {
+                std::fs::remove_file(folder.join(format!("a{i}.bmp"))).unwrap();
+            }
+            wait_until(&mut h, "they are gone", |app| app.browser.names().len() == 80);
+            assert_eq!(place(&mut h, "p50.bmp"), at, "{view:?}: after files went");
+            std::fs::rename(folder.join("p50.bmp"), folder.join("p50 best.bmp")).unwrap();
+            wait_until(&mut h, "the new name", |app| app.browser.chosen_name() == "p50 best.bmp");
+            assert_eq!(h.ui.state.browser.photo_size(), Some((60, 40)));
+            photo(&folder.join("p50 best.bmp"), 90, 50);
+            wait_until(&mut h, "written on", |app| app.browser.photo_size() == Some((90, 50)));
+            assert_eq!(h.ui.state.browser.fact("p50 best.bmp", crate::settings::Column::Name), "p50 best.bmp");
+            std::fs::remove_file(folder.join("p50 best.bmp")).unwrap();
+            wait_until(&mut h, "the next one", |app| app.browser.chosen_name() == "p51.bmp" && app.browser.photo_size().is_some());
+            photo(&folder.join("p50.bmp"), 60, 40);
+            wait_until(&mut h, "back", |app| app.browser.names().len() == 80);
+        }
+        let mut h = browse(&folder, crate::browser::SIZE, 1.0);
+        let above = folder.parent().unwrap().to_path_buf();
+        std::fs::remove_dir_all(&folder).unwrap();
+        wait_until(&mut h, "the folder above", |app| app.browser.showing(&above));
+    }
+
+    /// A picture file of one color.
+    #[cfg(windows)]
+    fn photo(path: &std::path::Path, width: u32, height: u32) {
+        let row = (width * 3).next_multiple_of(4);
+        let mut file = b"BM".to_vec();
+        for n in [54 + row * height, 0, 54, 40, width, height, 1 | 24 << 16, 0, row * height, 0, 0, 0, 0] {
+            file.extend(n.to_le_bytes());
+        }
+        file.resize((54 + row * height) as usize, 120);
+        std::fs::write(path, file).unwrap();
+    }
+
     /// A new start opens the folder left last, the drives too; a click after the address selects
     /// all of it, a click inside keeps its place.
     #[test]
@@ -2727,6 +2799,20 @@ mod tests {
             assert!(h.ui.state.browser.position() > 0, "{kind} plays");
             h.save_png(&format!("{dir}/{file}.png"));
         }
+        for (name, file) in [("Evening hills.jpg", "browser-photo"), ("Logo.png", "browser-logo"), ("Upright photo.jpg", "browser-upright")] {
+            h.press_key("Home");
+            while h.ui.state.browser.chosen_name() != name {
+                h.press_key("ArrowDown");
+            }
+            wait(&mut h, 800);
+            assert!(h.ui.state.browser.photo_size().is_some(), "{name}");
+            h.save_png(&format!("{dir}/{file}.png"));
+        }
+        h.press_key("Home");
+        while h.ui.state.browser.chosen_name() != "Intro music.mp3" {
+            h.press_key("ArrowDown");
+        }
+        wait(&mut h, 1500);
         // The other two looks of a sound.
         labels(&mut h);
         let id = h.ui.accessibility_nodes().iter().find(|n| n.label == "Album cover").unwrap().control;
