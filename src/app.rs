@@ -63,6 +63,9 @@ pub enum Mode {
     About,
     /// The cutter window: a video and its timeline.
     Cutter,
+    /// The media browser window.
+    #[cfg(windows)]
+    Browser,
 }
 
 /// What reaches the app from the tray, the hotkey and the recording thread.
@@ -108,6 +111,9 @@ pub enum Event {
     NewArea,
     /// The tray's or About's download of the newer version.
     GetUpdate,
+    /// The media browser's.
+    #[cfg(windows)]
+    Browse(crate::browser::Msg),
 }
 
 static INBOX: Mutex<Vec<Event>> = Mutex::new(Vec::new());
@@ -178,6 +184,11 @@ pub struct App {
     language_chip: Handle<SkiaShape>,
     popup: Option<PopupId>,
     pub cutter: cutter::Cutter,
+    #[cfg(windows)]
+    pub(crate) browser: crate::browser::Browser,
+    /// The window's content size, points.
+    #[cfg(windows)]
+    pub(crate) canvas: Size,
 }
 
 fn handle(app: &mut App, cx: &mut Cx, event: Event) {
@@ -203,14 +214,24 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
             // The picker first: the video stays open when no screenshot could be taken.
             Mode::Cutter => {
                 if begin_pick(app, cx) {
-                    cutter::close(app, cx);
-                    app.bar_before_cutter = false;
+                    drop_windows(app, cx);
+                }
+            }
+            #[cfg(windows)]
+            Mode::Browser => {
+                if begin_pick(app, cx) {
+                    drop_windows(app, cx);
                 }
             }
             _ => {
                 begin_pick(app, cx);
             }
         },
+        #[cfg(windows)]
+        Event::Browse(msg) => crate::browser::handle(app, cx, msg),
+        #[cfg(windows)]
+        Event::OpenFolder => crate::browser::handle(app, cx, crate::browser::Msg::Open(None)),
+        #[cfg(not(windows))]
         Event::OpenFolder => {
             let _ = std::fs::create_dir_all(&app.settings.folder);
             platform::open_path(&app.settings.folder);
@@ -228,6 +249,10 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
             Mode::About | Mode::Settings => dismiss(app),
             Mode::Cutter if app.overlay.is_some() => dismiss(app),
             Mode::Cutter => close_cutter(app, cx),
+            #[cfg(windows)]
+            Mode::Browser if app.overlay.is_some() => dismiss(app),
+            #[cfg(windows)]
+            Mode::Browser => close_browser(app, cx),
             Mode::Picking => cancel_pick(app, cx),
             _ => {}
         },
@@ -253,9 +278,12 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
             }
         }
         Event::LastArea if !busy(app) => {
-            if app.mode == Mode::Cutter {
-                cutter::close(app, cx);
-                app.bar_before_cutter = false;
+            #[cfg(windows)]
+            let open = matches!(app.mode, Mode::Cutter | Mode::Browser);
+            #[cfg(not(windows))]
+            let open = app.mode == Mode::Cutter;
+            if open {
+                drop_windows(app, cx);
             }
             bar_again(app, cx);
         }
@@ -572,10 +600,84 @@ fn bar_again(app: &mut App, cx: &mut Cx) {
     frame_color(app, FRAME_WAITING);
 }
 
-/// Closes the cutter; the bar comes back when the cutter was opened from it.
+/// A take uses the window next: the trim window and the browser close, and none of them comes back.
+fn drop_windows(app: &mut App, cx: &mut Cx) {
+    cutter::close(app, cx);
+    app.bar_before_cutter = false;
+    #[cfg(windows)]
+    {
+        crate::browser::close(app, cx);
+        app.browser.over_cutter = false;
+        app.browser.under_cutter = false;
+    }
+}
+
+/// Closes the cutter; the browser or the bar comes back when the cutter was opened from it.
 pub(crate) fn close_cutter(app: &mut App, cx: &mut Cx) {
     app.overlay = None;
     cutter::close(app, cx);
+    #[cfg(windows)]
+    if std::mem::take(&mut app.browser.under_cutter) {
+        show_browser(app, cx);
+        return;
+    }
+    back_to_bar(app, cx);
+}
+
+/// The browser window over everything else; false while a take is under way.
+#[cfg(windows)]
+pub(crate) fn show_browser(app: &mut App, cx: &mut Cx) -> bool {
+    if busy(app) {
+        return false;
+    }
+    app.overlay = None;
+    app.capturing = false;
+    app.capturing_key = None;
+    if app.mode == Mode::Browser {
+        platform::bring_to_front();
+        return true;
+    }
+    if app.mode == Mode::Cutter {
+        // Its video waits under the browser with its marks.
+        cutter::pause(app, cx);
+        app.browser.over_cutter = app.cutter.cut.is_some();
+        app.browser.under_cutter = false;
+    } else if app.mode == Mode::Saved {
+        app.bar_before_cutter = true;
+    }
+    platform::hide_area_frame();
+    let m = platform::monitor_at_cursor();
+    // Never larger than the screen it opens on.
+    let size = crate::browser::SIZE;
+    let (w, h) = (((size.0 * m.scale).round() as i32).min(m.work.w - 40), ((size.1 * m.scale).round() as i32).min(m.work.h - 80));
+    app.monitor = Some(m);
+    app.mode = Mode::Browser;
+    show(app, cx, RectI::new(m.work.x + (m.work.w - w) / 2, m.work.y + (m.work.h - h) / 2, w, h), WindowMode::Window(tr("DrawnCut Browser")));
+    true
+}
+
+/// Closes the browser: back to the trim window or the bar it was opened from.
+#[cfg(windows)]
+pub(crate) fn close_browser(app: &mut App, cx: &mut Cx) {
+    app.overlay = None;
+    crate::browser::close(app, cx);
+    if std::mem::take(&mut app.browser.over_cutter) && app.cutter.cut.is_some() {
+        show_cutter(app, cx);
+    } else {
+        back_to_bar(app, cx);
+    }
+}
+
+/// The file in its folder: the media browser on Windows, the system's own elsewhere.
+pub(crate) fn show_file(path: &std::path::Path) {
+    #[cfg(windows)]
+    post(Event::Browse(crate::browser::Msg::Open(Some(path.to_path_buf()))));
+    #[cfg(not(windows))]
+    platform::reveal(path);
+}
+
+/// The bar when the window closed was opened from it, else nothing stays on screen.
+fn back_to_bar(app: &mut App, cx: &mut Cx) {
     if std::mem::take(&mut app.bar_before_cutter) {
         // The bar as it was: its recording's Folder, Cut and Share, and Keep last selection's way.
         let (saved, note) = (app.saved.take(), std::mem::take(&mut app.note));
@@ -622,7 +724,18 @@ fn busy(app: &App) -> bool {
 
 /// The cutter window, centered on the monitor under the mouse.
 pub(crate) fn show_cutter(app: &mut App, cx: &mut Cx) {
-    if app.mode != Mode::Cutter {
+    #[cfg(windows)]
+    let from_browser = app.mode == Mode::Browser;
+    // A video from the tray, not from the browser: the browser is done.
+    #[cfg(windows)]
+    if from_browser && !app.browser.under_cutter {
+        crate::browser::close(app, cx);
+        app.browser.over_cutter = false;
+    }
+    #[cfg(not(windows))]
+    let from_browser = false;
+    // From the browser: the bar waits for both.
+    if app.mode != Mode::Cutter && !from_browser {
         app.bar_before_cutter = app.mode == Mode::Saved;
     }
     platform::hide_area_frame();
@@ -644,8 +757,14 @@ pub(crate) fn show_panel(app: &mut App, cx: &mut Cx, mode: Mode, size: (f32, f32
     if busy(app) {
         return;
     }
-    // Over the trim window, which keeps its video.
-    if app.mode == Mode::Cutter {
+    // Over the trim window or the browser, which keep their videos.
+    #[cfg(windows)]
+    let over = matches!(app.mode, Mode::Cutter | Mode::Browser);
+    #[cfg(not(windows))]
+    let over = app.mode == Mode::Cutter;
+    if over {
+        #[cfg(windows)]
+        crate::browser::pause(app, cx);
         crate::menu::leave_bar(app, cx);
         app.overlay = Some(mode);
         // The browser has only the trimmer's keys to set.
@@ -710,9 +829,13 @@ fn build(app: &mut App) -> Build<SkiaLayout> {
 
 /// Everything with text in it, built in the current language.
 fn faces(app: &mut App) -> Build<SkiaLayout> {
+    #[cfg(windows)]
+    let browser = crate::browser::face(app);
+    #[cfg(not(windows))]
+    let browser: Option<Build<SkiaLayout>> = None;
     SkiaLayer::new()
         .fill()
-        .children((picker_face(app), bar_face(app), cutter::face(app), settings_face(app), about_face(), crate::menu::drawer_layer(app)))
+        .children((picker_face(app), bar_face(app), cutter::face(app), browser, settings_face(app), about_face(), crate::menu::drawer_layer(app)))
 }
 
 /// What a line of the trim window's menus does.
@@ -724,12 +847,14 @@ pub(crate) fn run_action(app: &mut App, cx: &mut Cx, action: crate::menu::Action
         #[cfg(not(target_os = "emscripten"))]
         Action::ShowInFolder => {
             if let Some(p) = &app.cutter.saved {
-                platform::reveal(p);
+                show_file(p);
             }
             return;
         }
         #[cfg(not(target_os = "emscripten"))]
         Action::Close => return close_cutter(app, cx),
+        #[cfg(windows)]
+        Action::Browse => return crate::browser::handle(app, cx, crate::browser::Msg::Open(None)),
         Action::Undo => "Undo",
         Action::Redo => "Redo",
         Action::SetStart => "KeyI",
@@ -901,7 +1026,7 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                 // area with nothing recorded since.
                 text_button(show_in_folder(), tr("Show the recording in its folder"), |app| {
                     if let Some(p) = &app.saved {
-                        platform::reveal(p);
+                        show_file(p);
                     }
                 })
                 .observe(|me, app: &App| me.set_is_visible(app.saved.is_some())),
@@ -999,6 +1124,12 @@ pub(crate) fn icon_button<C: Control>(icon: Build<C>, label: &'static str, run: 
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { CHIP_HOVER } else { CHIP }))
         .on_tapped(move |_me, app: &mut App, _cx| run(app))
         .children(icon)
+}
+
+/// The main action's pill in the brand yellow.
+#[cfg(windows)]
+pub(crate) fn yellow_button(text: &'static str, label: &'static str, run: impl Fn(&mut App, &mut Cx) + 'static) -> Build<SkiaShape> {
+    tinted(text_button_in(text, Color::from_rgb(26, 22, 12), label, |_| {}), YELLOW, YELLOW_HOVER).on_tapped(move |_me, app: &mut App, cx| run(app, cx))
 }
 
 /// A pill with a word, lit under the mouse.
@@ -1568,10 +1699,14 @@ fn pick_language(app: &mut App, cx: &mut Cx, code: &'static str) {
     match app.mode {
         Mode::Settings => platform::set_title(tr("DrawnCut Settings")),
         Mode::Cutter => platform::set_title(tr("DrawnCut Trim")),
+        #[cfg(windows)]
+        Mode::Browser => platform::set_title(tr("DrawnCut Browser")),
         _ => {}
     }
     // The new faces show the open video again: its picture, its timeline, its marks.
     cutter::rebuilt(app, cx);
+    #[cfg(windows)]
+    crate::browser::rebuilt(app, cx);
 }
 
 /// An on / off setting: a click anywhere on the row flips it and saves.
@@ -1642,7 +1777,13 @@ impl Control for Mailbox {
     }
 
     fn on_props_changed(&mut self, cx: &mut Cx) {
-        for event in std::mem::take(&mut *INBOX.lock().unwrap()) {
+        // Tests run side by side: the workers' events go to the one that started them.
+        #[cfg(test)]
+        let ours = tests::REAL_EVENTS.get();
+        #[cfg(not(test))]
+        let ours = true;
+        let events = if ours { std::mem::take(&mut *INBOX.lock().unwrap()) } else { Vec::new() };
+        for event in events {
             cx.postpone_before_draw(move |app: &mut App, cx| handle(app, cx, event));
         }
         #[cfg(test)]
@@ -1726,6 +1867,10 @@ fn make_ui(app: App, font: Option<&[u8]>) -> Ui<App> {
         if app.mode == Mode::Cutter {
             return crate::menu::key(app, e, cx) || (!e.handled && cutter::key(app, cx, e));
         }
+        #[cfg(windows)]
+        if app.mode == Mode::Browser {
+            return crate::browser::key(app, cx, e);
+        }
         // Escape the canvas used to close the open language list leaves the panel open.
         if e.key != "Escape" || (e.handled && app.popup.is_some()) {
             return false;
@@ -1744,6 +1889,8 @@ fn make_ui(app: App, font: Option<&[u8]>) -> Ui<App> {
             if app.popup == Some(id) {
                 app.popup = None;
             }
+            #[cfg(windows)]
+            crate::browser::popup_closed(app, id);
             crate::menu::popup_closed(app, id, cx)
         })
         .on_window_focus(|app: &mut App, focused, cx| {
@@ -1752,9 +1899,15 @@ fn make_ui(app: App, font: Option<&[u8]>) -> Ui<App> {
             }
         })
         .on_canvas_resized(|app: &mut App, size, cx| {
+            #[cfg(windows)]
+            {
+                app.canvas = size;
+            }
             app.short = size.height < cutter::SHORT;
             crate::menu::set_narrow(app, cx, size.width < crate::menu::NARROW);
         });
+    #[cfg(windows)]
+    let ui = ui.on_accessibility_focus_changed(|app: &mut App, to, cx| crate::browser::focus_moved(app, cx, to));
     // Arrows for the key hints: Open Sans has none, and the browser has no system fonts.
     // A subset of Noto Sans Math (SIL Open Font License).
     let ui = ui.font_fallback("Arrows", "assets/Arrows.ttf");
@@ -1788,6 +1941,11 @@ pub fn run() {
         };
         if tray::hotkey().is_none() {
             app.settings_error = trf("{key} is used by another app: choose another hotkey", &[("key", &settings::shown(&settings.hotkey))]);
+        }
+        // `DrawnCut --browse`: straight to the media browser, for a shortcut of its own.
+        #[cfg(windows)]
+        if std::env::args().any(|a| a == "--browse") {
+            post(Event::OpenFolder);
         }
         // The first start of a new install or update opens Settings: the app lives in the tray
         // (the menu bar), and an installer that closes leaves nothing on screen otherwise.
@@ -1900,6 +2058,8 @@ mod tests {
 
     thread_local! {
         /// Events a test sends to its own host (the shared inbox would let parallel tests take them).
+        /// This test's app takes what the real workers post.
+        pub(super) static REAL_EVENTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         pub(super) static TEST_INBOX: std::cell::RefCell<Vec<Event>> = const { std::cell::RefCell::new(Vec::new()) };
     }
 
@@ -2174,6 +2334,7 @@ mod tests {
             i18n::set(lang);
             let size = if lang == "ru" { (1400.0, 900.0) } else { cutter::SIZE };
             let mut h = host(Mode::Idle, size, 1.25);
+            REAL_EVENTS.set(true);
             *WAKE.lock().unwrap() = Some((h.ui.waker(), ControlId::from(h.ui.state.mailbox)));
             post(Event::Cut(video.clone()));
             wait(&mut h, 2500.0);
@@ -2223,6 +2384,260 @@ mod tests {
             h.save_png(&format!("{dir}/{lang}-cutter.png"));
         }
         *WAKE.lock().unwrap() = None;
+        i18n::set("en");
+    }
+
+    /// A folder of made-up media for the browser: names with sizes, no real pictures or sound.
+    #[cfg(windows)]
+    fn media_folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("drawncut-browser-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("Older")).unwrap();
+        for (i, file) in ["take 10.mp4", "take 2.mp4", "song.mp3", "notes.txt", "Take 1.mov"].iter().enumerate() {
+            std::fs::write(folder.join(file), vec![0u8; 2048 * (i + 1)]).unwrap();
+        }
+        folder
+    }
+
+    /// Real time passes for the workers, frames for the app.
+    #[cfg(windows)]
+    fn wait_until(h: &mut Headless<App>, what: &str, done: impl Fn(&App) -> bool) {
+        for _ in 0..200 {
+            h.frame_after(25.0);
+            if done(&h.ui.state) {
+                h.frame_after(25.0);
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        panic!("never: {what}");
+    }
+
+    /// Tests that use real worker threads share the one waker: one at a time.
+    #[cfg(windows)]
+    static WORKERS: Mutex<()> = Mutex::new(());
+
+    /// The browser on `folder`, as the menu opens it.
+    #[cfg(windows)]
+    fn browse(folder: &std::path::Path, size: (f32, f32), scale: f32) -> Headless<App> {
+        let mut h = host(Mode::Idle, size, scale);
+        *WAKE.lock().unwrap() = Some((h.ui.waker(), ControlId::from(h.ui.state.mailbox)));
+        REAL_EVENTS.set(true);
+        INBOX.lock().unwrap().clear();
+        h.ui.state.settings.browsing.volume = 0.0;
+        post(Event::Browse(crate::browser::Msg::Open(Some(folder.to_path_buf()))));
+        let folder = folder.to_path_buf();
+        wait_until(&mut h, "the folder", |app| app.browser.showing(&folder));
+        h
+    }
+
+    /// Folders first, media only, Explorer's order; the arrows go through the files, Backspace up
+    /// and back again; typing in the address moves nothing.
+    #[test]
+    #[cfg(windows)]
+    fn the_browser_goes_through_a_folder_with_the_keys() {
+        let _one = WORKERS.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set("en");
+        let folder = media_folder("keys");
+        let mut h = browse(&folder, crate::browser::SIZE, 1.0);
+        assert_eq!(h.ui.state.mode, Mode::Browser);
+        assert_eq!(h.ui.state.browser.names(), ["Older", "song.mp3", "Take 1.mov", "take 2.mp4", "take 10.mp4"]);
+        h.ui.set_keyboard_navigation(true);
+        for want in ["Older", "song.mp3", "Take 1.mov"] {
+            h.press_key("ArrowDown");
+            assert_eq!(h.ui.state.browser.chosen_name(), want);
+        }
+        h.press_key("End");
+        assert_eq!(h.ui.state.browser.chosen_name(), "take 10.mp4");
+        h.press_key("Home");
+        h.press_key("Enter");
+        let older = folder.join("Older");
+        wait_until(&mut h, "into the folder", |app| app.browser.showing(&older));
+        assert!(h.ui.state.browser.names().is_empty());
+        h.press_key("Backspace");
+        wait_until(&mut h, "up again", |app| app.browser.showing(&folder));
+        assert_eq!(h.ui.state.browser.chosen_name(), "Older", "the folder left is the one chosen");
+        h.key_down("ArrowLeft", Modifiers { alt: true, ..Default::default() });
+        wait_until(&mut h, "back", |app| app.browser.showing(&older));
+        // In the address the keys belong to the text; Escape gives them back.
+        h.key_down("KeyL", Modifiers { ctrl: true, ..Default::default() });
+        h.frame_after(16.0);
+        h.press_key("Backspace");
+        h.press_key("Escape");
+        assert_eq!(h.ui.state.mode, Mode::Browser, "Escape left the address, not the window");
+        assert!(h.ui.state.browser.showing(&older));
+        h.press_key("Escape");
+        assert_eq!(h.ui.state.mode, Mode::Idle);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// A click chooses, a click on a column's name sorts by it, its edge makes it wider, dragging
+    /// the name moves the column.
+    #[test]
+    #[cfg(windows)]
+    fn the_browsers_columns_sort_resize_and_move() {
+        use crate::settings::Column;
+        let _one = WORKERS.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set("en");
+        let folder = media_folder("columns");
+        let mut h = browse(&folder, crate::browser::SIZE, 1.0);
+        let node = |h: &mut Headless<App>, label: &str| {
+            labels(h);
+            let n = h.ui.accessibility_nodes().iter().find(|n| n.label.starts_with(label)).unwrap_or_else(|| panic!("no {label}"));
+            let id = n.control;
+            h.rect(id)
+        };
+        let r = node(&mut h, "song.mp3");
+        h.tap(r.left + 60.0, r.center_y());
+        assert_eq!(h.ui.state.browser.chosen_name(), "song.mp3");
+        let r = node(&mut h, "Size");
+        h.tap(r.center_x(), r.center_y());
+        assert_eq!((h.ui.state.settings.browsing.sort, h.ui.state.settings.browsing.descending), (Column::Size, true));
+        assert_eq!(h.ui.state.browser.names(), ["Older", "Take 1.mov", "song.mp3", "take 2.mp4", "take 10.mp4"]);
+        let columns = |h: &Headless<App>| h.ui.state.settings.browsing.columns.clone();
+        let before = columns(&h);
+        let r = node(&mut h, "Name");
+        h.pan((r.right + 1.0, r.center_y()), (r.right + 61.0, r.center_y()), 120.0, 6);
+        assert!((columns(&h)[0].1 - before[0].1 - 60.0).abs() < 2.0, "{:?}", columns(&h)[0]);
+        let r = node(&mut h, "Size");
+        h.pan((r.center_x(), r.center_y()), (r.center_x() - 230.0, r.center_y()), 200.0, 8);
+        let shown: Vec<Column> = columns(&h).iter().map(|c| c.0).collect();
+        assert_eq!(shown[..4], [Column::Name, Column::Size, Column::Length, Column::Modified], "moved before Length");
+        assert_eq!(h.ui.state.settings.browsing.sort, Column::Size, "a drag is no click");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The browser over an open video gives it back; opened from the bar, the bar; a take started
+    /// from it closes everything for good.
+    #[test]
+    #[cfg(windows)]
+    fn closing_the_browser_goes_back_to_where_it_was_opened() {
+        let _one = WORKERS.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set("en");
+        let folder = media_folder("windows");
+        let mut h = browse(&folder, crate::browser::SIZE, 1.0);
+        // As Trim does; the file is no real video, so the trim window opens with an error.
+        h.press_key("End");
+        h.press_key("Enter");
+        h.frame_after(16.0);
+        assert_eq!(h.ui.state.mode, Mode::Cutter);
+        send(&mut h, Event::CloseAsked);
+        assert_eq!(h.ui.state.mode, Mode::Browser, "the trim window goes back to the browser");
+        // A card over the browser closes first.
+        send(&mut h, Event::Settings);
+        assert_eq!(h.ui.state.overlay, Some(Mode::Settings));
+        send(&mut h, Event::CloseAsked);
+        assert_eq!((h.ui.state.mode, h.ui.state.overlay), (Mode::Browser, None));
+        send(&mut h, Event::CloseAsked);
+        assert_eq!(h.ui.state.mode, Mode::Idle);
+        h.ui.state.mode = Mode::Saved;
+        h.ui.state.settings.last_area = Some(RectI::new(10, 10, 200, 100));
+        send(&mut h, Event::OpenFolder);
+        assert_eq!(h.ui.state.mode, Mode::Browser);
+        send(&mut h, Event::CloseAsked);
+        assert_eq!(h.ui.state.mode, Mode::Saved, "the bar it was opened from is back");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// A folder with thousands of files opens at once and steps on without waiting.
+    #[test]
+    #[ignore]
+    #[cfg(windows)]
+    fn browser_speed() {
+        let _one = WORKERS.lock().unwrap_or_else(|e| e.into_inner());
+        let folder = media_folder("speed");
+        for i in 0..3000 {
+            std::fs::write(folder.join(format!("clip {i}.mp4")), [0u8; 64]).unwrap();
+        }
+        let start = std::time::Instant::now();
+        let mut h = browse(&folder, crate::browser::SIZE, 1.0);
+        println!("open: {:?}", start.elapsed());
+        let mut worst = std::time::Duration::ZERO;
+        let start = std::time::Instant::now();
+        for _ in 0..200 {
+            let step = std::time::Instant::now();
+            h.press_key("ArrowDown");
+            h.frame_after(16.0);
+            worst = worst.max(step.elapsed());
+        }
+        println!("200 steps: {:?}, the slowest {worst:?}", start.elapsed());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The browser as pictures, on a folder of real media (`DRAWNCUT_TEST_DIR`), into
+    /// `DRAWNCUT_TEST_PNG`: every view, a video and a sound playing, German.
+    #[test]
+    #[ignore]
+    #[cfg(windows)]
+    fn browser_pictures() {
+        let _one = WORKERS.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::var("DRAWNCUT_TEST_PNG").unwrap_or_else(|_| ".".into());
+        let folder = PathBuf::from(std::env::var("DRAWNCUT_TEST_DIR").expect("DRAWNCUT_TEST_DIR"));
+        let wait = |h: &mut Headless<App>, ms: u64| {
+            for _ in 0..ms / 50 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                h.frame_after(50.0);
+            }
+        };
+        i18n::set("en");
+        let mut h = browse(&folder, crate::browser::SIZE, 1.25);
+        wait(&mut h, 1200);
+        h.save_png(&format!("{dir}/browser-empty.png"));
+        let count = h.ui.state.browser.names().len();
+        // Down to the first video, then on to the first sound, as a user would.
+        for (kind, file) in [(".mp4", "browser-video"), (".mp3", "browser-sound")] {
+            h.press_key("Home");
+            for _ in 0..count {
+                if h.ui.state.browser.chosen_name().ends_with(kind) {
+                    break;
+                }
+                h.press_key("ArrowDown");
+            }
+            wait(&mut h, 2000);
+            assert!(h.ui.state.browser.position() > 0, "{kind} plays");
+            h.save_png(&format!("{dir}/{file}.png"));
+        }
+        // The seek line: a press in its middle goes there, and it plays on.
+        labels(&mut h);
+        let id = h.ui.accessibility_nodes().iter().find(|n| n.label == "Position").unwrap().control;
+        let r = h.rect(id);
+        h.tap(r.center_x(), r.center_y());
+        wait(&mut h, 400);
+        let at = h.ui.state.browser.position();
+        assert!((230_000_000..290_000_000).contains(&at), "the middle of 48 s: {at}");
+        // Arrows held through every file: the last one chosen is the one that plays.
+        h.press_key("Home");
+        for _ in 0..count {
+            h.press_key("ArrowDown");
+        }
+        wait(&mut h, 1500);
+        assert_eq!(h.ui.state.browser.chosen_name(), "Voice over.wav");
+        let at = h.ui.state.browser.position();
+        assert!(at > 0 && at < 30_000_000, "plays from its start: {at}");
+        for (view, file) in [("Thumbnails with details", "browser-tiles"), ("Big thumbnails", "browser-big")] {
+            labels(&mut h);
+            let id = h.ui.accessibility_nodes().iter().find(|n| n.label == view).unwrap().control;
+            let r = h.rect(id);
+            h.tap(r.center_x(), r.center_y());
+            wait(&mut h, 1500);
+            h.save_png(&format!("{dir}/{file}.png"));
+        }
+        labels(&mut h);
+        for (button, file) in [("Details", ""), ("Choose columns", "browser-columns")] {
+            let id = h.ui.accessibility_nodes().iter().find(|n| n.label == button).unwrap().control;
+            let r = h.rect(id);
+            h.tap(r.center_x(), r.center_y());
+            wait(&mut h, 300);
+            labels(&mut h);
+            if !file.is_empty() {
+                h.save_png(&format!("{dir}/{file}.png"));
+            }
+        }
+        i18n::set("de");
+        let mut h = browse(&folder, (900.0, 560.0), 1.5);
+        h.press_key("End");
+        wait(&mut h, 1500);
+        h.save_png(&format!("{dir}/browser-de-small.png"));
         i18n::set("en");
     }
 }

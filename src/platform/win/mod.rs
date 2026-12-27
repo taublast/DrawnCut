@@ -1,15 +1,17 @@
 //! Windows: monitors, the frozen screen, windows to snap to, the app window, folders.
 
 mod audio;
+mod files;
 mod frame;
 mod recorder;
 mod system;
 mod video;
 mod window;
 
+pub use files::{Meta, compare_names, date_text, drives, hidden, meta, thumbnail, with_shell};
 pub use frame::{hide_area_frame, show_area_frame};
 pub use recorder::Recorder;
-pub use video::{Frame, Player, VideoInfo, cut_video, thumbnails};
+pub use video::{Frame, Player, VideoInfo, cut_video, thumbnails, waveform};
 pub use system::{move_old_name, pick_file, pick_folder, set_starts_with_os, settings_file, starts_with_os};
 pub use window::{after_frame, bring_to_front, drag_window, install_create_hook, on_close_asked, on_panel_lost, park_window, set_title, show_window, start_resize};
 
@@ -20,9 +22,9 @@ use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-use windows::Win32::UI::Shell::{FOLDERID_Videos, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellExecuteW};
+use windows::Win32::UI::Shell::{FOLDERID_Videos, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{BOOL, HSTRING, w};
+use windows::core::{BOOL, HSTRING};
 
 /// The monitor under the mouse.
 pub fn monitor_at_cursor() -> Monitor {
@@ -164,11 +166,6 @@ pub fn videos_folder() -> PathBuf {
 pub fn file_stamp() -> String {
     let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     format!("{:04}-{:02}-{:02} {:02}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
-}
-
-/// Opens a file with its default app.
-pub fn open_path(path: &Path) {
-    unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(path), None, None, SW_SHOWNORMAL) };
 }
 
 /// Opens Explorer with the file selected.

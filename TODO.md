@@ -13,6 +13,12 @@ Prototype first: test recording quality. Items found on the way, one line each, 
 ## UI
 - Toast or notification when a recording saves while the bar is off screen.
 
+## Media browser
+- Windows only until approved; then macOS (file facts, pictures, waveform, sound-only player) and the web's shape of it.
+- A folder open in the browser does not follow changes made outside: F5 reads it again.
+- Files: rename, delete and copy from the browser; type a name to jump to it.
+- A standalone app of its own.
+
 ## DrawnUI for Rust (library proposals, not done here)
 - Window options in `run`: start hidden, borderless, topmost, no taskbar button, position. The app sets them through the window handle today (platform/win/window.rs).
 - `Cursor::Crosshair`. The app sets it in a window subclass today.

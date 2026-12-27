@@ -115,6 +115,9 @@ pub fn show_texts() {
         t.items[0].set_text(shown.as_ref().map_or(record.to_string(), |key| format!("{record}\t{key}")));
         t.items[1].set_text(tr("Last area again"));
         t.items[2].set_text(tr("Trim video…"));
+        #[cfg(windows)]
+        t.items[3].set_text(tr("Browse media…"));
+        #[cfg(not(windows))]
         t.items[3].set_text(tr("Open recordings folder"));
         t.items[4].set_text(tr("Settings…"));
         t.items[5].set_text(tr("About DrawnCut"));
@@ -154,6 +157,9 @@ fn apply_enabled() {
     TRAY.with_borrow(|t| {
         if let Some(t) = t {
             t.items[1].set_enabled(last && !busy);
+            // The folder is the media browser on Windows: it takes the window too.
+            #[cfg(windows)]
+            t.items[3].set_enabled(!busy);
             for i in [2, 4, 5] {
                 t.items[i].set_enabled(!busy);
             }

@@ -371,6 +371,17 @@ fn set_end(app: &mut App, cx: &mut Cx, t: i64) {
     seek(app, cx, last);
 }
 
+/// The video stops where it is.
+#[cfg(windows)]
+pub(crate) fn pause(app: &mut App, cx: &mut Cx) {
+    if let Some(cut) = &app.cutter.cut
+        && cut.player.playing()
+    {
+        cut.player.pause();
+    }
+    sync(app, cx);
+}
+
 fn toggle_play(app: &mut App, cx: &mut Cx) {
     let Some(cut) = &mut app.cutter.cut else { return };
     if cut.player.playing() {
@@ -459,6 +470,8 @@ pub fn key(app: &mut App, cx: &mut Cx, e: &KeyEvent) -> bool {
     if m.ctrl || m.meta {
         match e.key {
             "KeyO" => choose(app),
+            #[cfg(windows)]
+            "KeyB" => post(Event::OpenFolder),
             "KeyS" => save(app),
             "KeyZ" => undo(app, cx, !m.shift),
             "KeyY" => undo(app, cx, false),
@@ -540,7 +553,7 @@ fn sync(app: &mut App, cx: &mut Cx) {
     }
 }
 
-fn image(f: &Frame) -> Option<skia::Image> {
+pub(crate) fn image(f: &Frame) -> Option<skia::Image> {
     // Windows decodes BGRA, the browser's canvas gives RGBA.
     let color = if cfg!(target_os = "emscripten") { skia::ColorType::RGBA8888 } else { skia::ColorType::BGRA8888 };
     let info = skia::ImageInfo::new((f.width, f.height), color, skia::AlphaType::Opaque, None);
@@ -584,14 +597,14 @@ fn playing(app: &App) -> bool {
 pub fn face(app: &mut App) -> Build<SkiaLayout> {
     let editor = editor(app);
     // On the web the HTML page around the canvas says what it is.
-    SkiaLayer::new().fill().children((editor, size_grip()))
+    SkiaLayer::new().fill().children((editor, size_grip(Mode::Cutter)))
 }
 
 /// The size grip in the bottom right corner: dots that drag the window bigger or smaller. In the
 /// browser it marks the corner; the browser window resizes from its own edge.
 /// macOS shows none: its windows resize from every edge and corner.
 #[cfg(not(target_os = "macos"))]
-fn size_grip() -> Build<SkiaShape> {
+pub(crate) fn size_grip(mode: Mode) -> Build<SkiaShape> {
     const GRIP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="#000"><circle cx="10" cy="2" r="1.1"/><circle cx="10" cy="6" r="1.1"/><circle cx="6" cy="6" r="1.1"/><circle cx="10" cy="10" r="1.1"/><circle cx="6" cy="10" r="1.1"/><circle cx="2" cy="10" r="1.1"/></svg>"##;
     SkiaShape::new()
         .width_request(18)
@@ -603,14 +616,14 @@ fn size_grip() -> Build<SkiaShape> {
         .tooltip(if cfg!(target_os = "emscripten") { "" } else { tr("Drag to resize") })
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_opacity(if on { 1.0 } else { 0.6 }))
         .opacity(0.6)
-        .observe(|me, app: &App| me.set_is_visible(app.mode == Mode::Cutter && app.overlay.is_none()))
+        .observe(move |me, app: &App| me.set_is_visible(app.mode == mode && app.overlay.is_none()))
         .on_down(|_me, _app: &mut App, _cx, _g| {
             crate::platform::start_resize();
         })
         .children(SkiaSvg::from_string(GRIP).width_request(12).height_request(12).tint_color(app::MUTED).center())
 }
 #[cfg(target_os = "macos")]
-fn size_grip() -> Build<SkiaShape> {
+fn size_grip(_mode: Mode) -> Build<SkiaShape> {
     SkiaShape::new()
 }
 
@@ -832,7 +845,7 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                     }),
                 app::text_button(app::show_in_folder(), tr("Show the cut in its folder"), |app| {
                     if let Some(p) = &app.cutter.saved {
-                        platform::reveal(p);
+                        app::show_file(p);
                     }
                 })
                 .observe(|me, app: &App| me.set_is_visible(app.cutter.saved.is_some() && cfg!(not(target_os = "emscripten")))),
@@ -888,7 +901,13 @@ impl VideoView {
         self.image.replace(None);
     }
 
-    fn clear(&mut self) {
+    /// As `show`, with the last picture kept until the first of the new ones.
+    #[cfg(windows)]
+    pub(crate) fn follow(&mut self, slot: Arc<Mutex<Option<Frame>>>) {
+        self.slot = Some(slot);
+    }
+
+    pub(crate) fn clear(&mut self) {
         self.slot = None;
         self.image.replace(None);
         #[cfg(target_os = "emscripten")]

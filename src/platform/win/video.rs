@@ -5,7 +5,7 @@
 
 use super::recorder::{Encoder, shared_device};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -193,6 +193,23 @@ impl Reader {
     }
 }
 
+/// `reader` gives its sound alone, as float samples at `rate` with `channels`.
+unsafe fn read_floats(reader: &IMFSourceReader, rate: u32, channels: u32) -> Result<()> {
+    unsafe {
+        reader.SetStreamSelection(ANY, false)?;
+        reader.SetStreamSelection(AUDIO, true)?;
+        let t = MFCreateMediaType()?;
+        t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+        t.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_Float)?;
+        t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, rate)?;
+        t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, channels)?;
+        t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 32)?;
+        t.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, channels * 4)?;
+        t.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, rate * channels * 4)?;
+        reader.SetCurrentMediaType(AUDIO, None, &t)
+    }
+}
+
 /// The video's sound for the preview, through drawnui-audio: decoded to stereo float at the
 /// output's rate and pushed a little ahead of the picture.
 struct Sound {
@@ -204,6 +221,8 @@ struct Sound {
     from: i64,
     /// The end of the sound pushed so far.
     pushed: i64,
+    /// 0..1 as f32 bits, changed while it plays; None = as it is in the file.
+    volume: Option<Arc<AtomicU32>>,
 }
 
 impl Sound {
@@ -213,23 +232,20 @@ impl Sound {
         let rate = audio.sample_rate();
         unsafe {
             let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path), None).ok()?;
-            reader.SetStreamSelection(ANY, false).ok()?;
-            reader.SetStreamSelection(AUDIO, true).ok()?;
-            let t = MFCreateMediaType().ok()?;
-            t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio).ok()?;
-            t.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_Float).ok()?;
-            t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, rate).ok()?;
-            t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2).ok()?;
-            t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 32).ok()?;
-            t.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 8).ok()?;
-            t.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, rate * 8).ok()?;
-            reader.SetCurrentMediaType(AUDIO, None, &t).ok()?;
-            Some(Sound { audio, stream: None, reader, rate, from: 0, pushed: 0 })
+            read_floats(&reader, rate, 2).ok()?;
+            Some(Sound { audio, stream: None, reader, rate, from: 0, pushed: 0, volume: None })
+        }
+    }
+
+    fn apply_volume(&self) {
+        if let Some(v) = &self.volume {
+            self.audio.set_volume(f32::from_bits(v.load(Relaxed)));
         }
     }
 
     /// Sound from `time` on, in a fresh stream (what the old one held is dropped with it).
     fn start(&mut self, time: i64) {
+        self.apply_volume();
         self.stream = Some(self.audio.stream(drawnui_audio::Layout::Stereo, 1000));
         let _ = seek_to(&self.reader, time);
         self.from = time;
@@ -242,6 +258,7 @@ impl Sound {
 
     /// Pushes the sound up to `until`.
     fn fill(&mut self, until: i64) {
+        self.apply_volume();
         let Some(stream) = &self.stream else { return };
         while self.pushed < until {
             let (mut flags, mut sample) = (0u32, None);
@@ -290,8 +307,8 @@ fn text(e: windows::core::Error) -> String {
 
 enum Cmd {
     Seek(i64),
-    /// Plays from the frame shown, over and over from `start` to `end` (excluded).
-    Play(i64, i64),
+    /// Plays from the frame shown, from `start` to `end` (excluded), over and over when `true`.
+    Play(i64, i64, bool),
     Pause,
 }
 
@@ -307,6 +324,17 @@ impl Player {
     /// Opens `path` with pictures fitted into `fit` pixels; `on_frame` runs on the player's thread
     /// for every new picture and when playing stops.
     pub fn open(path: &Path, fit: (u32, u32), on_frame: impl Fn() + Send + 'static) -> std::result::Result<(Player, VideoInfo), String> {
+        Self::start(path, fit, None, on_frame)
+    }
+
+    /// Opens any media file: a video as `open` does, or a file with sound alone (its info then has
+    /// no width). `volume`: 0..1 as f32 bits, followed while it plays.
+    pub fn open_media(path: &Path, fit: (u32, u32), volume: Arc<AtomicU32>, on_frame: impl Fn() + Send + 'static) -> std::result::Result<(Player, VideoInfo), String> {
+        Self::start(path, fit, Some(volume), on_frame)
+    }
+
+    /// With a `volume` a file without video opens too.
+    fn start(path: &Path, fit: (u32, u32), volume: Option<Arc<AtomicU32>>, on_frame: impl Fn() + Send + 'static) -> std::result::Result<(Player, VideoInfo), String> {
         let (tx, rx) = channel();
         let (ready_tx, ready_rx) = channel();
         let frame = Arc::new(Mutex::new(None));
@@ -319,8 +347,17 @@ impl Player {
                 with_com(|| match Reader::open(&path, fit) {
                     Ok(reader) => {
                         let _ = ready_tx.send(Ok(reader.info));
-                        play_loop(reader, rx, f, s, p, on_frame);
+                        play_loop(reader, volume, rx, f, s, p, on_frame);
                     }
+                    Err(e) if volume.is_some() => match sound_alone(&path) {
+                        Some(info) => {
+                            let _ = ready_tx.send(Ok(info));
+                            sound_loop(&path, info, volume, rx, s, p, on_frame);
+                        }
+                        None => {
+                            let _ = ready_tx.send(Err(text(e)));
+                        }
+                    },
                     Err(e) => {
                         let _ = ready_tx.send(Err(text(e)));
                     }
@@ -339,7 +376,13 @@ impl Player {
     /// inside, else from `start`.
     pub fn play(&self, start: i64, end: i64) {
         self.playing.store(true, Relaxed);
-        let _ = self.tx.send(Cmd::Play(start, end));
+        let _ = self.tx.send(Cmd::Play(start, end, true));
+    }
+
+    /// Plays from where it is to `end` and stops there.
+    pub fn play_once(&self, end: i64) {
+        self.playing.store(true, Relaxed);
+        let _ = self.tx.send(Cmd::Play(0, end, false));
     }
 
     pub fn pause(&self) {
@@ -362,8 +405,130 @@ impl Player {
     }
 }
 
+/// What a file without video says of its sound; None when it has a video stream or no sound.
+fn sound_alone(path: &Path) -> Option<VideoInfo> {
+    unsafe {
+        let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path), None).ok()?;
+        if reader.GetNativeMediaType(VIDEO, 0).is_ok() {
+            return None;
+        }
+        reader.GetNativeMediaType(AUDIO, 0).ok()?;
+        let duration = reader.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION).ok()?;
+        let duration = u64::try_from(&duration).ok()? as i64;
+        Some(VideoInfo { width: 0, height: 0, duration, frame: SOUND_TICK })
+    }
+}
+
+/// How often a file with sound alone tells where it is.
+const SOUND_TICK: i64 = SECOND / 30;
+
+/// `play_loop` for a file with sound alone: the clock says where it is.
+fn sound_loop(path: &Path, info: VideoInfo, volume: Option<Arc<AtomicU32>>, rx: Receiver<Cmd>, shown: Arc<AtomicI64>, playing: Arc<AtomicBool>, on_frame: impl Fn()) {
+    // No output device: the clock runs all the same.
+    let mut sound = Sound::open(path);
+    if let Some(s) = &mut sound {
+        s.volume = volume;
+    }
+    let mut clock: Option<(Instant, i64)> = None;
+    let mut end = info.duration;
+    let begin = |sound: &mut Option<Sound>, at: i64| {
+        if let Some(s) = sound {
+            s.start(at);
+            s.fill(at + 2 * SOUND_AHEAD);
+        }
+        Some((Instant::now(), at))
+    };
+    loop {
+        let cmd = if clock.is_some() {
+            rx.recv_timeout(Duration::from_nanos(SOUND_TICK as u64 * 100))
+        } else {
+            rx.recv().map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected)
+        };
+        match cmd {
+            Ok(Cmd::Seek(mut t)) => {
+                // A drag sends many: only the newest counts.
+                let mut play = false;
+                while let Ok(next) = rx.try_recv() {
+                    match next {
+                        Cmd::Seek(n) => t = n,
+                        Cmd::Play(_, e, _) => (play, end) = (true, e),
+                        Cmd::Pause => play = false,
+                    }
+                }
+                let t = t.clamp(0, info.duration);
+                shown.store(t, Relaxed);
+                clock = None;
+                if play {
+                    clock = begin(&mut sound, t);
+                } else if let Some(s) = &mut sound {
+                    s.start(t);
+                    s.fill(t + SOUND_SNIPPET);
+                }
+                on_frame();
+            }
+            Ok(Cmd::Play(_, e, _)) => {
+                end = e;
+                clock = begin(&mut sound, shown.load(Relaxed));
+            }
+            Ok(Cmd::Pause) => {
+                clock = None;
+                if let Some(s) = &mut sound {
+                    s.stop();
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+            Err(_) => {}
+        }
+        if let Some((start, from)) = clock {
+            let at = from + start.elapsed().as_nanos() as i64 / 100;
+            shown.store(at.min(end), Relaxed);
+            if at >= end {
+                clock = None;
+                playing.store(false, Relaxed);
+            } else if let Some(s) = &mut sound {
+                s.fill(at + 2 * SOUND_AHEAD);
+            }
+            on_frame();
+        }
+    }
+}
+
+/// The loudest sample of each of `count` equal parts of the file's sound, 0..1, for drawing it;
+/// None when it has no sound or `wanted` says to stop.
+pub fn waveform(path: &Path, count: usize, wanted: impl Fn() -> bool) -> Option<Vec<f32>> {
+    // Enough to see the shape, and a fraction of the work of the full rate.
+    const RATE: u32 = 8000;
+    with_com(|| unsafe {
+        let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path), None).ok()?;
+        read_floats(&reader, RATE, 1).ok()?;
+        let duration = reader.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION).ok()?;
+        let samples = (u64::try_from(&duration).ok()? as f64 / SECOND as f64 * RATE as f64).max(1.0);
+        let mut peaks = vec![0f32; count];
+        let mut at = 0f64;
+        while wanted() {
+            let (mut flags, mut sample) = (0u32, None);
+            reader.ReadSample(AUDIO, 0, None, Some(&mut flags), None, Some(&mut sample)).ok()?;
+            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                return Some(peaks);
+            }
+            let Some(sample) = sample else { continue };
+            let buffer = sample.ConvertToContiguousBuffer().ok()?;
+            let (mut data, mut len) = (std::ptr::null_mut(), 0u32);
+            buffer.Lock(&mut data, None, Some(&mut len)).ok()?;
+            for v in std::slice::from_raw_parts(data as *const f32, len as usize / 4) {
+                let part = ((at / samples * count as f64) as usize).min(count - 1);
+                peaks[part] = peaks[part].max(v.abs().min(1.0));
+                at += 1.0;
+            }
+            let _ = buffer.Unlock();
+        }
+        None
+    })
+}
+
 fn play_loop(
     mut reader: Reader,
+    volume: Option<Arc<AtomicU32>>,
     rx: Receiver<Cmd>,
     frame: Arc<Mutex<Option<Frame>>>,
     shown: Arc<AtomicI64>,
@@ -371,6 +536,9 @@ fn play_loop(
     on_frame: impl Fn(),
 ) {
     let mut sound = Sound::open(&reader.path);
+    if let Some(s) = &mut sound {
+        s.volume = volume;
+    }
     let publish = |f: Frame| {
         shown.store(f.time, Relaxed);
         *frame.lock().unwrap() = Some(f);
@@ -378,8 +546,8 @@ fn play_loop(
     };
     // Playing: the clock's start and the video time it matches.
     let mut clock: Option<(Instant, i64)> = None;
-    // The part played in a loop.
-    let mut range = (0i64, i64::MAX);
+    // The part played, and whether it starts over at its end.
+    let mut range = (0i64, i64::MAX, true);
     loop {
         let cmd = if clock.is_some() {
             match rx.try_recv() {
@@ -400,7 +568,7 @@ fn play_loop(
                 while let Ok(next) = rx.try_recv() {
                     match next {
                         Cmd::Seek(n) => t = n,
-                        Cmd::Play(s, e) => play = Some((s, e)),
+                        Cmd::Play(s, e, again) => play = Some((s, e, again)),
                         Cmd::Pause => play = None,
                     }
                 }
@@ -418,8 +586,8 @@ fn play_loop(
                     clock = Some((Instant::now(), at));
                 }
             }
-            Some(Cmd::Play(s, e)) => {
-                range = (s, e);
+            Some(Cmd::Play(s, e, again)) => {
+                range = (s, e, again);
                 let shown_now = shown.load(Relaxed);
                 let from = if shown_now >= s && shown_now + reader.info.frame / 2 < e { shown_now } else { s };
                 if reader.last != Some(from) {
@@ -445,7 +613,19 @@ fn play_loop(
             None => {}
         }
         if let Some((start, from)) = clock {
-            match reader.next_sample() {
+            let next = reader.next_sample();
+            let over = match &next {
+                Ok(Some((_, t))) => t + reader.info.frame / 2 >= range.1,
+                Ok(None) => true,
+                Err(_) => false,
+            };
+            if over && !range.2 {
+                clock = None;
+                playing.store(false, Relaxed);
+                on_frame();
+                continue;
+            }
+            match next {
                 // Past the part's end, or the video's: again from its start.
                 Ok(Some((_, t))) if t + reader.info.frame / 2 >= range.1 => loop_back(&mut reader, &mut clock, &mut sound, range.0, &publish),
                 Ok(None) => loop_back(&mut reader, &mut clock, &mut sound, range.0, &publish),

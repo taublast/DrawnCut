@@ -43,6 +43,9 @@ pub const NARROW: f32 = 640.0;
 #[derive(Clone)]
 pub enum Action {
     OpenVideo,
+    /// The media browser.
+    #[cfg(windows)]
+    Browse,
     Save,
     #[cfg(not(target_os = "emscripten"))]
     ShowInFolder,
@@ -174,7 +177,10 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
     match index {
         // The workflow: open, save, find the saved cut; close last.
         FILE_MENU => {
-            let mut file = vec![line(tr("Open video…"), OPEN_KEYS, Action::OpenVideo), when(video && !c.saving, tr("Save cut"), SAVE_KEYS, Action::Save)];
+            let mut file = vec![line(tr("Open video…"), OPEN_KEYS, Action::OpenVideo)];
+            #[cfg(windows)]
+            file.push(line(tr("Browse media…"), "Ctrl+B", Action::Browse));
+            file.push(when(video && !c.saving, tr("Save cut"), SAVE_KEYS, Action::Save));
             #[cfg(not(target_os = "emscripten"))]
             {
                 file.push(when(c.saved.is_some(), crate::app::show_in_folder(), "", Action::ShowInFolder));

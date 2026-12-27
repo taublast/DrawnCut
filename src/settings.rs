@@ -5,6 +5,123 @@ use crate::platform;
 use crate::selection::{self, Ratio, RectI};
 use std::path::PathBuf;
 
+/// How the media browser shows a folder's files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum View {
+    /// Rows with columns.
+    #[default]
+    Details,
+    /// A picture with the file's facts beside it.
+    Tiles,
+    /// A big picture over the name.
+    Big,
+}
+
+/// A column of the media browser's details.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Column {
+    Name,
+    Length,
+    Modified,
+    Size,
+    Dimensions,
+    Type,
+    Created,
+    FrameRate,
+    BitRate,
+}
+
+/// Every column with the name it has in the settings file and its width at first, points; the
+/// order they stand in at first: the name, what tells two takes apart, then the rarer facts. The
+/// last three are off until chosen.
+pub const COLUMNS: [(Column, &str, f32); 9] = [
+    (Column::Name, "name", 236.0),
+    (Column::Length, "length", 74.0),
+    (Column::Modified, "modified", 132.0),
+    (Column::Size, "size", 82.0),
+    (Column::Dimensions, "dimensions", 100.0),
+    (Column::Type, "type", 70.0),
+    (Column::Created, "created", 132.0),
+    (Column::FrameRate, "frame_rate", 90.0),
+    (Column::BitRate, "bit_rate", 90.0),
+];
+const SHOWN_AT_FIRST: usize = 6;
+pub const COLUMN_MIN: f32 = 48.0;
+
+/// What the media browser remembers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Browsing {
+    pub view: View,
+    /// Every column once, in its order: its width in points and whether it shows.
+    pub columns: Vec<(Column, f32, bool)>,
+    pub sort: Column,
+    pub descending: bool,
+    /// The preview's share of the window's width.
+    pub preview: f32,
+    /// The preview's volume, 0..1.
+    pub volume: f32,
+    /// The folder shown last; None = the recordings folder.
+    pub folder: Option<PathBuf>,
+}
+
+impl Default for Browsing {
+    fn default() -> Self {
+        Self {
+            view: View::default(),
+            columns: COLUMNS.iter().enumerate().map(|(i, (c, _, width))| (*c, *width, i < SHOWN_AT_FIRST)).collect(),
+            sort: Column::Name,
+            descending: false,
+            preview: 0.36,
+            volume: 1.0,
+            folder: None,
+        }
+    }
+}
+
+fn column_name(column: Column) -> &'static str {
+    COLUMNS.iter().find(|(c, ..)| *c == column).map_or("", |(_, name, _)| name)
+}
+
+fn column_named(name: &str) -> Option<Column> {
+    COLUMNS.iter().find(|(_, n, _)| *n == name).map(|(c, ..)| *c)
+}
+
+impl Browsing {
+    /// "name:250:1,length:74:0": a column the text lacks goes last, as it is at first.
+    fn parse_columns(&mut self, text: &str) {
+        let mut found: Vec<(Column, f32, bool)> = Vec::new();
+        for part in text.split(',') {
+            let mut fields = part.split(':');
+            let (Some(column), Some(width), Some(shown)) = (fields.next().and_then(column_named), fields.next().and_then(|w| w.parse::<f32>().ok()), fields.next()) else { continue };
+            if width.is_finite() && !found.iter().any(|(c, ..)| *c == column) {
+                found.push((column, width.clamp(COLUMN_MIN, 2000.0), shown == "1" || column == Column::Name));
+            }
+        }
+        if !found.is_empty() {
+            found.extend(self.columns.iter().filter(|(c, ..)| !found.iter().any(|(f, ..)| f == c)).copied().collect::<Vec<_>>());
+            self.columns = found;
+        }
+    }
+
+    fn to_text(&self) -> String {
+        let columns: Vec<String> = self.columns.iter().map(|(c, width, shown)| format!("{}:{}:{}", column_name(*c), width.round(), *shown as u8)).collect();
+        format!(
+            "browser_view={}\nbrowser_columns={}\nbrowser_sort={}\nbrowser_descending={}\nbrowser_preview={}\nbrowser_volume={}\nbrowser_folder={}\n",
+            match self.view {
+                View::Details => "details",
+                View::Tiles => "tiles",
+                View::Big => "big",
+            },
+            columns.join(","),
+            column_name(self.sort),
+            self.descending,
+            self.preview,
+            self.volume,
+            self.folder.as_ref().map_or(String::new(), |f| f.display().to_string()),
+        )
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     /// The key combination that starts and stops a recording, as `global_hotkey` reads it ("Alt+4").
@@ -34,6 +151,7 @@ pub struct Settings {
     /// The version that last opened Settings at its first start: a new install or update opens
     /// them once, so the user sees the app is running (it lives in the tray / menu bar).
     pub welcomed: String,
+    pub browsing: Browsing,
 }
 
 /// A key code as people read it: "Space", "←", "P", "5".
@@ -75,6 +193,7 @@ impl Default for Settings {
             language: String::new(),
             last_area: None,
             welcomed: String::new(),
+            browsing: Browsing::default(),
         }
     }
 }
@@ -130,6 +249,27 @@ impl Settings {
                 "key_previous" if !value.is_empty() => s.key_previous = value.into(),
                 "key_next" if !value.is_empty() => s.key_next = value.into(),
                 "welcomed" => s.welcomed = value.into(),
+                "browser_view" => {
+                    s.browsing.view = match value {
+                        "tiles" => View::Tiles,
+                        "big" => View::Big,
+                        _ => View::Details,
+                    }
+                }
+                "browser_columns" => s.browsing.parse_columns(value),
+                "browser_sort" => s.browsing.sort = column_named(value).unwrap_or(s.browsing.sort),
+                "browser_descending" => s.browsing.descending = flag(value, s.browsing.descending),
+                "browser_preview" => {
+                    if let Ok(v) = value.parse::<f32>() {
+                        s.browsing.preview = v.clamp(0.2, 0.8);
+                    }
+                }
+                "browser_volume" => {
+                    if let Ok(v) = value.parse::<f32>() {
+                        s.browsing.volume = v.clamp(0.0, 1.0);
+                    }
+                }
+                "browser_folder" => s.browsing.folder = (!value.is_empty()).then(|| value.into()),
                 "last_area" => {
                     let n: Vec<i32> = value.split(',').filter_map(|v| v.trim().parse().ok()).collect();
                     if let [x, y, w, h] = n[..] {
@@ -144,7 +284,7 @@ impl Settings {
 
     fn to_text(&self) -> String {
         format!(
-            "hotkey={}\ncountdown={}\nsound={}\ncursor={}\nfolder={}\nkeep_area={}\naspect={}\nlanguage={}\nlast_area={}\nupdates={}\nkey_play={}\nkey_previous={}\nkey_next={}\nwelcomed={}\n",
+            "hotkey={}\ncountdown={}\nsound={}\ncursor={}\nfolder={}\nkeep_area={}\naspect={}\nlanguage={}\nlast_area={}\nupdates={}\nkey_play={}\nkey_previous={}\nkey_next={}\nwelcomed={}\n{}",
             self.hotkey,
             self.countdown,
             self.sound,
@@ -158,7 +298,8 @@ impl Settings {
             self.key_play,
             self.key_previous,
             self.key_next,
-            self.welcomed
+            self.welcomed,
+            self.browsing.to_text()
         )
     }
 }
@@ -208,9 +349,29 @@ mod tests {
             key_previous: "Comma".into(),
             key_next: "Period".into(),
             welcomed: "0.1.0".into(),
+            browsing: Browsing {
+                view: View::Tiles,
+                columns: {
+                    let mut c = Browsing::default().columns;
+                    c.swap(1, 3);
+                    c[0].1 = 333.0;
+                    c[4].2 = false;
+                    c
+                },
+                sort: Column::Size,
+                descending: true,
+                preview: 0.5,
+                volume: 0.25,
+                folder: Some("D:\\Clips".into()),
+            },
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         let d = Settings::parse("sound=maybe\nnonsense\nhotkey=\n");
         assert_eq!(d, Settings::default());
+        // Columns: a lost one comes back last, the name never hides, nonsense stays out.
+        let b = Settings::parse("browser_columns=size:90:1,name:10:0,size:1:1,moon:5:1\nbrowser_preview=7\n").browsing;
+        assert_eq!(b.columns.len(), COLUMNS.len());
+        assert_eq!(b.columns[..2], [(Column::Size, 90.0, true), (Column::Name, COLUMN_MIN, true)]);
+        assert_eq!(b.preview, 0.8);
     }
 }

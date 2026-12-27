@@ -4,6 +4,9 @@
 #![cfg_attr(target_os = "emscripten", allow(dead_code))]
 
 mod app;
+// The media browser: Windows first, the other systems once it is approved.
+#[cfg(windows)]
+mod browser;
 mod cutter;
 mod i18n;
 mod menu;

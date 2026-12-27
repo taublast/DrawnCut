@@ -1,0 +1,2428 @@
+//! The media browser: a window to go through a folder's videos and sounds quickly. Toolbar with
+//! the address, the files as rows with columns, tiles or big pictures, and a preview that plays
+//! the file chosen: click one, or step on with the arrow keys, and it plays.
+//!
+//! Nothing here waits on the UI thread: a folder is read, a file's facts and picture are fetched
+//! and a file is opened on other threads, and what comes back too late is dropped (`generation`).
+
+use crate::app::{self, App, Event, MUTED, Mode, TEXT, post};
+use crate::cutter::{self, VideoView, time_text};
+use crate::i18n::{tr, trf};
+use crate::platform::{self, Frame, Meta, Player, VideoInfo};
+use crate::settings::{COLUMN_MIN, COLUMNS, Column, View};
+use drawnui::Detached;
+use drawnui::prelude::*;
+use drawnui::skia;
+use std::cell::{Cell, RefCell};
+use std::cmp::Ordering;
+use std::collections::{HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
+
+/// The window's size, points.
+pub const SIZE: (f32, f32) = (1180.0, 740.0);
+const PADDING: f32 = 12.0;
+const ROW: f32 = 30.0;
+/// A row's inner edge, and the icon before the name.
+const EDGE: f32 = 8.0;
+const ICON: f32 = 28.0;
+const SPLITTER: f32 = 12.0;
+const TILE: (f32, f32) = (272.0, 76.0);
+const BIG_MIN: f32 = 190.0;
+const GAP: f32 = 6.0;
+/// The pictures' longest side, pixels: enough for a big one on a dense screen.
+const PICTURE: i32 = 480;
+/// Pictures kept; past it the ones farthest from the file just shown go.
+const PICTURES_KEPT: usize = 600;
+const SECOND: i64 = 10_000_000;
+const DOUBLE_CLICK: Duration = Duration::from_millis(500);
+/// Parts of a sound's drawn shape.
+const PEAKS: usize = 480;
+
+const PANE: Color = Color::from_rgb(22, 24, 30);
+const FIELD: Color = Color::from_rgb(18, 20, 25);
+const LINE: Color = Color::from_rgb(52, 57, 68);
+const CHIP: Color = Color::from_argb(20, 255, 255, 255);
+const CHIP_HOVER: Color = Color::from_argb(46, 255, 255, 255);
+const CLEAR: Color = Color::from_argb(0, 255, 255, 255);
+const HOVER: Color = Color::from_argb(16, 255, 255, 255);
+const PICKED: Color = Color::from_rgb(38, 62, 112);
+const PICKED_HOVER: Color = Color::from_rgb(46, 74, 130);
+const ACCENT: Color = Color::from_rgb(245, 184, 61);
+const FOLDER: Color = Color::from_rgb(240, 192, 92);
+const VIDEO: Color = Color::from_rgb(122, 172, 255);
+const SOUND: Color = Color::from_rgb(188, 150, 255);
+
+// ---------------------------------------------------------------- the files
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Drive,
+    Folder,
+    Video,
+    Sound,
+}
+
+impl Kind {
+    /// None: a file the browser does not show.
+    fn of(path: &Path) -> Option<Kind> {
+        let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+        Some(match extension.as_str() {
+            "mp4" | "m4v" | "mov" | "wmv" | "avi" | "mkv" | "webm" | "mpg" | "mpeg" | "ts" | "mts" | "m2ts" | "3gp" => Kind::Video,
+            "mp3" | "m4a" | "wav" | "wma" | "flac" | "aac" | "ogg" | "opus" => Kind::Sound,
+            _ => return None,
+        })
+    }
+
+    fn plays(self) -> bool {
+        matches!(self, Kind::Video | Kind::Sound)
+    }
+
+    fn color(self) -> Color {
+        match self {
+            Kind::Drive => MUTED,
+            Kind::Folder => FOLDER,
+            Kind::Video => VIDEO,
+            Kind::Sound => SOUND,
+        }
+    }
+
+    fn glyph(self) -> Shape {
+        match self {
+            Kind::Drive => Shape::Drive,
+            Kind::Folder => Shape::Folder,
+            Kind::Video => Shape::Film,
+            Kind::Sound => Shape::Note,
+        }
+    }
+}
+
+/// A folder's entry as the disk gives it.
+#[derive(Clone, Debug)]
+pub struct Found {
+    path: PathBuf,
+    name: String,
+    kind: Kind,
+    size: u64,
+    modified: Option<SystemTime>,
+    created: Option<SystemTime>,
+}
+
+struct File {
+    found: Found,
+    meta: Option<Meta>,
+    picture: Option<skia::Image>,
+    asked_meta: Cell<bool>,
+    asked_picture: Cell<bool>,
+}
+
+/// How the browser got to a folder: it decides what Back and Forward hold.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Step {
+    New,
+    Back,
+    Forward,
+    /// The same folder read again.
+    Stay,
+}
+
+pub enum Msg {
+    /// A folder, or a file to show in its folder; None = the folder shown last.
+    Open(Option<PathBuf>),
+    /// The folder picker closed.
+    Folder(Option<PathBuf>),
+    /// A folder was read: the folder, the file to choose in it, its files.
+    Read(u32, Step, Result<(PathBuf, Option<PathBuf>, Vec<Found>), String>),
+    /// A file's facts and picture, each when it was asked for.
+    Learned(u32, usize, Option<Meta>, Option<Option<Frame>>),
+    /// The preview opened this file.
+    Opened(PathBuf, Result<(Player, VideoInfo), String>),
+    /// The preview has a new picture, moved on or stopped.
+    Frame,
+    /// The shape of this file's sound.
+    Wave(PathBuf, Vec<f32>),
+}
+
+#[derive(Default)]
+struct Preview {
+    path: Option<PathBuf>,
+    player: Option<Player>,
+    info: Option<VideoInfo>,
+    position: i64,
+    error: String,
+    /// What the opener thread is to open next, and whether it then plays: only the newest counts.
+    wanted: Option<(PathBuf, bool)>,
+    opening: bool,
+    /// It played when a drag along it began.
+    resume: bool,
+}
+
+#[derive(Default)]
+pub struct Browser {
+    /// The folder shown; empty = the drives.
+    folder: Option<PathBuf>,
+    back: Vec<PathBuf>,
+    forward: Vec<PathBuf>,
+    /// As the disk gave them; `order` is how they show.
+    files: Vec<File>,
+    order: Vec<usize>,
+    /// Index in `files`.
+    selected: Option<usize>,
+    reading: bool,
+    error: String,
+    generation: u32,
+    /// Files whose facts are still being fetched.
+    missing: usize,
+    preview: Preview,
+    volume: Arc<AtomicU32>,
+    /// The volume before Mute.
+    loud: f32,
+    last_tap: Option<(usize, Instant)>,
+    /// What a drag of a column's or the preview's edge started from; a column being moved, with
+    /// where its left edge was and where the mouse has it now.
+    drag_from: f32,
+    moving: Option<(Column, f32, f32)>,
+    popup: Option<PopupId>,
+    /// The address just lost the keyboard: the Escape that did it does no more.
+    address_left: bool,
+    /// A video is open in the trim window under the browser: closing goes back to it.
+    pub(crate) over_cutter: bool,
+    /// The trim window was opened from here: closing it comes back.
+    pub(crate) under_cutter: bool,
+    host: Handle<SkiaLayout>,
+    scroll: Handle<SkiaScroll>,
+    list: Handle<SkiaLayout>,
+    address: Handle<SkiaEditor>,
+    view: Handle<VideoView>,
+    seek: Handle<Track>,
+    wave: Handle<Track>,
+    level: Handle<Track>,
+    sort_button: Handle<SkiaShape>,
+    columns_button: Handle<SkiaShape>,
+}
+
+impl Browser {
+    fn at(&self, row: usize) -> Option<&File> {
+        self.files.get(*self.order.get(row)?)
+    }
+
+    fn chosen(&self) -> Option<&File> {
+        self.files.get(self.selected?)
+    }
+
+    fn selected_row(&self) -> Option<usize> {
+        self.order.iter().position(|i| Some(*i) == self.selected)
+    }
+
+    /// `folder` was read and shows.
+    #[cfg(test)]
+    pub fn showing(&self, folder: &Path) -> bool {
+        !self.reading && self.folder.as_deref() == Some(folder)
+    }
+
+    #[cfg(test)]
+    pub fn names(&self) -> Vec<&str> {
+        self.order.iter().map(|i| self.files[*i].found.name.as_str()).collect()
+    }
+
+    #[cfg(test)]
+    pub fn chosen_name(&self) -> &str {
+        self.chosen().map_or("", |f| &f.found.name)
+    }
+
+    #[cfg(test)]
+    pub fn position(&self) -> i64 {
+        self.preview.position
+    }
+
+    fn playing(&self) -> bool {
+        self.preview.player.as_ref().is_some_and(Player::playing)
+    }
+}
+
+// ---------------------------------------------------------------- the background work
+
+struct Job {
+    id: usize,
+    path: PathBuf,
+    picture: bool,
+}
+
+/// What the workers do next: files on screen first, the newest asked before the rest.
+#[derive(Default)]
+struct Jobs {
+    generation: u32,
+    urgent: Vec<Job>,
+    rest: VecDeque<Job>,
+    learned: HashSet<usize>,
+}
+
+static JOBS: Mutex<Option<Jobs>> = Mutex::new(None);
+static WORK: Condvar = Condvar::new();
+
+/// The threads fetching facts and pictures; they sleep while there is nothing to fetch.
+fn start_workers() {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    STARTED.get_or_init(|| {
+        for _ in 0..3 {
+            let _ = std::thread::Builder::new().name("media facts".into()).spawn(|| platform::with_shell(work));
+        }
+    });
+}
+
+fn work() {
+    loop {
+        let (generation, job) = {
+            let mut jobs = JOBS.lock().unwrap();
+            loop {
+                if let Some(j) = jobs.as_mut()
+                    && let Some(job) = j.urgent.pop().or_else(|| j.rest.pop_front())
+                {
+                    // The facts of a file on screen were fetched before its turn came.
+                    if !job.picture && !j.learned.insert(job.id) {
+                        continue;
+                    }
+                    break (j.generation, job);
+                }
+                jobs = WORK.wait(jobs).unwrap();
+            }
+        };
+        let msg = if job.picture {
+            Msg::Learned(generation, job.id, None, Some(platform::thumbnail(&job.path, PICTURE)))
+        } else {
+            Msg::Learned(generation, job.id, Some(platform::meta(&job.path)), None)
+        };
+        post(Event::Browse(msg));
+    }
+}
+
+/// A file came on screen: its facts, and its picture where the view shows one, are next.
+fn ask(app: &App, id: usize) {
+    let file = &app.browser.files[id];
+    if !file.found.kind.plays() {
+        return;
+    }
+    let picture = app.settings.browsing.view != View::Details;
+    let mut wanted = Vec::new();
+    // The last asked is fetched first: the picture, then the facts.
+    if !file.asked_meta.replace(true) {
+        wanted.push(false);
+    }
+    if picture && !file.asked_picture.replace(true) {
+        wanted.push(true);
+    }
+    if wanted.is_empty() {
+        return;
+    }
+    if let Some(jobs) = JOBS.lock().unwrap().as_mut() {
+        jobs.urgent.extend(wanted.into_iter().map(|picture| Job { id, path: file.found.path.clone(), picture }));
+    }
+    WORK.notify_all();
+}
+
+/// Reads `target` on a thread: a folder, a file's folder, or the drives for an empty path.
+fn read(app: &mut App, target: PathBuf, select: Option<PathBuf>, step: Step) {
+    let b = &mut app.browser;
+    b.generation += 1;
+    b.reading = true;
+    let generation = b.generation;
+    let _ = std::thread::Builder::new().name("folder".into()).spawn(move || {
+        post(Event::Browse(Msg::Read(generation, step, list_folder(target, select))));
+    });
+}
+
+fn list_folder(target: PathBuf, select: Option<PathBuf>) -> Result<(PathBuf, Option<PathBuf>, Vec<Found>), String> {
+    // The shell, which knows lengths and pictures, takes only Windows' own separators.
+    let target = PathBuf::from(target.to_string_lossy().replace('/', "\\"));
+    if target.as_os_str().is_empty() {
+        let drives = platform::drives()
+            .into_iter()
+            .map(|(path, name)| Found {
+                path,
+                name,
+                kind: Kind::Drive,
+                size: 0,
+                modified: None,
+                created: None,
+            })
+            .collect();
+        return Ok((target, select, drives));
+    }
+    let about = std::fs::metadata(&target).map_err(|e| e.to_string())?;
+    let (folder, select) = match target.parent() {
+        Some(parent) if about.is_file() => (parent.to_path_buf(), Some(target.clone())),
+        _ => (target, select),
+    };
+    let found = std::fs::read_dir(&folder)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            // A link: what it points at.
+            let mut about = entry.metadata().ok()?;
+            if about.is_symlink() {
+                about = std::fs::metadata(&path).ok()?;
+            }
+            let kind = if about.is_dir() { Kind::Folder } else { Kind::of(&path)? };
+            (!platform::hidden(&about)).then(|| Found {
+                name: entry.file_name().to_string_lossy().into_owned(),
+                path,
+                kind,
+                size: about.len(),
+                modified: about.modified().ok(),
+                created: about.created().ok(),
+            })
+        })
+        .collect();
+    Ok((folder, select, found))
+}
+
+// ---------------------------------------------------------------- what the events do
+
+pub fn handle(app: &mut App, cx: &mut Cx, msg: Msg) {
+    match msg {
+        Msg::Open(target) => open(app, cx, target),
+        Msg::Folder(Some(folder)) => read(app, folder, None, Step::New),
+        Msg::Folder(None) => {}
+        Msg::Read(generation, step, result) if generation == app.browser.generation => folder_read(app, cx, step, result),
+        Msg::Learned(generation, id, meta, picture) if generation == app.browser.generation => learned(app, cx, id, meta, picture),
+        // Of a folder left since.
+        Msg::Read(..) | Msg::Learned(..) => {}
+        Msg::Opened(path, result) => opened(app, cx, path, result),
+        Msg::Frame => frame(app, cx),
+        Msg::Wave(path, peaks) => {
+            if app.browser.preview.path.as_ref() == Some(&path)
+                && let Some(mut wave) = cx.get_mut(app.browser.wave)
+            {
+                wave.control_mut().peaks = peaks;
+                wave.mark(Dirty::DRAW);
+            }
+        }
+    }
+}
+
+/// The browser window at `target`: a folder, or a file chosen in its folder; None = the folder
+/// shown last, at first the recordings folder.
+fn open(app: &mut App, cx: &mut Cx, target: Option<PathBuf>) {
+    if !app::show_browser(app, cx) {
+        return;
+    }
+    start_workers();
+    let volume = app.settings.browsing.volume;
+    app.browser.volume.store(volume.to_bits(), Relaxed);
+    app.browser.loud = if volume > 0.0 { volume } else { 1.0 };
+    let recordings = app.settings.folder.clone();
+    let _ = std::fs::create_dir_all(&recordings);
+    let (target, step) = match target {
+        Some(target) => (target, Step::New),
+        None => match app.browser.folder.clone().or(app.settings.browsing.folder.clone()) {
+            Some(last) if last.is_dir() => (last, Step::New),
+            _ => (recordings, Step::New),
+        },
+    };
+    read(app, target, None, step);
+    sync(app, cx);
+}
+
+fn folder_read(app: &mut App, cx: &mut Cx, step: Step, result: Result<(PathBuf, Option<PathBuf>, Vec<Found>), String>) {
+    let b = &mut app.browser;
+    b.reading = false;
+    let (folder, select, found) = match result {
+        Ok(read) => read,
+        // The folder shown stays.
+        Err(e) => {
+            b.error = trf("Could not open the folder: {error}", &[("error", &e)]);
+            return address_text(app, cx);
+        }
+    };
+    b.error.clear();
+    let here = b.folder.replace(folder.clone());
+    let moved = here.as_ref() != Some(&folder);
+    let again = b.chosen().map(|f| f.found.path.clone()).filter(|_| !moved);
+    if let Some(here) = here.filter(|_| moved) {
+        match step {
+            Step::New | Step::Stay => {
+                b.back.push(here);
+                b.forward.clear();
+            }
+            Step::Back => {
+                b.back.pop();
+                b.forward.push(here);
+            }
+            Step::Forward => {
+                b.forward.pop();
+                b.back.push(here);
+            }
+        }
+    }
+    b.files = found
+        .into_iter()
+        .map(|found| File {
+            found,
+            meta: None,
+            picture: None,
+            asked_meta: Cell::new(false),
+            asked_picture: Cell::new(false),
+        })
+        .collect();
+    b.selected = None;
+    b.last_tap = None;
+    let media: VecDeque<Job> = b
+        .files
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.found.kind.plays())
+        .map(|(id, f)| Job {
+            id,
+            path: f.found.path.clone(),
+            picture: false,
+        })
+        .collect();
+    b.missing = media.len();
+    *JOBS.lock().unwrap() = Some(Jobs {
+        generation: b.generation,
+        rest: media,
+        ..Default::default()
+    });
+    WORK.notify_all();
+    if moved {
+        stop(app, cx);
+    }
+    arrange(app);
+    let b = &mut app.browser;
+    cx.items_reset(b.list);
+    cx.set_viewport_offset_y(b.scroll, 0.0);
+    address_text(app, cx);
+    if app.settings.browsing.folder.as_ref() != Some(&folder) {
+        app.settings.browsing.folder = Some(folder);
+        app.settings.save();
+    }
+    let kept = select.is_none();
+    if let Some(path) = select.or(again)
+        && let Some(row) = app.browser.order.iter().position(|i| app.browser.files[*i].found.path == path)
+    {
+        // Read again: what plays goes on.
+        if kept {
+            app.browser.selected = Some(app.browser.order[row]);
+        } else {
+            choose(app, cx, row, false);
+        }
+        // The rows have no places before they are laid out.
+        cx.scroll_to_index(app.browser.scroll, row, RelativePositionType::Center, 0.0);
+    }
+}
+
+fn learned(app: &mut App, cx: &mut Cx, id: usize, meta: Option<Meta>, picture: Option<Option<Frame>>) {
+    let b = &mut app.browser;
+    let Some(file) = b.files.get_mut(id) else { return };
+    if let Some(frame) = picture {
+        file.picture = frame.as_ref().and_then(cutter::image);
+        forget_pictures(b, id);
+    }
+    if let Some(meta) = meta {
+        b.files[id].meta = Some(meta);
+        b.missing = b.missing.saturating_sub(1);
+        // Sorted by what the files say of themselves: in order once all have said it.
+        if b.missing == 0 && matches!(app.settings.browsing.sort, Column::Length | Column::Dimensions | Column::FrameRate | Column::BitRate) {
+            sort_again(app, cx);
+            return;
+        }
+    }
+    let b = &app.browser;
+    if let Some(row) = b.order.iter().position(|i| *i == id)
+        && cx.find::<SkiaLayout>(b.list).is_some_and(|l| l.cell_in_use(row).is_some())
+    {
+        cx.items_changed(b.list, row);
+    }
+}
+
+fn forget_pictures(b: &mut Browser, near: usize) {
+    if b.files.iter().filter(|f| f.picture.is_some()).count() <= PICTURES_KEPT {
+        return;
+    }
+    let row_of = |b: &Browser, id: usize| b.order.iter().position(|i| *i == id).unwrap_or(0);
+    let here = row_of(b, near);
+    for (row, id) in b.order.iter().enumerate() {
+        if row.abs_diff(here) > PICTURES_KEPT / 3 {
+            b.files[*id].picture = None;
+            b.files[*id].asked_picture.set(false);
+        }
+    }
+}
+
+/// Folders first, then by the column chosen; equal ones by name.
+fn arrange(app: &mut App) {
+    let (sort, descending) = (app.settings.browsing.sort, app.settings.browsing.descending);
+    let b = &mut app.browser;
+    let files = &b.files;
+    b.order = (0..files.len()).collect();
+    b.order.sort_by(|x, y| compare(&files[*x], &files[*y], sort, descending));
+}
+
+fn compare(a: &File, b: &File, sort: Column, descending: bool) -> Ordering {
+    let folder = |f: &File| !f.found.kind.plays();
+    let meta = |f: &File| f.meta.unwrap_or_default();
+    let names = || match a.found.kind {
+        Kind::Drive => a.found.path.cmp(&b.found.path),
+        _ => platform::compare_names(&a.found.name, &b.found.name),
+    };
+    folder(b).cmp(&folder(a)).then_with(|| {
+        let by = match sort {
+            Column::Name => names(),
+            Column::Length => meta(a).duration.cmp(&meta(b).duration),
+            Column::Modified => a.found.modified.cmp(&b.found.modified),
+            Column::Size => a.found.size.cmp(&b.found.size),
+            Column::Dimensions => (meta(a).width * meta(a).height).cmp(&(meta(b).width * meta(b).height)),
+            Column::Type => type_text(&a.found).cmp(&type_text(&b.found)),
+            Column::Created => a.found.created.cmp(&b.found.created),
+            Column::FrameRate => meta(a).fps.total_cmp(&meta(b).fps),
+            Column::BitRate => meta(a).bitrate.cmp(&meta(b).bitrate),
+        };
+        if descending { by.reverse() } else { by }.then_with(names)
+    })
+}
+
+fn sort_again(app: &mut App, cx: &mut Cx) {
+    arrange(app);
+    cx.items_reset(app.browser.list);
+    if let Some(row) = app.browser.selected_row() {
+        bring_into_view(app, cx, row);
+    }
+}
+
+/// A click on a column's name: by it, or the other way round when it is by it already. Names go
+/// from A on, sizes, times and dates from the greatest.
+fn sort_by(app: &mut App, cx: &mut Cx, column: Column) {
+    let s = &mut app.settings.browsing;
+    s.descending = if s.sort == column { !s.descending } else { !matches!(column, Column::Name | Column::Type) };
+    s.sort = column;
+    app.settings.save();
+    sort_again(app, cx);
+}
+
+fn address_text(app: &App, cx: &mut Cx) {
+    let text = match &app.browser.folder {
+        Some(folder) if folder.as_os_str().is_empty() => tr("This PC").to_string(),
+        Some(folder) => folder.display().to_string(),
+        None => String::new(),
+    };
+    if let Some(mut address) = cx.get_mut(app.browser.address) {
+        // A long address shows its end: the folder you are in.
+        let end = text.chars().count();
+        address.set_text(text);
+        address.set_cursor_position(end);
+    }
+}
+
+/// What was typed: a folder, or a file to show in its folder.
+fn go_to(app: &mut App, cx: &mut Cx, text: &str) {
+    cx.focus(None::<ControlId>);
+    let text = text.trim().trim_matches('"');
+    if text.is_empty() || text == tr("This PC") {
+        return read(app, PathBuf::new(), None, Step::New);
+    }
+    // "C:" alone means the folder last used on C.
+    let text = if text.len() == 2 && text.ends_with(':') { format!("{text}\\") } else { text.to_string() };
+    read(app, PathBuf::from(text), None, Step::New);
+}
+
+/// The folder above, None at the drives.
+fn above(app: &App) -> Option<PathBuf> {
+    let folder = app.browser.folder.as_ref().filter(|f| !f.as_os_str().is_empty())?;
+    Some(folder.parent().map(Path::to_path_buf).unwrap_or_default())
+}
+
+fn go_up(app: &mut App) {
+    if let Some(above) = above(app) {
+        // The folder left is the one chosen there.
+        let from = app.browser.folder.clone();
+        read(app, above, from, Step::New);
+    }
+}
+
+fn go_back(app: &mut App) {
+    if let Some(folder) = app.browser.back.last().cloned() {
+        read(app, folder, app.browser.folder.clone(), Step::Back);
+    }
+}
+
+fn go_forward(app: &mut App) {
+    if let Some(folder) = app.browser.forward.last().cloned() {
+        read(app, folder, None, Step::Forward);
+    }
+}
+
+fn refresh(app: &mut App) {
+    if let Some(folder) = app.browser.folder.clone() {
+        read(app, folder, None, Step::Stay);
+    }
+}
+
+fn pick_folder(app: &App) {
+    let start = app.browser.folder.clone().filter(|f| !f.as_os_str().is_empty()).unwrap_or(app.settings.folder.clone());
+    platform::pick_folder(&start, tr("Choose a folder to browse"), |p| post(Event::Browse(Msg::Folder(p))));
+}
+
+/// The file in `row` is the one chosen: it shows in the preview, and plays with `play`.
+fn choose(app: &mut App, cx: &mut Cx, row: usize, play: bool) {
+    let Some(&id) = app.browser.order.get(row) else { return };
+    app.browser.selected = Some(id);
+    bring_into_view(app, cx, row);
+    let found = app.browser.files[id].found.clone();
+    stop(app, cx);
+    let p = &mut app.browser.preview;
+    p.path = Some(found.path.clone());
+    if found.kind.plays() {
+        p.wanted = Some((found.path, play));
+        open_next(app);
+    }
+    sync(app, cx);
+}
+
+/// The chosen file was opened (a double click, Enter): a folder is gone into, a video goes to the
+/// trim window, a sound plays from its start.
+fn activate(app: &mut App, cx: &mut Cx, row: usize) {
+    let Some(file) = app.browser.at(row) else { return };
+    let (path, kind) = (file.found.path.clone(), file.found.kind);
+    match kind {
+        Kind::Drive | Kind::Folder => read(app, path, None, Step::New),
+        Kind::Video => trim(app, cx, &path),
+        Kind::Sound => choose(app, cx, row, true),
+    }
+}
+
+fn trim(app: &mut App, cx: &mut Cx, path: &Path) {
+    pause(app, cx);
+    app.browser.over_cutter = false;
+    app.browser.under_cutter = true;
+    cutter::open(app, cx, path);
+}
+
+fn tapped(app: &mut App, cx: &mut Cx, row: usize) {
+    if cx.gesture().is_some_and(|g| g.button != MouseButton::Left) {
+        return;
+    }
+    // Tab brought the keyboard to the files: it goes on from the one clicked.
+    if cx.accessibility_focused().is_some()
+        && let Some(cell) = cx.find::<SkiaLayout>(app.browser.list).and_then(|l| l.cell_in_use(row))
+    {
+        cx.set_accessibility_focus(cell);
+    }
+    cx.focus(None::<ControlId>);
+    let now = Instant::now();
+    if app.browser.last_tap.take().is_some_and(|(r, at)| r == row && now - at < DOUBLE_CLICK) {
+        return activate(app, cx, row);
+    }
+    app.browser.last_tap = Some((row, now));
+    choose(app, cx, row, true);
+}
+
+/// The keyboard moved onto a file with Tab or the arrows: it is chosen, as with a click.
+pub fn focus_moved(app: &mut App, cx: &mut Cx, to: Option<ControlId>) {
+    if app.mode != Mode::Browser {
+        return;
+    }
+    let Some(row) = to.and_then(|id| cx.any_mut(id).and_then(|c| c.base().context_index)) else { return };
+    let ours = cx.find::<SkiaLayout>(app.browser.list).is_some_and(|l| l.cell_in_use(row) == to);
+    if ours && app.browser.selected_row() != Some(row) {
+        choose(app, cx, row, true);
+    }
+}
+
+/// Scrolls just enough to show `row`.
+fn bring_into_view(app: &App, cx: &mut Cx, row: usize) {
+    let b = &app.browser;
+    let Some(list) = cx.find::<SkiaLayout>(b.list) else { return };
+    let (top, height) = (list.item_offset_pixels(row), list.item_height_pixels(row));
+    if height <= 0.0 {
+        return;
+    }
+    let Some(scroll) = cx.get_mut(b.scroll) else { return };
+    let (scale, view, at) = (scroll.base().scale.max(0.1), scroll.base().rect.height(), -scroll.viewport_offset_y());
+    let (top, height, view) = (top / scale, height / scale, view / scale);
+    let to = if top < at {
+        top
+    } else if top + height > at + view {
+        top + height - view
+    } else {
+        return;
+    };
+    drop(scroll);
+    cx.set_viewport_offset_y(b.scroll, -to);
+}
+
+// ---------------------------------------------------------------- the preview
+
+/// Opens the file wanted on a thread, one at a time: held arrow keys skip the ones passed.
+fn open_next(app: &mut App) {
+    let p = &mut app.browser.preview;
+    if p.opening {
+        return;
+    }
+    let Some((path, _)) = p.wanted.clone() else { return };
+    p.opening = true;
+    let volume = app.browser.volume.clone();
+    let _ = std::thread::Builder::new().name("open preview".into()).spawn(move || {
+        let result = Player::open_media(&path, (1600, 900), volume, || post(Event::Browse(Msg::Frame)));
+        post(Event::Browse(Msg::Opened(path, result)));
+    });
+}
+
+fn opened(app: &mut App, cx: &mut Cx, path: PathBuf, result: Result<(Player, VideoInfo), String>) {
+    let p = &mut app.browser.preview;
+    p.opening = false;
+    let Some((wanted, play)) = p.wanted.clone() else { return };
+    // Another file was chosen meanwhile.
+    if wanted != path {
+        return open_next(app);
+    }
+    p.wanted = None;
+    match result {
+        Ok((player, info)) => {
+            if info.width > 0 {
+                if let Some(mut view) = cx.get_mut(app.browser.view) {
+                    view.control_mut().follow(player.slot());
+                }
+            } else {
+                let _ = std::thread::Builder::new().name("waveform".into()).spawn(move || {
+                    if let Some(peaks) = platform::waveform(&path, PEAKS, || true) {
+                        post(Event::Browse(Msg::Wave(path, peaks)));
+                    }
+                });
+            }
+            player.seek(0);
+            if play {
+                player.play_once(info.duration);
+            }
+            p.info = Some(info);
+            p.player = Some(player);
+        }
+        Err(e) => p.error = trf("Could not play it: {error}", &[("error", &e)]),
+    }
+    sync(app, cx);
+}
+
+/// The preview lets go of its file. The last picture stays until the next one comes, so going
+/// through videos never flashes black.
+fn stop(app: &mut App, cx: &mut Cx) {
+    let opening = app.browser.preview.opening;
+    app.browser.preview = Preview { opening, ..Default::default() };
+    if let Some(mut wave) = cx.get_mut(app.browser.wave) {
+        wave.control_mut().peaks.clear();
+    }
+    sync(app, cx);
+}
+
+/// The window goes: nothing plays on, no file stays open.
+pub fn close(app: &mut App, cx: &mut Cx) {
+    stop(app, cx);
+    app.browser.selected = None;
+    if let Some(mut view) = cx.get_mut(app.browser.view) {
+        view.control_mut().clear();
+    }
+    if let Some(popup) = app.browser.popup.take() {
+        cx.close_popup_window(popup);
+    }
+}
+
+pub fn pause(app: &mut App, cx: &mut Cx) {
+    if let Some(player) = &app.browser.preview.player
+        && player.playing()
+    {
+        player.pause();
+    }
+    sync(app, cx);
+}
+
+fn toggle_play(app: &mut App, cx: &mut Cx) {
+    let p = &mut app.browser.preview;
+    if let (Some(player), Some(info)) = (&p.player, p.info) {
+        if player.playing() {
+            player.pause();
+        } else {
+            // At the end: from the start again.
+            if p.position + 2 * info.frame >= info.duration {
+                player.seek(0);
+                p.position = 0;
+            }
+            player.play_once(info.duration);
+        }
+    }
+    sync(app, cx);
+}
+
+fn seek_to(app: &mut App, cx: &mut Cx, time: i64) {
+    let p = &mut app.browser.preview;
+    let (Some(player), Some(info)) = (&p.player, p.info) else { return };
+    let playing = player.playing();
+    let t = time.clamp(0, (info.duration - info.frame).max(0));
+    p.position = t;
+    player.seek(t);
+    if playing {
+        player.play_once(info.duration);
+    }
+    sync(app, cx);
+}
+
+fn frame(app: &mut App, cx: &mut Cx) {
+    let p = &mut app.browser.preview;
+    if let Some(player) = &p.player
+        && (player.playing() || !p.resume)
+    {
+        p.position = player.shown();
+    }
+    if let Some(mut view) = cx.get_mut(app.browser.view) {
+        view.mark(Dirty::DRAW);
+    }
+    sync(app, cx);
+}
+
+/// The tracks show the state.
+fn sync(app: &mut App, cx: &mut Cx) {
+    let p = &app.browser.preview;
+    let duration = p.info.map_or(0, |i| i.duration);
+    let at = if duration > 0 { (p.position as f64 / duration as f64) as f32 } else { 0.0 };
+    let volume = app.settings.browsing.volume;
+    for (track, value, on, text) in [
+        (app.browser.seek, at, duration > 0, time_text(p.position)),
+        (app.browser.wave, at, duration > 0, time_text(p.position)),
+        (app.browser.level, volume, true, format!("{}%", (volume * 100.0).round())),
+    ] {
+        if let Some(mut t) = cx.get_mut(track) {
+            let c = t.control_mut();
+            if c.value != value || c.on != on {
+                (c.value, c.on, c.text) = (value, on, text);
+                t.mark(Dirty::DRAW);
+            }
+        }
+    }
+}
+
+/// A track was pressed, dragged or let go at `value`.
+fn tracked(app: &mut App, cx: &mut Cx, role: Role, value: f32, phase: GestureKind) {
+    if role == Role::Volume {
+        set_volume(app, cx, value);
+        if phase == GestureKind::Up {
+            app.settings.save();
+        }
+        return;
+    }
+    let p = &mut app.browser.preview;
+    let (Some(player), Some(info)) = (&p.player, p.info) else { return };
+    match phase {
+        GestureKind::Up => {
+            if std::mem::take(&mut p.resume) {
+                player.play_once(info.duration);
+            }
+        }
+        _ => {
+            if player.playing() {
+                player.pause();
+                p.resume = true;
+            }
+            p.position = ((value as f64 * info.duration as f64) as i64).min((info.duration - info.frame).max(0));
+            player.seek(p.position);
+        }
+    }
+    sync(app, cx);
+}
+
+fn set_volume(app: &mut App, cx: &mut Cx, value: f32) {
+    let value = value.clamp(0.0, 1.0);
+    app.settings.browsing.volume = value;
+    app.browser.volume.store(value.to_bits(), Relaxed);
+    if value > 0.0 {
+        app.browser.loud = value;
+    }
+    sync(app, cx);
+}
+
+fn mute(app: &mut App, cx: &mut Cx) {
+    let to = if app.settings.browsing.volume > 0.0 { 0.0 } else { app.browser.loud };
+    set_volume(app, cx, to);
+    app.settings.save();
+}
+
+// ---------------------------------------------------------------- the keys
+
+/// The browser's keys; true when one was used.
+pub fn key(app: &mut App, cx: &mut Cx, e: &KeyEvent) -> bool {
+    let m = e.keyboard.modifiers;
+    let typing = cx.find::<SkiaEditor>(app.browser.address).is_some_and(|a| a.is_focused());
+    if typing {
+        return false;
+    }
+    if e.handled || app.browser.address_left {
+        return false;
+    }
+    if (m.ctrl || m.meta) && e.key == "KeyL" || m.alt && e.key == "KeyD" || e.key == "F4" {
+        cx.focus(Some(app.browser.address));
+        if let Some(mut address) = cx.get_mut(app.browser.address) {
+            address.select_all();
+        }
+        return true;
+    }
+    if m.alt {
+        match e.key {
+            "ArrowLeft" => go_back(app),
+            "ArrowRight" => go_forward(app),
+            "ArrowUp" => go_up(app),
+            _ => return false,
+        }
+        return true;
+    }
+    if m.ctrl || m.meta {
+        match e.key {
+            "KeyO" => pick_folder(app),
+            "KeyR" => refresh(app),
+            _ => return false,
+        }
+        return true;
+    }
+    if m.shift {
+        match e.key {
+            "ArrowLeft" => seek_to(app, cx, app.browser.preview.position - 5 * SECOND),
+            "ArrowRight" => seek_to(app, cx, app.browser.preview.position + 5 * SECOND),
+            _ => return false,
+        }
+        return true;
+    }
+    let rows = app.browser.order.len();
+    let step = |app: &mut App, cx: &mut Cx, by: isize| {
+        if rows == 0 {
+            return;
+        }
+        let to = match app.browser.selected_row() {
+            Some(row) => row.saturating_add_signed(by).min(rows - 1),
+            // End goes to the last file with nothing chosen yet too.
+            None if by >= rows as isize => rows - 1,
+            None => 0,
+        };
+        if app.browser.selected_row() != Some(to) {
+            choose(app, cx, to, true);
+        }
+    };
+    // An open menu has the arrows.
+    if app.browser.popup.is_some() {
+        return false;
+    }
+    let columns = columns_across(app, cx) as isize;
+    match e.key {
+        "ArrowDown" => step(app, cx, columns),
+        "ArrowUp" => step(app, cx, -columns),
+        "ArrowRight" => step(app, cx, 1),
+        "ArrowLeft" => step(app, cx, -1),
+        "PageDown" | "PageUp" => {
+            let by = page(app, cx, columns);
+            step(app, cx, if e.key == "PageUp" { -by } else { by })
+        }
+        "Home" => step(app, cx, -(rows as isize)),
+        "End" => step(app, cx, rows as isize),
+        "Enter" | "NumpadEnter" => {
+            if let Some(row) = app.browser.selected_row() {
+                activate(app, cx, row);
+            }
+        }
+        k if k == "Space" || k == app.settings.key_play => {
+            if !e.repeat {
+                toggle_play(app, cx);
+            }
+        }
+        "Backspace" => go_up(app),
+        "KeyM" => mute(app, cx),
+        "F5" => refresh(app),
+        "Escape" => app::close_browser(app, cx),
+        _ => return false,
+    }
+    true
+}
+
+/// Files side by side: 1 in the details, else as many as the masonry fits.
+fn columns_across(app: &App, cx: &mut Cx) -> usize {
+    let least = match app.settings.browsing.view {
+        View::Details => return 1,
+        View::Tiles => TILE.0,
+        View::Big => BIG_MIN,
+    };
+    let Some(list) = cx.get_mut(app.browser.list) else { return 1 };
+    let width = list.base().rect.width() / list.base().scale.max(0.1);
+    (((width + GAP) / (least + GAP)).floor() as usize).max(1)
+}
+
+/// How many files a page down passes.
+fn page(app: &App, cx: &mut Cx, columns: isize) -> isize {
+    let row = app.browser.selected_row().unwrap_or(0);
+    let height = cx.find::<SkiaLayout>(app.browser.list).map_or(0.0, |l| l.item_height_pixels(row)).max(1.0);
+    let view = cx.get_mut(app.browser.scroll).map_or(0.0, |s| s.base().rect.height());
+    ((view / height).floor() as isize - 1).max(1) * columns
+}
+
+// ---------------------------------------------------------------- texts
+
+fn type_text(found: &Found) -> String {
+    match found.kind {
+        Kind::Drive => tr("Drive").into(),
+        Kind::Folder => tr("Folder").into(),
+        _ => found.path.extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default(),
+    }
+}
+
+/// "12.4 MB".
+fn size_text(bytes: u64) -> String {
+    let mut value = bytes as f64 / 1024.0;
+    let mut unit = "KB";
+    for next in ["MB", "GB", "TB"] {
+        if value < 1000.0 {
+            break;
+        }
+        value /= 1024.0;
+        unit = next;
+    }
+    if value < 10.0 && unit != "KB" { format!("{value:.1} {unit}") } else { format!("{value:.0} {unit}") }
+}
+
+/// "1:05", with hours past an hour.
+fn length_text(time: i64) -> String {
+    let s = (time + SECOND / 2) / SECOND;
+    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+}
+
+fn column_title(column: Column) -> &'static str {
+    match column {
+        Column::Name => tr("Name"),
+        Column::Length => tr("Length"),
+        Column::Modified => tr("Date modified"),
+        Column::Size => tr("Size"),
+        Column::Dimensions => tr("Dimensions"),
+        Column::Type => tr("Type"),
+        Column::Created => tr("Date created"),
+        Column::FrameRate => tr("Frame rate"),
+        Column::BitRate => tr("Bit rate"),
+    }
+}
+
+/// Numbers line up at the right, as in Explorer.
+fn at_right(column: Column) -> bool {
+    matches!(column, Column::Length | Column::Size | Column::FrameRate | Column::BitRate)
+}
+
+fn cell_text(file: &File, column: Column) -> String {
+    let f = &file.found;
+    let date = |t: Option<SystemTime>| t.map_or(String::new(), platform::date_text);
+    let m = file.meta.unwrap_or_default();
+    match column {
+        Column::Name => f.name.clone(),
+        Column::Modified => date(f.modified),
+        Column::Created => date(f.created),
+        Column::Type => type_text(f),
+        _ if !f.kind.plays() => String::new(),
+        Column::Size => size_text(f.size),
+        Column::Length if m.duration > 0 => length_text(m.duration),
+        Column::Dimensions if m.width > 0 => format!("{} × {}", m.width, m.height),
+        Column::FrameRate if m.fps > 0.0 => format!("{} fps", (m.fps * 100.0).round() / 100.0),
+        Column::BitRate if m.bitrate > 0 => format!("{} kbps", m.bitrate / 1000),
+        _ => String::new(),
+    }
+}
+
+fn joined(parts: [String; 3]) -> String {
+    parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("  ·  ")
+}
+
+/// The two lines under a tile's name.
+fn facts(file: &File, line: usize) -> String {
+    let c = |column| cell_text(file, column);
+    if !file.found.kind.plays() {
+        return if line == 0 { type_text(&file.found) } else { String::new() };
+    }
+    match line {
+        0 => joined([c(Column::Length), c(Column::Dimensions), c(Column::Type)]),
+        _ => joined([c(Column::Size), c(Column::Modified), String::new()]),
+    }
+}
+
+/// What a screen reader says of a file.
+fn spoken(file: &File) -> String {
+    let kind = match file.found.kind {
+        Kind::Drive => tr("Drive"),
+        Kind::Folder => tr("Folder"),
+        Kind::Video => tr("Video"),
+        Kind::Sound => tr("Audio"),
+    };
+    let length = cell_text(file, Column::Length);
+    if length.is_empty() { format!("{}, {kind}", file.found.name) } else { format!("{}, {kind}, {length}", file.found.name) }
+}
+
+// ---------------------------------------------------------------- the face
+
+pub fn face(app: &mut App) -> Build<SkiaLayout> {
+    SkiaLayer::new()
+        .fill()
+        .observe(|me, app: &App| me.set_is_visible(app.mode == Mode::Browser))
+        .children((content(app), cutter::size_grip(Mode::Browser)))
+}
+
+fn content(app: &mut App) -> Build<SkiaLayout> {
+    let toolbar = toolbar(app);
+    let files = SkiaShape::new()
+        .fill()
+        .corner_radius(8)
+        .background_color(PANE)
+        .is_clipped_to_bounds(true)
+        .children((SkiaLayer::new().fill().assign(&mut app.browser.host).children(files_view(app)), empty_note()));
+    let preview = preview(app);
+    SkiaGrid::new()
+        .row_definitions(vec![GridLength::Absolute(34.0), GridLength::STAR, GridLength::Absolute(20.0)])
+        .column_definitions(vec![GridLength::STAR])
+        .fill()
+        .padding(PADDING)
+        .row_spacing(10)
+        .background_color(app::SURFACE)
+        // The mouse's own Back and Forward buttons.
+        .consume_gestures(|_me, app: &mut App, _cx, g| {
+            if g.kind == GestureKind::Down && matches!(g.button, MouseButton::Back | MouseButton::Forward) {
+                if g.button == MouseButton::Back { go_back(app) } else { go_forward(app) }
+                return true;
+            }
+            false
+        })
+        .children((
+            toolbar,
+            SkiaGrid::new()
+                .row(1)
+                .fill()
+                .row_definitions(vec![GridLength::STAR])
+                .column_spacing(0)
+                .observe(|me, app: &App| {
+                    let share = app.settings.browsing.preview;
+                    me.set_column_definitions(vec![GridLength::Star(1.0 - share), GridLength::Absolute(SPLITTER), GridLength::Star(share)]);
+                })
+                .children((files, Build::new(Edge::new(Dragged::Preview)).fill().column(1), preview.column(2))),
+            status(),
+        ))
+}
+
+/// An icon button; dimmed while `on` says no.
+fn tool(shape: Shape, label: &'static str, on: impl Fn(&App) -> bool + 'static, run: impl Fn(&mut App, &mut Cx) + 'static) -> Build<SkiaShape> {
+    tool_button(label, on, run).children(glyph(shape, 18.0, TEXT).center())
+}
+
+fn tool_button(label: &'static str, on: impl Fn(&App) -> bool + 'static, run: impl Fn(&mut App, &mut Cx) + 'static) -> Build<SkiaShape> {
+    SkiaShape::new()
+        .width_request(32)
+        .height_request(32)
+        .corner_radius(6)
+        .background_color(CHIP)
+        .vertical_options(LayoutOptions::Center)
+        .accessibility_role(Aria::BUTTON)
+        .accessibility_label(label)
+        .tooltip(label)
+        .observe(move |me, app: &App| me.set_opacity(if on(app) { 1.0 } else { 0.4 }))
+        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { CHIP_HOVER } else { CHIP }))
+        .on_tapped(move |_me, app: &mut App, cx| run(app, cx))
+}
+
+/// Where you are at the left, as every file window: back, forward, up, the recordings; the
+/// address; another folder; then how the files show.
+fn toolbar(app: &mut App) -> Build<SkiaLayout> {
+    SkiaRow::new().fill().spacing(6).accessibility_role(Aria::GROUP).accessibility_label(tr("Folder")).children((
+        tool(Shape::Back, tr("Back (Alt+Left)"), |app| !app.browser.back.is_empty(), |app, _| go_back(app)),
+        tool(Shape::Forward, tr("Forward (Alt+Right)"), |app| !app.browser.forward.is_empty(), |app, _| go_forward(app)),
+        tool(Shape::Up, tr("Up one folder (Backspace)"), |app| above(app).is_some(), |app, _| go_up(app)),
+        tool(Shape::Record, tr("Recordings folder"), |_| true, |app, _| read(app, app.settings.folder.clone(), None, Step::New)),
+        SkiaEditor::new()
+            .fill_x()
+            .vertical_options(LayoutOptions::Center)
+            .padding((12, 7))
+            .font_size(14)
+            .text_color(TEXT)
+            .placeholder_text(tr("Folder address"))
+            .placeholder_color(MUTED)
+            .background_color(FIELD)
+            .corner_radius(6)
+            .stroke_color(LINE)
+            .stroke_width(1)
+            .cursor_color(ACCENT)
+            .accessibility_label(tr("Folder address"))
+            .assign(&mut app.browser.address)
+            .on_focus_changed(|_me, app: &mut App, cx, on| {
+                if !on {
+                    address_text(app, cx);
+                    app.browser.address_left = true;
+                    cx.postpone_before_draw(|app: &mut App, _cx| app.browser.address_left = false);
+                }
+            })
+            .on_text_submitted(|_me, app: &mut App, cx, text| {
+                let text = text.to_string();
+                go_to(app, cx, &text)
+            }),
+        app::text_button(tr("Select folder…"), tr("Select folder…"), |app| pick_folder(app)),
+        SkiaLayer::new().width_request(1).height_request(20).margin((4, 0)).vertical_options(LayoutOptions::Center).background_color(LINE),
+        tool(Shape::Sort, tr("Sort"), |_| true, |app, cx| {
+            let at = app.browser.sort_button;
+            menu(app, cx, at.into(), sort_menu)
+        })
+        .assign(&mut app.browser.sort_button),
+        tool(Shape::Columns, tr("Choose columns"), |_| true, |app, cx| {
+            let at = app.browser.columns_button;
+            menu(app, cx, at.into(), columns_menu)
+        })
+        .assign(&mut app.browser.columns_button)
+        .observe(|me, app: &App| me.set_is_visible(app.settings.browsing.view == View::Details)),
+        // From most facts to the biggest picture.
+        SkiaShape::new().corner_radius(6).background_color(CHIP).padding(2).vertical_options(LayoutOptions::Center).children(
+            SkiaRow::new().spacing(2).accessibility_role(Aria::RADIO_GROUP).accessibility_label(tr("View")).children((
+                view_button(Shape::Rows, tr("Details"), View::Details),
+                view_button(Shape::Tiles, tr("Thumbnails with details"), View::Tiles),
+                view_button(Shape::Grid, tr("Big thumbnails"), View::Big),
+            )),
+        ),
+    ))
+}
+
+fn view_button(shape: Shape, label: &'static str, view: View) -> Build<SkiaShape> {
+    let look = move |me: &mut Mut<'_, SkiaShape>, app: &App, hover: bool| {
+        let on = app.settings.browsing.view == view;
+        me.set_background_color(match (on, hover) {
+            (true, false) => app::CHOSEN,
+            (true, true) => app::CHOSEN_HOVER,
+            (false, true) => CHIP_HOVER,
+            _ => CLEAR,
+        });
+        me.set_accessibility_is_pressed(Some(on));
+    };
+    let hovered = Rc::new(Cell::new(false));
+    let over = hovered.clone();
+    SkiaShape::new()
+        .width_request(32)
+        .height_request(28)
+        .corner_radius(5)
+        .accessibility_role(Aria::RADIO)
+        .accessibility_label(label)
+        .tooltip(label)
+        .observe(move |me, app: &App| look(me, app, hovered.get()))
+        .on_hovered(move |me, app: &mut App, _cx, on| {
+            over.set(on);
+            look(me, app, on)
+        })
+        .on_tapped(move |_me, app: &mut App, cx| {
+            if app.settings.browsing.view != view {
+                app.settings.browsing.view = view;
+                app.settings.save();
+                show_files(app, cx);
+            }
+        })
+        .children(glyph(shape, 18.0, TEXT).center())
+}
+
+/// What is wrong, or that there is nothing here, in the middle of the files.
+fn empty_note() -> Build<SkiaLabel> {
+    SkiaLabel::new("")
+        .font_size(14)
+        .text_color(MUTED)
+        .center()
+        .margin(24)
+        .horizontal_text_alignment(TextAlignment::Center)
+        .accessibility_live(Aria::LIVE_POLITE)
+        .observe(|me, app: &App| {
+            let b = &app.browser;
+            me.set_is_visible(b.order.is_empty());
+            me.set_text(if b.reading { "" } else { tr("No videos or audio files in this folder") });
+        })
+}
+
+/// How many files, what went wrong, and the keys.
+fn status() -> Build<SkiaLayout> {
+    // Room for the size grip in the corner.
+    SkiaRow::new().row(2).fill().margin((0, 0, 14, 0)).spacing(16).children((
+        SkiaLabel::new("")
+            .font_size(12)
+            .text_color(MUTED)
+            .max_lines(1)
+            .fill_x()
+            .vertical_options(LayoutOptions::Center)
+            .accessibility_live(Aria::LIVE_POLITE)
+            .observe(|me, app: &App| {
+                let b = &app.browser;
+                me.set_text_color(if b.error.is_empty() { MUTED } else { app::ERROR });
+                me.set_text(if !b.error.is_empty() {
+                    b.error.clone()
+                } else {
+                    let count = |k: Kind| b.files.iter().filter(|f| f.found.kind == k).count().to_string();
+                    let counts = [("videos", &*count(Kind::Video)), ("audio", &*count(Kind::Sound)), ("folders", &*count(Kind::Folder))];
+                    trf("Videos: {videos}  ·  Audio: {audio}  ·  Folders: {folders}", &counts)
+                });
+            }),
+        SkiaLabel::new(tr("↑ ↓ next file  ·  Space play / pause  ·  Shift ← → 5 seconds  ·  Enter trim"))
+            .font_size(12)
+            .text_color(MUTED)
+            .max_lines(1)
+            .font_family_fallback("Arrows")
+            .system_font_fallback(true)
+            .vertical_options(LayoutOptions::Center),
+    ))
+}
+
+// ---------------------------------------------------------------- the files' views
+
+/// The files area made again: another view, other columns, another language.
+fn show_files(app: &mut App, cx: &mut Cx) {
+    cx.clear_children(app.browser.host);
+    let view = files_view(app);
+    cx.add_child(app.browser.host, view);
+    if let Some(row) = app.browser.selected_row() {
+        cx.scroll_to_index(app.browser.scroll, row, RelativePositionType::Center, 0.0);
+    }
+}
+
+fn shown_columns(app: &App) -> impl Iterator<Item = (Column, f32)> + '_ {
+    app.settings.browsing.columns.iter().filter(|(.., shown)| *shown).map(|(c, width, _)| (*c, *width))
+}
+
+/// Where a column starts in a row and how wide it is, points.
+fn place(app: &App, column: Column) -> (f32, f32) {
+    let mut left = 0.0;
+    for (c, width) in shown_columns(app) {
+        if c == column {
+            return (left, width);
+        }
+        left += width;
+    }
+    (left, 0.0)
+}
+
+fn files_view(app: &mut App) -> Detached {
+    let bar = || {
+        SkiaScrollBar::new()
+            .thickness(8)
+            .is_draggable(true)
+            .auto_hide(false)
+            .thumb_color(Color::from_argb(90, 200, 206, 220))
+    };
+    let view = app.settings.browsing.view;
+    if view != View::Details {
+        let (least, template) = if view == View::Tiles { (TILE.0, tile as fn() -> _) } else { (BIG_MIN, big as fn() -> _) };
+        return SkiaScroll::new()
+            .fill()
+            .padding((8, 8, 8, 8))
+            .scroll_bar(bar())
+            .assign(&mut app.browser.scroll)
+            .content(
+                SkiaMasonry::new()
+                    .split(0)
+                    .minimum_column_width(least)
+                    .spacing(GAP)
+                    .measure_items_strategy(MeasuringStrategy::MeasureFirst)
+                    .accessibility_role(Aria::GRID)
+                    .accessibility_label(tr("Files"))
+                    .assign(&mut app.browser.list)
+                    .items(|app: &App| app.browser.order.len(), template, bind),
+            )
+            .into();
+    }
+    let columns: Vec<Column> = shown_columns(app).map(|(c, _)| c).collect();
+    // The rows go down in their own scroll; when the columns are wider than the window, header and
+    // rows go sideways together.
+    let list = SkiaScroll::new().row(1).fill().scroll_bar(bar()).assign(&mut app.browser.scroll).content(
+        SkiaLayout::column()
+            .fill_x()
+            .spacing(0)
+            .recycling_template(RecyclingTemplate::Enabled)
+            .measure_items_strategy(MeasuringStrategy::MeasureFirst)
+            .accessibility_role(Aria::LIST_BOX)
+            .accessibility_label(tr("Files"))
+            .assign(&mut app.browser.list)
+            .items(|app: &App| app.browser.order.len(), {
+                let columns = columns.clone();
+                move || details_row(&columns)
+            }, bind),
+    );
+    SkiaScroll::new()
+        .orientation(ScrollOrientation::Horizontal)
+        .fill()
+        .bounces(false)
+        .scroll_bar(bar())
+        .content(
+            SkiaGrid::new()
+                .fill_y()
+                .padding((4, 0, 4, 4))
+                .row_spacing(0)
+                .row_definitions(vec![GridLength::Absolute(ROW), GridLength::STAR])
+                .column_definitions(vec![GridLength::STAR])
+                .observe(|me, app: &App| {
+                    let columns: f32 = shown_columns(app).map(|(_, w)| w).sum();
+                    me.set_width_request((columns + 2.0 * EDGE + 8.0).max(files_width(app)));
+                })
+                .children((header(&columns), list)),
+        )
+        .into()
+}
+
+/// The files area's width, points.
+fn files_width(app: &App) -> f32 {
+    ((app.canvas.width - 2.0 * PADDING - SPLITTER) * (1.0 - app.settings.browsing.preview)).floor()
+}
+
+/// A row, tile or picture showing one file; made once, used again for others.
+struct FileCell {
+    row: Rc<Cell<usize>>,
+    root: Handle<SkiaShape>,
+    glyph: Handle<Glyph>,
+    picture: Handle<Picture>,
+    /// The label over its column, or a tile's two lines of facts.
+    labels: Vec<(Fact, Handle<SkiaLabel>)>,
+}
+
+#[derive(Clone, Copy)]
+enum Fact {
+    Column(Column),
+    Line(usize),
+}
+
+fn bind(cell: &FileCell, app: &App, row: usize, cx: &mut Cx) {
+    cell.row.set(row);
+    let Some(&id) = app.browser.order.get(row) else { return };
+    let file = &app.browser.files[id];
+    ask(app, id);
+    if let Some(mut root) = cx.get_mut(cell.root) {
+        root.set_accessibility_label(spoken(file));
+        // Names are cut where a tile or a picture ends.
+        root.set_tooltip(if app.settings.browsing.view == View::Details { String::new() } else { file.found.name.clone() });
+    }
+    if let Some(mut glyph) = cx.get_mut(cell.glyph) {
+        let g = glyph.control_mut();
+        (g.shape, g.color) = (file.found.kind.glyph(), file.found.kind.color());
+        glyph.set_is_visible(file.picture.is_none() || app.settings.browsing.view == View::Details);
+        glyph.mark(Dirty::DRAW);
+    }
+    if let Some(mut picture) = cx.get_mut(cell.picture) {
+        picture.control_mut().image = file.picture.clone();
+        picture.mark(Dirty::DRAW);
+    }
+    for (fact, label) in &cell.labels {
+        if let Some(mut label) = cx.get_mut(*label) {
+            label.set_text(match fact {
+                Fact::Column(column) => cell_text(file, *column),
+                Fact::Line(line) => facts(file, *line),
+            });
+        }
+    }
+}
+
+/// What every file's cell does: lit under the mouse, blue while chosen; a click plays, a double
+/// click opens, the right button has the rest.
+fn file_shape(row: &Rc<Cell<usize>>) -> Build<SkiaShape> {
+    let look = |me: &mut Mut<'_, SkiaShape>, app: &App, row: usize, hover: bool| {
+        let on = app.browser.selected.is_some() && app.browser.order.get(row).copied() == app.browser.selected;
+        me.set_background_color(match (on, hover) {
+            (true, false) => PICKED,
+            (true, true) => PICKED_HOVER,
+            (false, true) => HOVER,
+            _ => CLEAR,
+        });
+        me.set_accessibility_is_pressed(Some(on));
+    };
+    let hovered = Rc::new(Cell::new(false));
+    let (over, r1, r2, r3, r4, r5) = (hovered.clone(), row.clone(), row.clone(), row.clone(), row.clone(), row.clone());
+    SkiaShape::new()
+        .fill_x()
+        .corner_radius(5)
+        .background_color(CLEAR)
+        .accessibility_role(Aria::OPTION)
+        .observe(move |me, app: &App| look(me, app, r1.get(), hovered.get()))
+        .on_hovered(move |me, app: &mut App, _cx, on| {
+            over.set(on);
+            look(me, app, r2.get(), on)
+        })
+        .on_tapped(move |_me, app: &mut App, cx| tapped(app, cx, r3.get()))
+        .on_context_menu(move |_me, app: &mut App, cx, at| {
+            let row = r4.get();
+            if app.browser.selected_row() != Some(row) {
+                choose(app, cx, row, false);
+            }
+            menu(app, cx, at.location.into(), file_menu);
+            true
+        })
+        // With the keyboard on the file (Tab), Enter opens and Space plays, as without.
+        .on_key_down(move |_me, app: &mut App, cx, e| match e.key {
+            "Enter" | "NumpadEnter" => {
+                activate(app, cx, r5.get());
+                true
+            }
+            "Space" => {
+                toggle_play(app, cx);
+                true
+            }
+            _ => false,
+        })
+}
+
+fn text(size: f32, color: Color) -> Build<SkiaLabel> {
+    SkiaLabel::new("").font_size(size).text_color(color).max_lines(1).line_break_mode(LineBreakMode::TailTruncation)
+}
+
+fn details_row(columns: &[Column]) -> (Build<SkiaShape>, FileCell) {
+    let row = Rc::new(Cell::new(0));
+    let (mut root, mut mark) = (Handle::default(), Handle::default());
+    let mut labels = Vec::new();
+    let mut cells: Vec<Detached> = vec![
+        glyph(Shape::Film, 18.0, VIDEO)
+            .assign(&mut mark)
+            .vertical_options(LayoutOptions::Center)
+            .observe(|me, app: &App| me.set_margin((EDGE + place(app, Column::Name).0, 0.0, 0.0, 0.0)))
+            .into(),
+    ];
+    for &column in columns {
+        let mut label = Handle::default();
+        cells.push(
+            text(13.0, if column == Column::Name { TEXT } else { MUTED })
+                .vertical_options(LayoutOptions::Center)
+                .horizontal_text_alignment(if at_right(column) { TextAlignment::End } else { TextAlignment::Start })
+                .assign(&mut label)
+                .observe(move |me, app: &App| {
+                    let (left, width) = place(app, column);
+                    let icon = if column == Column::Name { ICON } else { 0.0 };
+                    me.set_margin((EDGE + left + icon, 0.0, 0.0, 0.0));
+                    me.set_width_request((width - icon - 14.0).max(1.0));
+                })
+                .into(),
+        );
+        labels.push((Fact::Column(column), label));
+    }
+    let shape = file_shape(&row).height_request(ROW).assign(&mut root).children(SkiaLayer::new().fill().children(cells));
+    (
+        shape,
+        FileCell {
+            row,
+            root,
+            glyph: mark,
+            picture: Handle::default(),
+            labels,
+        },
+    )
+}
+
+/// The file's picture on black, its icon while it has none.
+fn picture(mark: &mut Handle<Glyph>, image: &mut Handle<Picture>, icon: f32) -> Build<SkiaShape> {
+    SkiaShape::new()
+        .corner_radius(5)
+        .background_color(FIELD)
+        .is_clipped_to_bounds(true)
+        .children((Build::new(Picture::default()).fill_x().assign(image), glyph(Shape::Film, icon, VIDEO).center().assign(mark)))
+}
+
+fn tile() -> (Build<SkiaShape>, FileCell) {
+    let row = Rc::new(Cell::new(0));
+    let (mut root, mut mark, mut image) = (Handle::default(), Handle::default(), Handle::default());
+    let (mut name, mut first, mut second) = (Handle::default(), Handle::default(), Handle::default());
+    let shape = file_shape(&row).height_request(TILE.1).padding(6).assign(&mut root).children(
+        SkiaRow::new().fill().spacing(10).children((
+            picture(&mut mark, &mut image, 26.0).width_request(112).height_request(63).vertical_options(LayoutOptions::Center),
+            SkiaStack::new().fill_x().spacing(3).vertical_options(LayoutOptions::Center).children((
+                text(13.0, TEXT).fill_x().assign(&mut name),
+                text(12.0, MUTED).fill_x().assign(&mut first),
+                text(12.0, MUTED).fill_x().assign(&mut second),
+            )),
+        )),
+    );
+    let labels = vec![(Fact::Column(Column::Name), name), (Fact::Line(0), first), (Fact::Line(1), second)];
+    (
+        shape,
+        FileCell {
+            row,
+            root,
+            glyph: mark,
+            picture: image,
+            labels,
+        },
+    )
+}
+
+fn big() -> (Build<SkiaShape>, FileCell) {
+    let row = Rc::new(Cell::new(0));
+    let (mut root, mut mark, mut image, mut name) = (Handle::default(), Handle::default(), Handle::default(), Handle::default());
+    let shape = file_shape(&row).padding(6).assign(&mut root).children(SkiaStack::new().fill_x().spacing(6).children((
+        picture(&mut mark, &mut image, 40.0).fill_x(),
+        text(13.0, TEXT).fill_x().horizontal_text_alignment(TextAlignment::Center).assign(&mut name),
+    )));
+    (
+        shape,
+        FileCell {
+            row,
+            root,
+            glyph: mark,
+            picture: image,
+            labels: vec![(Fact::Column(Column::Name), name)],
+        },
+    )
+}
+
+// ---------------------------------------------------------------- the columns
+
+/// The columns' names: a click sorts, a drag moves the column, its right edge makes it wider or
+/// narrower, the right button chooses which ones show.
+fn header(columns: &[Column]) -> Build<SkiaLayout> {
+    let mut cells: Vec<Detached> = columns.iter().map(|c| header_cell(*c).into()).collect();
+    cells.extend(columns.iter().map(|&column| {
+        Build::new(Edge::new(Dragged::Column(column)))
+            .width_request(10)
+            .fill_y()
+            .observe(move |me, app: &App| {
+                let (left, width) = place(app, column);
+                me.set_margin((EDGE + left + width - 11.0, 0.0, 0.0, 0.0));
+            })
+            .into()
+    }));
+    SkiaLayer::new()
+        .fill()
+        .accessibility_role(Aria::TOOLBAR)
+        .accessibility_label(tr("Columns"))
+        .on_context_menu(|_me, app: &mut App, cx, at| {
+            menu(app, cx, at.location.into(), columns_menu);
+            true
+        })
+        .children(cells)
+}
+
+fn header_cell(column: Column) -> Build<SkiaShape> {
+    let title = column_title(column);
+    SkiaShape::new()
+        .corner_radius(5)
+        .background_color(CLEAR)
+        .height_request(ROW - 4.0)
+        .vertical_options(LayoutOptions::Center)
+        .accessibility_role(Aria::BUTTON)
+        .observe(move |me, app: &App| {
+            let (left, width) = place(app, column);
+            me.set_margin((left + if column == Column::Name { 0.0 } else { EDGE - 6.0 }, 0.0, 0.0, 0.0));
+            me.set_width_request((width - 6.0 + if column == Column::Name { EDGE - 2.0 } else { 0.0 }).max(1.0));
+            // The one being moved follows the mouse over the others.
+            let moved = app.browser.moving.filter(|(c, ..)| *c == column);
+            me.set_translation_x(moved.map_or(0.0, |(_, _, at)| at - left));
+            me.set_z_index(if moved.is_some() { 1 } else { 0 });
+            if moved.is_some() {
+                me.set_background_color(LINE);
+            }
+            let s = &app.settings.browsing;
+            me.set_accessibility_label(if s.sort != column {
+                title.to_string()
+            } else if s.descending {
+                format!("{title}, {}", tr("Descending"))
+            } else {
+                format!("{title}, {}", tr("Ascending"))
+            });
+        })
+        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { CHIP } else { CLEAR }))
+        .on_tapped(move |_me, app: &mut App, cx| {
+            if cx.gesture().is_none_or(|g| g.button == MouseButton::Left) {
+                sort_by(app, cx, column)
+            }
+        })
+        .consume_gestures(move |me, app: &mut App, _cx, g| {
+            let scale = me.base().scale.max(0.1);
+            match g.kind {
+                GestureKind::Panning if g.button == MouseButton::Left && (app.browser.moving.is_some() || g.total.x.abs() > 6.0 * scale) => {
+                    let start = app.browser.moving.map_or_else(|| place(app, column).0, |(_, start, _)| start);
+                    app.browser.moving = Some((column, start, start + g.total.x / scale));
+                    move_column(app, column);
+                    true
+                }
+                GestureKind::Up if app.browser.moving.take().is_some() => {
+                    me.set_background_color(CLEAR);
+                    app.settings.save();
+                    true
+                }
+                _ => false,
+            }
+        })
+        .children(
+            SkiaRow::new().fill_x().spacing(4).padding((6, 0, 2, 0)).vertical_options(LayoutOptions::Center).children((
+                text(12.0, MUTED)
+                    .fill_x()
+                    .vertical_options(LayoutOptions::Center)
+                    .horizontal_text_alignment(if at_right(column) { TextAlignment::End } else { TextAlignment::Start })
+                    .observe(move |me, app: &App| {
+                        me.set_text(title);
+                        me.set_text_color(if app.settings.browsing.sort == column { TEXT } else { MUTED });
+                    }),
+                glyph(Shape::Less, 10.0, ACCENT).vertical_options(LayoutOptions::Center).observe(move |me, app: &App| {
+                    let s = &app.settings.browsing;
+                    me.set_is_visible(s.sort == column);
+                    let shape = if s.descending { Shape::More } else { Shape::Less };
+                    if me.shape != shape {
+                        me.control_mut().shape = shape;
+                        me.mark(Dirty::DRAW);
+                    }
+                }),
+            )),
+        )
+}
+
+/// The column under the mouse takes the place its middle is over.
+fn move_column(app: &mut App, column: Column) {
+    let Some((_, _, at)) = app.browser.moving else { return };
+    let (_, width) = place(app, column);
+    let middle = at + width / 2.0;
+    let mut left = 0.0;
+    let mut before = None;
+    for (c, w) in shown_columns(app).filter(|(c, _)| *c != column) {
+        if middle < left + w / 2.0 {
+            before = Some(c);
+            break;
+        }
+        left += w;
+    }
+    let columns = &mut app.settings.browsing.columns;
+    let Some(from) = columns.iter().position(|(c, ..)| *c == column) else { return };
+    let moved = columns.remove(from);
+    let to = match before {
+        Some(next) => columns.iter().position(|(c, ..)| *c == next).unwrap_or(columns.len()),
+        // After the last one that shows.
+        None => columns.iter().rposition(|(.., shown)| *shown).map_or(0, |i| i + 1),
+    };
+    columns.insert(to, moved);
+}
+
+fn toggle_column(app: &mut App, cx: &mut Cx, column: Column) {
+    if let Some(c) = app.settings.browsing.columns.iter_mut().find(|(c, ..)| *c == column) {
+        c.2 = !c.2;
+    }
+    app.settings.save();
+    show_files(app, cx);
+}
+
+// ---------------------------------------------------------------- the menus
+
+fn menu(app: &mut App, cx: &mut Cx, at: PopupAnchor, lines: fn(&App) -> Vec<Detached>) {
+    if let Some(popup) = app.browser.popup.take() {
+        cx.close_popup_window(popup);
+    }
+    let panel = SkiaShape::new()
+        .corner_radius(8)
+        .background_color(app::SURFACE)
+        .stroke_color(Color::from_rgb(68, 74, 86))
+        .stroke_width(1)
+        .padding(4)
+        .width_request(236)
+        .children(SkiaStack::new().fill_x().spacing(0).accessibility_role(Aria::MENU).children(lines(app)));
+    app.browser.popup = Some(cx.open_popup_window(
+        panel,
+        at,
+        PopupWindowOptions {
+            cpu: true,
+            ..Default::default()
+        },
+    ));
+}
+
+/// A menu's line; `checked`: whether it is the one in use (a radio line) or on (a switch).
+fn menu_line(title: impl Into<String>, role: &'static str, checked: Option<bool>, run: impl Fn(&mut App, &mut Cx) + 'static) -> Detached {
+    let title = title.into();
+    SkiaShape::new()
+        .fill_x()
+        .corner_radius(6)
+        .background_color(CLEAR)
+        .padding((8, 6))
+        .accessibility_role(role)
+        .accessibility_label(title.clone())
+        .accessibility_is_pressed(checked)
+        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { CHIP_HOVER } else { CLEAR }))
+        .on_tapped(move |_me, app: &mut App, cx| {
+            if let Some(popup) = app.browser.popup.take() {
+                cx.close_popup_window(popup);
+            }
+            run(app, cx)
+        })
+        .children(SkiaRow::new().fill_x().spacing(8).children((
+            glyph(Shape::Check, 14.0, ACCENT)
+                .vertical_options(LayoutOptions::Center)
+                .opacity(if checked == Some(true) { 1.0 } else { 0.0 })
+                .is_visible(checked.is_some()),
+            SkiaLabel::new(title).font_size(13).text_color(TEXT).fill_x().vertical_options(LayoutOptions::Center),
+        )))
+        .into()
+}
+
+fn menu_gap() -> Detached {
+    SkiaLayer::new().fill_x().height_request(1).margin((8, 4)).background_color(LINE).into()
+}
+
+fn sort_menu(app: &App) -> Vec<Detached> {
+    let s = &app.settings.browsing;
+    let mut lines: Vec<Detached> = COLUMNS
+        .iter()
+        .map(|&(column, ..)| menu_line(column_title(column), Aria::MENU_ITEM_RADIO, Some(s.sort == column), move |app, cx| {
+            if app.settings.browsing.sort != column {
+                sort_by(app, cx, column)
+            }
+        }))
+        .collect();
+    lines.push(menu_gap());
+    for (title, descending) in [(tr("Ascending"), false), (tr("Descending"), true)] {
+        lines.push(menu_line(title, Aria::MENU_ITEM_RADIO, Some(s.descending == descending), move |app, cx| {
+            app.settings.browsing.descending = descending;
+            app.settings.save();
+            sort_again(app, cx);
+        }));
+    }
+    lines
+}
+
+/// Every column but the name, which always shows; then all as they were at first.
+fn columns_menu(app: &App) -> Vec<Detached> {
+    let shown = |column| shown_columns(app).any(|(c, _)| c == column);
+    let mut lines: Vec<Detached> = COLUMNS
+        .iter()
+        .skip(1)
+        .map(|&(column, ..)| menu_line(column_title(column), Aria::MENU_ITEM_CHECKBOX, Some(shown(column)), move |app, cx| toggle_column(app, cx, column)))
+        .collect();
+    lines.push(menu_gap());
+    lines.push(menu_line(tr("Reset columns"), Aria::MENU_ITEM, None, |app, cx| {
+        app.settings.browsing.columns = crate::settings::Browsing::default().columns;
+        app.settings.save();
+        show_files(app, cx);
+    }));
+    lines
+}
+
+fn file_menu(app: &App) -> Vec<Detached> {
+    let Some(file) = app.browser.chosen() else { return Vec::new() };
+    let path = file.found.path.clone();
+    let mut lines = Vec::new();
+    let opens = match file.found.kind {
+        Kind::Drive | Kind::Folder => Some(tr("Open")),
+        Kind::Video => Some(tr("Trim video…")),
+        Kind::Sound => None,
+    };
+    if let Some(title) = opens {
+        lines.push(menu_line(title, Aria::MENU_ITEM, None, |app, cx| {
+            if let Some(row) = app.browser.selected_row() {
+                activate(app, cx, row);
+            }
+        }));
+        lines.push(menu_gap());
+    }
+    let copied = path.clone();
+    lines.push(menu_line(tr("Copy path"), Aria::MENU_ITEM, None, move |_app, cx| cx.set_clipboard(copied.display().to_string())));
+    lines.push(menu_line(tr("Show in Explorer"), Aria::MENU_ITEM, None, move |_app, _cx| platform::reveal(&path)));
+    lines
+}
+
+pub fn popup_closed(app: &mut App, id: PopupId) {
+    if app.browser.popup == Some(id) {
+        app.browser.popup = None;
+    }
+}
+
+/// The faces were built again (a language change): the files, the address and the video show in
+/// the new ones.
+pub fn rebuilt(app: &mut App, cx: &mut Cx) {
+    address_text(app, cx);
+    if let (Some(player), Some(mut view)) = (&app.browser.preview.player, cx.get_mut(app.browser.view)) {
+        view.control_mut().follow(player.slot());
+    }
+    // The picture and the sound's shape come again with the file.
+    if let Some(row) = app.browser.selected_row() {
+        choose(app, cx, row, false);
+        cx.scroll_to_index(app.browser.scroll, row, RelativePositionType::Center, 0.0);
+    }
+    sync(app, cx);
+}
+
+// ---------------------------------------------------------------- the preview's face
+
+fn preview(app: &mut App) -> Build<SkiaLayout> {
+    let is = |app: &App, kind: Kind| app.browser.chosen().is_some_and(|f| f.found.kind == kind);
+    let plays = |app: &App| app.browser.chosen().is_some_and(|f| f.found.kind.plays());
+    SkiaGrid::new()
+        .fill()
+        .row_spacing(8)
+        .row_definitions(vec![GridLength::STAR, GridLength::Absolute(42.0), GridLength::Absolute(20.0), GridLength::Absolute(34.0)])
+        .column_definitions(vec![GridLength::STAR])
+        .children((
+            SkiaShape::new()
+                .fill()
+                .corner_radius(8)
+                .background_color(Color::BLACK)
+                .is_clipped_to_bounds(true)
+                .accessibility_role(Aria::IMG)
+                .accessibility_label(tr("Preview"))
+                .children((
+                    Build::new(VideoView::default())
+                        .fill()
+                        .assign(&mut app.browser.view)
+                        .on_tapped(|_me, app: &mut App, cx| toggle_play(app, cx))
+                        .observe(move |me, app: &App| me.set_is_visible(is(app, Kind::Video) && app.browser.preview.error.is_empty())),
+                    Build::new(Track::new(Role::Wave))
+                        .fill_x()
+                        .height_request(180)
+                        .margin((20, 0))
+                        .vertical_options(LayoutOptions::Center)
+                        .assign(&mut app.browser.wave)
+                        .observe(move |me, app: &App| me.set_is_visible(is(app, Kind::Sound) && app.browser.preview.error.is_empty())),
+                    // Nothing chosen, a folder, or why it does not play.
+                    SkiaStack::new()
+                        .center()
+                        .spacing(12)
+                        .margin(24)
+                        .observe(move |me, app: &App| me.set_is_visible(!plays(app) || !app.browser.preview.error.is_empty()))
+                        .children((
+                            glyph(Shape::Play, 44.0, MUTED).horizontal_options(LayoutOptions::Center).observe(|me, app: &App| {
+                                let (shape, color) = app.browser.chosen().map_or((Shape::Play, MUTED), |f| (f.found.kind.glyph(), f.found.kind.color()));
+                                if me.shape != shape {
+                                    (me.control_mut().shape, me.control_mut().color) = (shape, color);
+                                    me.mark(Dirty::DRAW);
+                                }
+                            }),
+                            SkiaLabel::new("")
+                                .font_size(14)
+                                .text_color(MUTED)
+                                .horizontal_options(LayoutOptions::Center)
+                                .horizontal_text_alignment(TextAlignment::Center)
+                                .observe(|me, app: &App| {
+                                    let b = &app.browser;
+                                    me.set_text(match b.chosen() {
+                                        _ if !b.preview.error.is_empty() => b.preview.error.clone(),
+                                        Some(f) => trf("Press Enter to open {name}", &[("name", &f.found.name)]),
+                                        None => tr("Choose a video or an audio file to play it here").to_string(),
+                                    });
+                                }),
+                        )),
+                )),
+            SkiaStack::new().row(1).fill_x().spacing(2).children((
+                text(15.0, TEXT).fill_x().accessibility_live(Aria::LIVE_POLITE).observe(|me, app: &App| me.set_text(app.browser.chosen().map_or(String::new(), |f| f.found.name.clone()))),
+                text(12.0, MUTED).fill_x().observe(|me, app: &App| {
+                    me.set_text(app.browser.chosen().map_or(String::new(), |f| {
+                        let c = |column| cell_text(f, column);
+                        if f.found.kind.plays() {
+                            joined([c(Column::Dimensions), joined([c(Column::FrameRate), c(Column::BitRate), c(Column::Size)]), c(Column::Modified)])
+                        } else {
+                            type_text(&f.found)
+                        }
+                    }))
+                }),
+            )),
+            Build::new(Track::new(Role::Seek)).row(2).fill().assign(&mut app.browser.seek),
+            controls(app).row(3),
+        ))
+}
+
+/// Play and the time, the volume; then what to do with the file, the main thing last.
+fn controls(app: &mut App) -> Build<SkiaLayout> {
+    let ready = |app: &App| app.browser.preview.player.is_some();
+    SkiaRow::new().fill().spacing(8).children((
+        tool_button(tr("Play or pause (Space)"), ready, toggle_play)
+            .observe(|me, app: &App| me.set_accessibility_label(if app.browser.playing() { tr("Pause") } else { tr("Play") }))
+            .children((
+                glyph(Shape::Play, 18.0, TEXT).center().observe(|me, app: &App| me.set_is_visible(!app.browser.playing())),
+                glyph(Shape::Pause, 18.0, TEXT).center().observe(|me, app: &App| me.set_is_visible(app.browser.playing())),
+            )),
+        text(13.0, TEXT).vertical_options(LayoutOptions::Center).fill_x().observe(|me, app: &App| {
+            let p = &app.browser.preview;
+            me.set_text(p.info.map_or(String::new(), |i| format!("{} / {}", length_text(p.position), length_text(i.duration))));
+        }),
+        tool_button(tr("Sound on or off (M)"), |_| true, mute).children((
+            glyph(Shape::Loud, 18.0, TEXT).center().observe(|me, app: &App| me.set_is_visible(app.settings.browsing.volume > 0.0)),
+            glyph(Shape::Mute, 18.0, TEXT).center().observe(|me, app: &App| me.set_is_visible(app.settings.browsing.volume <= 0.0)),
+        )),
+        Build::new(Track::new(Role::Volume)).width_request(84).height_request(20).vertical_options(LayoutOptions::Center).assign(&mut app.browser.level),
+        tool(Shape::Reveal, tr("Show in Explorer"), |_| true, |app, _| {
+            if let Some(f) = app.browser.chosen() {
+                platform::reveal(&f.found.path);
+            }
+        })
+        .margin((4, 0, 0, 0))
+        .observe(|me, app: &App| me.set_is_visible(app.browser.chosen().is_some())),
+        app::yellow_button(tr("Trim"), tr("Open the video in the trim window (Enter)"), |app, cx| {
+            if let Some(f) = app.browser.chosen() {
+                let path = f.found.path.clone();
+                trim(app, cx, &path);
+            }
+        })
+        .observe(|me, app: &App| me.set_is_visible(app.browser.chosen().is_some_and(|f| f.found.kind == Kind::Video))),
+    ))
+}
+
+// ---------------------------------------------------------------- the drawn parts
+
+/// The icons, as outlines in a box of 24.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Shape {
+    #[default]
+    Film,
+    Note,
+    Folder,
+    Drive,
+    Reveal,
+    Back,
+    Forward,
+    Up,
+    Record,
+    Sort,
+    Columns,
+    Rows,
+    Tiles,
+    Grid,
+    Less,
+    More,
+    Check,
+    Play,
+    Pause,
+    Loud,
+    Mute,
+}
+
+impl Shape {
+    /// The outline, and whether it is filled.
+    fn path(self) -> (&'static str, bool) {
+        match self {
+            Shape::Film => ("M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM10 9l5 3-5 3z", false),
+            Shape::Note => ("M9 18V6l10-2v12M9 18a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0zM19 16a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0z", false),
+            Shape::Folder => ("M3 7a2 2 0 0 1 2-2h4.2l2 2.4H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", false),
+            Shape::Drive => ("M5 6h14l2 7v4a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17v-4zM3 13h18M17 16h.5", false),
+            Shape::Reveal => ("M10 19H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4.2l2 2.4H19a2 2 0 0 1 2 2v1.6M13 20l7-7M15 13h5v5", false),
+            Shape::Back => ("M19 12H5M11 6l-6 6 6 6", false),
+            Shape::Forward => ("M5 12h14M13 6l6 6-6 6", false),
+            Shape::Up => ("M12 19V5M6 11l6-6 6 6", false),
+            Shape::Record => ("M21 12a9 9 0 1 1-18 0a9 9 0 0 1 18 0zM15 12a3 3 0 1 1-6 0a3 3 0 0 1 6 0z", false),
+            Shape::Sort => ("M7 5v14M3.5 15.5L7 19l3.5-3.5M13 6h8M13 12h6M13 18h4", false),
+            Shape::Columns => ("M4 5h16v14H4zM9.5 5v14M15 5v14", false),
+            Shape::Rows => ("M4 6h16M4 12h16M4 18h16", false),
+            Shape::Tiles => ("M4 5h6v6H4zM4 14h6v5H4zM14 7h6M14 10h4M14 15h6M14 18h4", false),
+            Shape::Grid => ("M4 4h7v7H4zM13.5 4h7v7h-7zM4 13.5h7v7H4zM13.5 13.5h7v7h-7z", false),
+            Shape::Less => ("M5 15l7-7 7 7", false),
+            Shape::More => ("M5 9l7 7 7-7", false),
+            Shape::Check => ("M5 12.5l4.5 4.5L19 7.5", false),
+            Shape::Play => ("M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z", true),
+            Shape::Pause => ("M6 5h4v14H6zM14 5h4v14h-4z", true),
+            Shape::Loud => ("M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11", false),
+            Shape::Mute => ("M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5", false),
+        }
+    }
+}
+
+thread_local! {
+    /// Each icon's outline, read once.
+    static PATHS: RefCell<Vec<(Shape, skia::Path)>> = const { RefCell::new(Vec::new()) };
+}
+
+#[derive(Default)]
+pub struct Glyph {
+    shape: Shape,
+    color: Color,
+}
+
+fn glyph(shape: Shape, size: f32, color: Color) -> Build<Glyph> {
+    Build::new(Glyph { shape, color }).width_request(size).height_request(size)
+}
+
+impl Control for Glyph {
+    fn measure(&mut self, _cx: &mut LayoutCx, width: f32, height: f32) -> Size {
+        Size::new(width, height)
+    }
+
+    fn paint(&self, cx: &mut PaintCx) {
+        let (text, filled) = self.shape.path();
+        let path = PATHS.with_borrow_mut(|paths| match paths.iter().find(|(s, _)| *s == self.shape) {
+            Some((_, path)) => path.clone(),
+            None => {
+                let path = skia::utils::parse_path::from_svg(text).unwrap_or_default();
+                paths.push((self.shape, path.clone()));
+                path
+            }
+        });
+        let r = cx.rect;
+        let k = r.width().min(r.height()) / 24.0;
+        let mut paint = skia::Paint::default();
+        paint.set_anti_alias(true);
+        paint.set_color(self.color);
+        if !filled {
+            paint.set_style(skia::PaintStyle::Stroke);
+            // The same weight at every size.
+            paint.set_stroke_width((1.6 * cx.scale / k).clamp(1.2, 3.2));
+            paint.set_stroke_cap(skia::PaintCap::Round);
+            paint.set_stroke_join(skia::PaintJoin::Round);
+        }
+        cx.canvas.save();
+        cx.canvas.translate((r.center_x() - 12.0 * k, r.center_y() - 12.0 * k));
+        cx.canvas.scale((k, k));
+        cx.canvas.draw_path(&path, &paint);
+        cx.canvas.restore();
+    }
+}
+
+/// A file's picture, whole, in a box of 16:9 unless its height is given.
+#[derive(Default)]
+pub struct Picture {
+    image: Option<skia::Image>,
+}
+
+impl Control for Picture {
+    fn measure(&mut self, _cx: &mut LayoutCx, width: f32, height: f32) -> Size {
+        let own = (width * 9.0 / 16.0).round();
+        Size::new(width, if height.is_finite() { height.min(own) } else { own })
+    }
+
+    fn paint(&self, cx: &mut PaintCx) {
+        let Some(image) = &self.image else { return };
+        let r = cx.rect;
+        let k = (r.width() / image.width() as f32).min(r.height() / image.height() as f32);
+        let (w, h) = (image.width() as f32 * k, image.height() as f32 * k);
+        let dst = skia::Rect::from_xywh(r.center_x() - w / 2.0, r.center_y() - h / 2.0, w, h);
+        let sampling = skia::SamplingOptions::new(skia::FilterMode::Linear, skia::MipmapMode::Linear);
+        cx.canvas.draw_image_rect_with_sampling_options(image, None, dst, sampling, &skia::Paint::default());
+    }
+}
+
+/// What an edge changes when it is dragged.
+#[derive(Clone, Copy, PartialEq)]
+enum Dragged {
+    Column(Column),
+    Preview,
+}
+
+/// An edge to drag: a column's right one, or the one between the files and the preview.
+pub struct Edge {
+    what: Dragged,
+    lit: bool,
+    down: bool,
+}
+
+impl Edge {
+    fn new(what: Dragged) -> Self {
+        Self { what, lit: false, down: false }
+    }
+}
+
+impl Control for Edge {
+    fn measure(&mut self, _cx: &mut LayoutCx, width: f32, height: f32) -> Size {
+        Size::new(width, height)
+    }
+
+    fn receives_hover(&self) -> bool {
+        true
+    }
+
+    fn cursor(&self, _local: skia::Point) -> Option<Cursor> {
+        Some(Cursor::ResizeLeftRight)
+    }
+
+    fn paint(&self, cx: &mut PaintCx) {
+        let (r, s) = (cx.rect, cx.scale);
+        let lit = self.lit || self.down;
+        let mut paint = skia::Paint::default();
+        paint.set_color(if lit { ACCENT } else { LINE });
+        let half = if lit { s } else { s / 2.0 };
+        let inset = match self.what {
+            Dragged::Column(_) => 7.0 * s,
+            Dragged::Preview if lit => 0.0,
+            // A short grip in the middle of the empty strip.
+            Dragged::Preview => (r.height() / 2.0 - 16.0 * s).max(0.0),
+        };
+        cx.canvas.draw_rect(skia::Rect::new(r.center_x() - half, r.top + inset, r.center_x() + half, r.bottom - inset), &paint);
+    }
+
+    fn on_gesture(&mut self, cx: &mut GestureCx, g: &Gesture) -> Handled {
+        let what = self.what;
+        let dx = g.total.x / cx.base().scale.max(0.1);
+        match g.kind {
+            GestureKind::PointerEnter | GestureKind::PointerExit => {
+                self.lit = g.kind == GestureKind::PointerEnter;
+                cx.invalidate(Dirty::DRAW);
+                return Handled::No;
+            }
+            GestureKind::Down if g.button == MouseButton::Left => {
+                self.down = true;
+                cx.cx().postpone_before_draw(move |app: &mut App, _cx| {
+                    app.browser.drag_from = match what {
+                        Dragged::Column(column) => place(app, column).1,
+                        Dragged::Preview => app.settings.browsing.preview,
+                    }
+                });
+            }
+            GestureKind::Panning if self.down => cx.cx().postpone_before_draw(move |app: &mut App, _cx| {
+                let from = app.browser.drag_from;
+                match what {
+                    Dragged::Column(column) => {
+                        if let Some(c) = app.settings.browsing.columns.iter_mut().find(|(c, ..)| *c == column) {
+                            c.1 = (from + dx).clamp(COLUMN_MIN, 2000.0);
+                        }
+                    }
+                    Dragged::Preview => {
+                        let width = (app.canvas.width - 2.0 * PADDING - SPLITTER).max(1.0);
+                        app.settings.browsing.preview = (from - dx / width).clamp(0.2, 0.8);
+                    }
+                }
+            }),
+            GestureKind::Up if self.down => {
+                self.down = false;
+                cx.cx().postpone_before_draw(|app: &mut App, _cx| app.settings.save());
+            }
+            // A press on the edge is never a click on what is under it.
+            GestureKind::Tapped => {}
+            _ => return Handled::No,
+        }
+        cx.invalidate(Dirty::DRAW);
+        Handled::Yes
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Role {
+    /// Where the preview is, under it.
+    Seek,
+    /// The same over the shape of a sound.
+    Wave,
+    Volume,
+}
+
+/// A line to press or drag along: the preview's position, or the volume.
+pub struct Track {
+    role: Role,
+    /// 0..1.
+    value: f32,
+    on: bool,
+    text: String,
+    peaks: Vec<f32>,
+    lit: bool,
+    down: bool,
+    /// The painted rect's left edge and width, pixels: gesture points come in its space.
+    span: Cell<(f32, f32)>,
+}
+
+impl Track {
+    fn new(role: Role) -> Self {
+        Self {
+            role,
+            value: 0.0,
+            on: false,
+            text: String::new(),
+            peaks: Vec::new(),
+            lit: false,
+            down: false,
+            span: Cell::default(),
+        }
+    }
+}
+
+impl Control for Track {
+    fn measure(&mut self, _cx: &mut LayoutCx, width: f32, height: f32) -> Size {
+        Size::new(width, height)
+    }
+
+    fn receives_hover(&self) -> bool {
+        true
+    }
+
+    fn cursor(&self, _local: skia::Point) -> Option<Cursor> {
+        self.on.then_some(Cursor::Pointer)
+    }
+
+    fn accessibility_role(&self) -> Option<&'static str> {
+        // The wave is the seek line once more: a reader needs one of them.
+        (self.role != Role::Wave).then_some(Aria::SLIDER)
+    }
+
+    fn accessibility_label(&self) -> Option<std::borrow::Cow<'_, str>> {
+        (self.role != Role::Wave).then(|| if self.role == Role::Volume { tr("Volume") } else { tr("Position") }.into())
+    }
+
+    fn accessibility_value(&self) -> Option<drawnui::AccessibilityValue> {
+        (self.role != Role::Wave).then(|| drawnui::AccessibilityValue {
+            now: self.value as f64,
+            min: 0.0,
+            max: 1.0,
+            step: 0.05,
+            text: self.text.clone(),
+        })
+    }
+
+    fn on_key(&mut self, cx: &mut GestureCx, e: &KeyEvent) -> bool {
+        if e.kind != KeyKind::Down || !self.on {
+            return false;
+        }
+        let by = match e.key {
+            "ArrowRight" | "ArrowUp" => 0.05,
+            "ArrowLeft" | "ArrowDown" => -0.05,
+            _ => return false,
+        };
+        let (role, value) = (self.role, (self.value + by).clamp(0.0, 1.0));
+        cx.cx().postpone_before_draw(move |app: &mut App, cx| {
+            tracked(app, cx, role, value, GestureKind::Down);
+            tracked(app, cx, role, value, GestureKind::Up);
+        });
+        true
+    }
+
+    fn paint(&self, cx: &mut PaintCx) {
+        let (r, s) = (cx.rect, cx.scale);
+        let mut paint = skia::Paint::default();
+        paint.set_anti_alias(true);
+        let lit = self.on && (self.lit || self.down);
+        let done = if self.role == Role::Volume { TEXT } else { ACCENT };
+        let rest = Color::from_rgb(66, 72, 86);
+        if self.role == Role::Wave {
+            self.span.set((r.left, r.width()));
+            let head = r.left + r.width() * self.value;
+            let step = 4.0 * s;
+            let bars = (r.width() / step).floor().max(1.0) as usize;
+            for i in 0..bars {
+                let x = r.left + i as f32 * step;
+                let range = i * self.peaks.len() / bars..((i + 1) * self.peaks.len()).div_ceil(bars);
+                let peak = self.peaks[range].iter().copied().fold(0.0, f32::max);
+                let half = (peak * r.height() / 2.0).max(1.2 * s);
+                paint.set_color(if x < head { SOUND } else { rest });
+                canvas_bar(cx, skia::Rect::new(x, r.center_y() - half, x + 2.6 * s, r.center_y() + half), &paint);
+            }
+            if self.on {
+                paint.set_color(Color::WHITE);
+                canvas_bar(cx, skia::Rect::new(head - s, r.top, head + s, r.bottom), &paint);
+            }
+            return;
+        }
+        // Room for the knob at both ends.
+        let knob = 6.0 * s;
+        let (left, width) = (r.left + knob, (r.width() - 2.0 * knob).max(1.0));
+        self.span.set((left, width));
+        let half = if lit { 2.5 * s } else { 2.0 * s };
+        let x = left + width * self.value;
+        paint.set_color(rest);
+        canvas_bar(cx, skia::Rect::new(left, r.center_y() - half, left + width, r.center_y() + half), &paint);
+        if self.on {
+            paint.set_color(done);
+            canvas_bar(cx, skia::Rect::new(left, r.center_y() - half, x, r.center_y() + half), &paint);
+            paint.set_color(if lit { Color::WHITE } else { done });
+            cx.canvas.draw_circle((x, r.center_y()), if lit { knob } else { 5.0 * s }, &paint);
+        }
+    }
+
+    fn on_gesture(&mut self, cx: &mut GestureCx, g: &Gesture) -> Handled {
+        match g.kind {
+            GestureKind::PointerEnter | GestureKind::PointerExit => {
+                self.lit = g.kind == GestureKind::PointerEnter;
+                cx.invalidate(Dirty::DRAW);
+                return Handled::No;
+            }
+            GestureKind::Down if self.on && g.button == MouseButton::Left => self.down = true,
+            GestureKind::Panning | GestureKind::Up if self.down => {}
+            GestureKind::Tapped => return Handled::Yes,
+            _ => return Handled::No,
+        }
+        let (left, width) = self.span.get();
+        let (role, kind, value) = (self.role, g.kind, ((cx.point.x - left) / width.max(1.0)).clamp(0.0, 1.0));
+        if kind == GestureKind::Up {
+            self.down = false;
+        }
+        cx.cx().postpone_before_draw(move |app: &mut App, cx| tracked(app, cx, role, value, kind));
+        cx.invalidate(Dirty::DRAW);
+        Handled::Yes
+    }
+}
+
+fn canvas_bar(cx: &mut PaintCx, r: skia::Rect, paint: &skia::Paint) {
+    let radius = r.width().min(r.height()) / 2.0;
+    cx.canvas.draw_round_rect(r, radius, radius, paint);
+}
