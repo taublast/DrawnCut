@@ -9,8 +9,9 @@ use crate::app::{self, App, Event, MUTED, Mode, TEXT, post};
 use crate::cutter::{self, VideoView, time_text};
 use crate::i18n::{tr, trf};
 use crate::platform::{self, Frame, Meta, Player, VideoInfo};
-use crate::settings::{COLUMN_MIN, COLUMNS, Column, View};
-use drawnui::Detached;
+use crate::settings::{COLUMN_MIN, COLUMNS, Column, SoundLook, View};
+use crate::spectrum;
+use drawnui::{Detached, FrameTick};
 use drawnui::prelude::*;
 use drawnui::skia;
 use std::cell::{Cell, RefCell};
@@ -41,6 +42,9 @@ const SECOND: i64 = 10_000_000;
 const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 /// Parts of a sound's drawn shape.
 const PEAKS: usize = 480;
+/// The album cover's longest side, pixels; the visualizer's bars.
+const COVER: i32 = 1024;
+const BARS: usize = 40;
 
 const PANE: Color = Color::from_rgb(22, 24, 30);
 const FIELD: Color = Color::from_rgb(18, 20, 25);
@@ -144,6 +148,8 @@ pub enum Msg {
     Frame,
     /// The shape of this file's sound.
     Wave(PathBuf, Vec<f32>),
+    /// This sound's album cover, None = it has none.
+    Cover(PathBuf, Option<Frame>),
 }
 
 #[derive(Default)]
@@ -158,6 +164,28 @@ struct Preview {
     opening: bool,
     /// It played when a drag along it began.
     resume: bool,
+    /// Playing, until paused: when the player stops by itself, the file is over.
+    running: bool,
+    /// Chosen by the preview going on by itself: one that cannot play is passed over.
+    advancing: bool,
+    /// The sound has no album cover, said once it was looked for.
+    bare: bool,
+}
+
+impl Preview {
+    fn play(&mut self) {
+        if let (Some(player), Some(info)) = (&self.player, self.info) {
+            player.play_once(info.duration);
+            self.running = true;
+        }
+    }
+
+    fn pause(&mut self) {
+        self.running = false;
+        if let Some(player) = &self.player {
+            player.pause();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -199,6 +227,8 @@ pub struct Browser {
     view: Handle<VideoView>,
     seek: Handle<Track>,
     wave: Handle<Track>,
+    cover: Handle<Picture>,
+    bars: Handle<Bars>,
     level: Handle<Track>,
     sort_button: Handle<SkiaShape>,
     columns_button: Handle<SkiaShape>,
@@ -234,11 +264,16 @@ impl Browser {
     }
 
     #[cfg(test)]
+    pub fn address(&self) -> Handle<SkiaEditor> {
+        self.address
+    }
+
+    #[cfg(test)]
     pub fn position(&self) -> i64 {
         self.preview.position
     }
 
-    fn playing(&self) -> bool {
+    pub(crate) fn playing(&self) -> bool {
         self.preview.player.as_ref().is_some_and(Player::playing)
     }
 }
@@ -393,6 +428,16 @@ pub fn handle(app: &mut App, cx: &mut Cx, msg: Msg) {
         Msg::Read(..) | Msg::Learned(..) => {}
         Msg::Opened(path, result) => opened(app, cx, path, result),
         Msg::Frame => frame(app, cx),
+        Msg::Cover(path, picture) => {
+            if app.browser.preview.path.as_ref() == Some(&path) {
+                let image = picture.as_ref().and_then(cutter::image);
+                app.browser.preview.bare = image.is_none();
+                if let Some(mut cover) = cx.get_mut(app.browser.cover) {
+                    cover.control_mut().image = image;
+                    cover.mark(Dirty::DRAW);
+                }
+            }
+        }
         Msg::Wave(path, peaks) => {
             if app.browser.preview.path.as_ref() == Some(&path)
                 && let Some(mut wave) = cx.get_mut(app.browser.wave)
@@ -419,7 +464,7 @@ fn open(app: &mut App, cx: &mut Cx, target: Option<PathBuf>) {
     let (target, step) = match target {
         Some(target) => (target, Step::New),
         None => match app.browser.folder.clone().or(app.settings.browsing.folder.clone()) {
-            Some(last) if last.is_dir() => (last, Step::New),
+            Some(last) if last.as_os_str().is_empty() || last.is_dir() => (last, Step::New),
             _ => (recordings, Step::New),
         },
     };
@@ -706,10 +751,8 @@ fn tapped(app: &mut App, cx: &mut Cx, row: usize) {
         return;
     }
     // Tab brought the keyboard to the files: it goes on from the one clicked.
-    if cx.accessibility_focused().is_some()
-        && let Some(cell) = cx.find::<SkiaLayout>(app.browser.list).and_then(|l| l.cell_in_use(row))
-    {
-        cx.set_accessibility_focus(cell);
+    if cx.accessibility_focused().is_some() {
+        focus_row(app, cx, row);
     }
     cx.focus(None::<ControlId>);
     let now = Instant::now();
@@ -788,21 +831,69 @@ fn opened(app: &mut App, cx: &mut Cx, path: PathBuf, result: Result<(Player, Vid
                 }
             } else {
                 let _ = std::thread::Builder::new().name("waveform".into()).spawn(move || {
+                    let picture = platform::with_shell(|| platform::thumbnail(&path, COVER));
+                    post(Event::Browse(Msg::Cover(path.clone(), picture)));
                     if let Some(peaks) = platform::waveform(&path, PEAKS, || true) {
                         post(Event::Browse(Msg::Wave(path, peaks)));
                     }
                 });
             }
             player.seek(0);
-            if play {
-                player.play_once(info.duration);
-            }
             p.info = Some(info);
             p.player = Some(player);
+            if play {
+                p.play();
+            }
         }
-        Err(e) => p.error = trf("Could not play it: {error}", &[("error", &e)]),
+        Err(e) => {
+            p.error = trf("Could not play it: {error}", &[("error", &e)]);
+            if p.advancing && app.settings.browsing.auto_next {
+                return play_next(app, cx);
+            }
+        }
     }
     sync(app, cx);
+}
+
+/// The file is over: the next one with "play next" on, else the same one again.
+fn over(app: &mut App, cx: &mut Cx) {
+    let p = &mut app.browser.preview;
+    p.running = false;
+    if app.settings.browsing.auto_next {
+        return play_next(app, cx);
+    }
+    // Nothing of it played (a single picture, a broken file): again would only spin.
+    if p.position > 0
+        && let Some(player) = &p.player
+    {
+        player.seek(0);
+        p.position = 0;
+        p.play();
+    }
+}
+
+/// The next video or sound below plays; after the last one it stays there.
+fn play_next(app: &mut App, cx: &mut Cx) {
+    let b = &app.browser;
+    let from = b.selected_row().map_or(0, |row| row + 1);
+    let Some(row) = (from..b.order.len()).find(|row| b.at(*row).is_some_and(|f| f.found.kind.plays())) else { return sync(app, cx) };
+    let on_files = b.selected_row().is_some_and(|row| on_row(app, cx, row));
+    choose(app, cx, row, true);
+    app.browser.preview.advancing = true;
+    if on_files {
+        focus_row(app, cx, row);
+    }
+}
+
+/// The keyboard is on the file in `row`.
+fn on_row(app: &App, cx: &Cx, row: usize) -> bool {
+    cx.accessibility_focused().is_some_and(|at| cx.find::<SkiaLayout>(app.browser.list).and_then(|l| l.cell_in_use(row)) == Some(at))
+}
+
+fn focus_row(app: &App, cx: &mut Cx, row: usize) {
+    if let Some(cell) = cx.find::<SkiaLayout>(app.browser.list).and_then(|l| l.cell_in_use(row)) {
+        cx.set_accessibility_focus(cell);
+    }
 }
 
 /// The preview lets go of its file. The last picture stays until the next one comes, so going
@@ -812,6 +903,10 @@ fn stop(app: &mut App, cx: &mut Cx) {
     app.browser.preview = Preview { opening, ..Default::default() };
     if let Some(mut wave) = cx.get_mut(app.browser.wave) {
         wave.control_mut().peaks.clear();
+    }
+    if let Some(mut cover) = cx.get_mut(app.browser.cover) {
+        cover.control_mut().image = None;
+        cover.mark(Dirty::DRAW);
     }
     sync(app, cx);
 }
@@ -829,11 +924,7 @@ pub fn close(app: &mut App, cx: &mut Cx) {
 }
 
 pub fn pause(app: &mut App, cx: &mut Cx) {
-    if let Some(player) = &app.browser.preview.player
-        && player.playing()
-    {
-        player.pause();
-    }
+    app.browser.preview.pause();
     sync(app, cx);
 }
 
@@ -841,14 +932,14 @@ fn toggle_play(app: &mut App, cx: &mut Cx) {
     let p = &mut app.browser.preview;
     if let (Some(player), Some(info)) = (&p.player, p.info) {
         if player.playing() {
-            player.pause();
+            p.pause();
         } else {
             // At the end: from the start again.
             if p.position + 2 * info.frame >= info.duration {
                 player.seek(0);
                 p.position = 0;
             }
-            player.play_once(info.duration);
+            p.play();
         }
     }
     sync(app, cx);
@@ -862,7 +953,7 @@ fn seek_to(app: &mut App, cx: &mut Cx, time: i64) {
     p.position = t;
     player.seek(t);
     if playing {
-        player.play_once(info.duration);
+        p.play();
     }
     sync(app, cx);
 }
@@ -874,8 +965,12 @@ fn frame(app: &mut App, cx: &mut Cx) {
     {
         p.position = player.shown();
     }
+    let ended = p.running && p.player.as_ref().is_some_and(|player| !player.playing());
     if let Some(mut view) = cx.get_mut(app.browser.view) {
         view.mark(Dirty::DRAW);
+    }
+    if ended {
+        over(app, cx);
     }
     sync(app, cx);
 }
@@ -899,6 +994,44 @@ fn sync(app: &mut App, cx: &mut Cx) {
             }
         }
     }
+    // The bars move by themselves while a sound plays, and until they have come to rest.
+    let shown = app.settings.browsing.sound == SoundLook::Bars && app.browser.chosen().is_some_and(|f| f.found.kind == Kind::Sound);
+    let Some(mut bars) = cx.get_mut(app.browser.bars) else { return };
+    let b = bars.control_mut();
+    if shown && app.browser.playing() && !b.moving {
+        b.moving = true;
+        drop(bars);
+        cx.start_frame_loop(app.browser.bars, move_bars);
+    } else if !shown && b.moving {
+        *b = Bars::default();
+        drop(bars);
+        cx.stop_frame_loop(app.browser.bars);
+    }
+}
+
+fn move_bars(_id: ControlId, now: f64, app: &mut dyn std::any::Any, cx: &mut Cx<'_>) -> FrameTick {
+    let mut heard = [0f32; spectrum::WINDOW];
+    let mut now_loud = [0f32; BARS];
+    let app = app.downcast_ref::<App>().expect("the app's state");
+    let rate = app.browser.preview.player.as_ref().map_or(0, |p| p.heard(&mut heard));
+    if rate > 0 {
+        spectrum::bands(&heard, rate, &mut now_loud);
+    }
+    let keep = cx.get_mut(app.browser.bars).is_some_and(|mut bars| {
+        let b = bars.control_mut();
+        b.step(&now_loud, now);
+        b.moving = app.browser.playing() || b.caps.iter().any(|c| c.0 > 0.0);
+        let moving = b.moving;
+        bars.mark(Dirty::DRAW);
+        moving
+    });
+    FrameTick { keep, state_touched: false }
+}
+
+fn set_look(app: &mut App, cx: &mut Cx, look: SoundLook) {
+    app.settings.browsing.sound = look;
+    app.settings.save();
+    sync(app, cx);
 }
 
 /// A track was pressed, dragged or let go at `value`.
@@ -915,16 +1048,19 @@ fn tracked(app: &mut App, cx: &mut Cx, role: Role, value: f32, phase: GestureKin
     match phase {
         GestureKind::Up => {
             if std::mem::take(&mut p.resume) {
-                player.play_once(info.duration);
+                p.play();
             }
         }
         _ => {
-            if player.playing() {
-                player.pause();
+            p.position = ((value as f64 * info.duration as f64) as i64).min((info.duration - info.frame).max(0));
+            let playing = player.playing();
+            if playing {
+                p.pause();
                 p.resume = true;
             }
-            p.position = ((value as f64 * info.duration as f64) as i64).min((info.duration - info.frame).max(0));
-            player.seek(p.position);
+            if let Some(player) = &p.player {
+                player.seek(p.position);
+            }
         }
     }
     sync(app, cx);
@@ -938,6 +1074,11 @@ fn set_volume(app: &mut App, cx: &mut Cx, value: f32) {
         app.browser.loud = value;
     }
     sync(app, cx);
+}
+
+fn toggle_next(app: &mut App) {
+    app.settings.browsing.auto_next = !app.settings.browsing.auto_next;
+    app.settings.save();
 }
 
 fn mute(app: &mut App, cx: &mut Cx) {
@@ -1032,7 +1173,16 @@ pub fn key(app: &mut App, cx: &mut Cx, e: &KeyEvent) -> bool {
             }
         }
         "Backspace" => go_up(app),
+        "KeyN" => toggle_next(app),
         "KeyM" => mute(app, cx),
+        "KeyV" => {
+            let next = match app.settings.browsing.sound {
+                SoundLook::Cover => SoundLook::Wave,
+                SoundLook::Wave => SoundLook::Bars,
+                SoundLook::Bars => SoundLook::Cover,
+            };
+            set_look(app, cx, next);
+        }
         "F5" => refresh(app),
         "Escape" => app::close_browser(app, cx),
         _ => return false,
@@ -1248,8 +1398,14 @@ fn toolbar(app: &mut App) -> Build<SkiaLayout> {
             .cursor_color(ACCENT)
             .accessibility_label(tr("Folder address"))
             .assign(&mut app.browser.address)
-            .on_focus_changed(|_me, app: &mut App, cx, on| {
-                if !on {
+            .on_focus_changed(|me, app: &mut App, cx, on| {
+                // A click after the text, or Tab: all of it, ready to type over or copy. A click
+                // inside it keeps its place.
+                if on {
+                    if me.cursor_position() >= me.p.text.chars().count() {
+                        me.select_all();
+                    }
+                } else {
                     address_text(app, cx);
                     app.browser.address_left = true;
                     cx.postpone_before_draw(|app: &mut App, _cx| app.browser.address_left = false);
@@ -1284,8 +1440,22 @@ fn toolbar(app: &mut App) -> Build<SkiaLayout> {
 }
 
 fn view_button(shape: Shape, label: &'static str, view: View) -> Build<SkiaShape> {
+    radio_button(
+        shape,
+        label,
+        move |app| app.settings.browsing.view == view,
+        move |app, cx| {
+            app.settings.browsing.view = view;
+            app.settings.save();
+            show_files(app, cx);
+        },
+    )
+}
+
+/// One of a few icons side by side, blue while it is the one in use.
+fn radio_button(shape: Shape, label: &'static str, chosen: impl Fn(&App) -> bool + Copy + 'static, choose: impl Fn(&mut App, &mut Cx) + 'static) -> Build<SkiaShape> {
     let look = move |me: &mut Mut<'_, SkiaShape>, app: &App, hover: bool| {
-        let on = app.settings.browsing.view == view;
+        let on = chosen(app);
         me.set_background_color(match (on, hover) {
             (true, false) => app::CHOSEN,
             (true, true) => app::CHOSEN_HOVER,
@@ -1309,10 +1479,8 @@ fn view_button(shape: Shape, label: &'static str, view: View) -> Build<SkiaShape
             look(me, app, on)
         })
         .on_tapped(move |_me, app: &mut App, cx| {
-            if app.settings.browsing.view != view {
-                app.settings.browsing.view = view;
-                app.settings.save();
-                show_files(app, cx);
+            if !chosen(app) {
+                choose(app, cx);
             }
         })
         .children(glyph(shape, 18.0, TEXT).center())
@@ -1399,7 +1567,6 @@ fn files_view(app: &mut App) -> Detached {
         SkiaScrollBar::new()
             .thickness(8)
             .is_draggable(true)
-            .auto_hide(false)
             .thumb_color(Color::from_argb(90, 200, 206, 220))
     };
     let view = app.settings.browsing.view;
@@ -1495,6 +1662,17 @@ fn bind(cell: &FileCell, app: &App, row: usize, cx: &mut Cx) {
     if let Some(mut glyph) = cx.get_mut(cell.glyph) {
         let g = glyph.control_mut();
         (g.shape, g.color) = (file.found.kind.glyph(), file.found.kind.color());
+        // A folder's or drive's icon is all it has to show: it fills the picture's place.
+        let whole = !file.found.kind.plays();
+        let size = match app.settings.browsing.view {
+            View::Details => None,
+            View::Tiles => Some(if whole { 60.0 } else { 26.0 }),
+            View::Big => Some(if whole { 92.0 } else { 40.0 }),
+        };
+        if let Some(size) = size {
+            glyph.set_width_request(size);
+            glyph.set_height_request(size);
+        }
         glyph.set_is_visible(file.picture.is_none() || app.settings.browsing.view == View::Details);
         glyph.mark(Dirty::DRAW);
     }
@@ -1898,8 +2076,11 @@ fn file_menu(app: &App) -> Vec<Detached> {
         Kind::Sound => None,
     };
     if let Some(title) = opens {
-        lines.push(menu_line(title, Aria::MENU_ITEM, None, |app, cx| {
-            if let Some(row) = app.browser.selected_row() {
+        // The preview may have gone on to another file since the menu opened.
+        let this = path.clone();
+        lines.push(menu_line(title, Aria::MENU_ITEM, None, move |app, cx| {
+            let row = app.browser.order.iter().position(|i| app.browser.files[*i].found.path == this);
+            if let Some(row) = row {
                 activate(app, cx, row);
             }
         }));
@@ -1936,6 +2117,7 @@ pub fn rebuilt(app: &mut App, cx: &mut Cx) {
 
 fn preview(app: &mut App) -> Build<SkiaLayout> {
     let is = |app: &App, kind: Kind| app.browser.chosen().is_some_and(|f| f.found.kind == kind);
+    let sounds = move |app: &App, look: SoundLook| is(app, Kind::Sound) && app.browser.preview.error.is_empty() && app.settings.browsing.sound == look;
     let plays = |app: &App| app.browser.chosen().is_some_and(|f| f.found.kind.plays());
     SkiaGrid::new()
         .fill()
@@ -1962,7 +2144,42 @@ fn preview(app: &mut App) -> Build<SkiaLayout> {
                         .margin((20, 0))
                         .vertical_options(LayoutOptions::Center)
                         .assign(&mut app.browser.wave)
-                        .observe(move |me, app: &App| me.set_is_visible(is(app, Kind::Sound) && app.browser.preview.error.is_empty())),
+                        .observe(move |me, app: &App| me.set_is_visible(sounds(app, SoundLook::Wave))),
+                    SkiaLayer::new()
+                        .fill()
+                        .on_tapped(|_me, app: &mut App, cx| toggle_play(app, cx))
+                        .observe(move |me, app: &App| me.set_is_visible(sounds(app, SoundLook::Cover)))
+                        .children((
+                            Build::new(Picture { whole: true, ..Default::default() }).fill().margin((24, 48, 24, 24)).assign(&mut app.browser.cover),
+                            // No album cover.
+                            SkiaShape::new()
+                                .width_request(200)
+                                .height_request(200)
+                                .corner_radius(14)
+                                .center()
+                                .background_color(Color::from_rgb(38, 33, 54))
+                                .observe(|me, app: &App| me.set_is_visible(app.browser.preview.bare))
+                                .children(glyph(Shape::Note, 104.0, SOUND).center()),
+                        )),
+                    Build::new(Bars::default())
+                        .fill()
+                        .margin((24, 48, 24, 24))
+                        .assign(&mut app.browser.bars)
+                        .on_tapped(|_me, app: &mut App, cx| toggle_play(app, cx))
+                        .observe(move |me, app: &App| me.set_is_visible(sounds(app, SoundLook::Bars))),
+                    SkiaShape::new()
+                        .corner_radius(6)
+                        .background_color(CHIP)
+                        .padding(2)
+                        .margin(8)
+                        .horizontal_options(LayoutOptions::End)
+                        .vertical_options(LayoutOptions::Start)
+                        .observe(move |me, app: &App| me.set_is_visible(is(app, Kind::Sound) && app.browser.preview.error.is_empty()))
+                        .children(SkiaRow::new().spacing(2).accessibility_role(Aria::RADIO_GROUP).accessibility_label(tr("Sound preview")).children((
+                            look_button(Shape::Cover, tr("Album cover"), SoundLook::Cover),
+                            look_button(Shape::Wave, tr("Waveform"), SoundLook::Wave),
+                            look_button(Shape::Bars, tr("Visualizer"), SoundLook::Bars),
+                        ))),
                     // Nothing chosen, a folder, or why it does not play.
                     SkiaStack::new()
                         .center()
@@ -2010,7 +2227,44 @@ fn preview(app: &mut App) -> Build<SkiaLayout> {
         ))
 }
 
-/// Play and the time, the volume; then what to do with the file, the main thing last.
+/// What the preview shows of a sound (V goes through them).
+fn look_button(shape: Shape, label: &'static str, look: SoundLook) -> Build<SkiaShape> {
+    radio_button(shape, label, move |app| app.settings.browsing.sound == look, move |app, cx| set_look(app, cx, look))
+}
+
+/// The switch for going on with the next file by itself, blue while on.
+fn next_button() -> Build<SkiaShape> {
+    let look = |me: &mut Mut<'_, SkiaShape>, app: &App, hover: bool| {
+        let on = app.settings.browsing.auto_next;
+        me.set_background_color(match (on, hover) {
+            (true, false) => app::CHOSEN,
+            (true, true) => app::CHOSEN_HOVER,
+            (false, true) => CHIP_HOVER,
+            (false, false) => CHIP,
+        });
+        me.set_accessibility_is_pressed(Some(on));
+    };
+    let hovered = Rc::new(Cell::new(false));
+    let over = hovered.clone();
+    let label = tr("Play next file automatically (N)");
+    SkiaShape::new()
+        .width_request(32)
+        .height_request(32)
+        .corner_radius(6)
+        .vertical_options(LayoutOptions::Center)
+        .accessibility_role(Aria::CHECKBOX)
+        .accessibility_label(label)
+        .tooltip(label)
+        .observe(move |me, app: &App| look(me, app, hovered.get()))
+        .on_hovered(move |me, app: &mut App, _cx, on| {
+            over.set(on);
+            look(me, app, on)
+        })
+        .on_tapped(|_me, app: &mut App, _cx| toggle_next(app))
+        .children(glyph(Shape::Next, 18.0, TEXT).center())
+}
+
+/// Play, going on, and the time, the volume; then what to do with the file, the main thing last.
 fn controls(app: &mut App) -> Build<SkiaLayout> {
     let ready = |app: &App| app.browser.preview.player.is_some();
     SkiaRow::new().fill().spacing(8).children((
@@ -2020,6 +2274,7 @@ fn controls(app: &mut App) -> Build<SkiaLayout> {
                 glyph(Shape::Play, 18.0, TEXT).center().observe(|me, app: &App| me.set_is_visible(!app.browser.playing())),
                 glyph(Shape::Pause, 18.0, TEXT).center().observe(|me, app: &App| me.set_is_visible(app.browser.playing())),
             )),
+        next_button(),
         text(13.0, TEXT).vertical_options(LayoutOptions::Center).fill_x().observe(|me, app: &App| {
             let p = &app.browser.preview;
             me.set_text(p.info.map_or(String::new(), |i| format!("{} / {}", length_text(p.position), length_text(i.duration))));
@@ -2071,8 +2326,12 @@ pub enum Shape {
     Check,
     Play,
     Pause,
+    Next,
     Loud,
     Mute,
+    Cover,
+    Wave,
+    Bars,
 }
 
 impl Shape {
@@ -2098,7 +2357,11 @@ impl Shape {
             Shape::Check => ("M5 12.5l4.5 4.5L19 7.5", false),
             Shape::Play => ("M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z", true),
             Shape::Pause => ("M6 5h4v14H6zM14 5h4v14h-4z", true),
+            Shape::Next => ("M4 6h15M4 12h7M4 18h7M15 11.5l5.5 3.5-5.5 3.5z", false),
             Shape::Loud => ("M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11", false),
+            Shape::Cover => ("M5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13A1.5 1.5 0 0 1 5.5 4zM16.5 12a4.5 4.5 0 1 1-9 0a4.5 4.5 0 0 1 9 0zM12.4 12a.4.4 0 1 1-.8 0a.4.4 0 0 1 .8 0z", false),
+            Shape::Wave => ("M4 10.5v3M8 7v10M12 4v16M16 8.5v7M20 10.5v3", false),
+            Shape::Bars => ("M4 20v-6M8 20V8M12 20v-9M16 20V4M20 20v-8", false),
             Shape::Mute => ("M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5", false),
         }
     }
@@ -2158,10 +2421,15 @@ impl Control for Glyph {
 #[derive(Default)]
 pub struct Picture {
     image: Option<skia::Image>,
+    /// Takes all the room it gets instead.
+    whole: bool,
 }
 
 impl Control for Picture {
     fn measure(&mut self, _cx: &mut LayoutCx, width: f32, height: f32) -> Size {
+        if self.whole {
+            return Size::new(width, height);
+        }
         let own = (width * 9.0 / 16.0).round();
         Size::new(width, if height.is_finite() { height.min(own) } else { own })
     }
@@ -2174,6 +2442,101 @@ impl Control for Picture {
         let dst = skia::Rect::from_xywh(r.center_x() - w / 2.0, r.center_y() - h / 2.0, w, h);
         let sampling = skia::SamplingOptions::new(skia::FilterMode::Linear, skia::MipmapMode::Linear);
         cx.canvas.draw_image_rect_with_sampling_options(image, None, dst, sampling, &skia::Paint::default());
+    }
+}
+
+/// The visualizer: a bar per band of the sound with a cap that lingers at its top, over their own
+/// reflection.
+pub struct Bars {
+    levels: [f32; BARS],
+    /// Where each cap is, and how fast it falls.
+    caps: [(f32, f32); BARS],
+    at: f64,
+    /// Its frame loop runs.
+    moving: bool,
+}
+
+impl Default for Bars {
+    fn default() -> Self {
+        Self {
+            levels: [0.0; BARS],
+            caps: [(0.0, 0.0); BARS],
+            at: 0.0,
+            moving: false,
+        }
+    }
+}
+
+impl Bars {
+    /// Up at once, down slowly, by the time since the last frame.
+    fn step(&mut self, loud: &[f32; BARS], now: f64) {
+        let dt = ((now - self.at) / 1000.0).clamp(0.0, 0.05) as f32;
+        self.at = now;
+        for ((level, (cap, speed)), loud) in self.levels.iter_mut().zip(&mut self.caps).zip(loud) {
+            *level = if loud > level { *level + (loud - *level) * (1.0 - (-dt * 45.0).exp()) } else { (*level - 1.5 * dt).max(*loud) };
+            // Below zero: it waits before it falls.
+            *speed += 2.4 * dt;
+            *cap = (*cap - speed.max(0.0) * dt).max(0.0);
+            if *level >= *cap {
+                (*cap, *speed) = (*level, -0.6);
+            }
+        }
+    }
+}
+
+impl Control for Bars {
+    fn measure(&mut self, _cx: &mut LayoutCx, width: f32, height: f32) -> Size {
+        Size::new(width, height)
+    }
+
+    fn paint(&self, cx: &mut PaintCx) {
+        let (r, s) = (cx.rect, cx.scale);
+        // Never taller than looks like a row of bars in a tall preview.
+        let height = r.height().min(r.width() * 0.8);
+        let top = r.center_y() - height / 2.0;
+        let floor = top + height * 0.76;
+        let full = floor - top;
+        let step = r.width() / BARS as f32;
+        let wide = (step * 0.68).max(s);
+        let colors = |alpha: f32| {
+            [SOUND, Color::from_rgb(240, 132, 190), ACCENT].map(|c| {
+                let mut c = skia::Color4f::from(c);
+                c.a = alpha;
+                c
+            })
+        };
+        let shade = |from: f32, to: f32, colors: &[skia::Color4f]| {
+            use skia::gradient::{Colors, Gradient, Interpolation, shaders};
+            shaders::linear_gradient(
+                ((r.left, from), (r.left, to)),
+                &Gradient::new(Colors::new_evenly_spaced(colors, skia::TileMode::Clamp, None), Interpolation::default()),
+                None,
+            )
+        };
+        let mut bar = skia::Paint::default();
+        bar.set_anti_alias(true);
+        let mut mirror = bar.clone();
+        let mut cap = bar.clone();
+        bar.set_shader(shade(floor, top, &colors(1.0)));
+        let faded = {
+            let mut c = colors(0.28);
+            c[1].a = 0.06;
+            c[2].a = 0.0;
+            c
+        };
+        mirror.set_shader(shade(floor, floor + height * 0.24, &faded));
+        cap.set_color(Color::from_argb(220, 255, 255, 255));
+        for (i, (level, (at, _))) in self.levels.iter().zip(&self.caps).enumerate() {
+            let x = r.left + i as f32 * step + (step - wide) / 2.0;
+            let tall = (level * full).max(2.0 * s);
+            let radius = (wide / 2.0).min(3.0 * s);
+            cx.canvas.draw_round_rect(skia::Rect::new(x, floor - tall, x + wide, floor), radius, radius, &bar);
+            cx.canvas.draw_rect(skia::Rect::new(x, floor + 2.0 * s, x + wide, floor + 2.0 * s + tall * 0.3), &mirror);
+            if *at > 0.01 {
+                let y = floor - at * full - 4.0 * s;
+                cx.canvas.draw_rect(skia::Rect::new(x, y, x + wide, y + 2.0 * s), &cap);
+            }
+        }
     }
 }
 

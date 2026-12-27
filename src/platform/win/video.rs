@@ -223,6 +223,18 @@ struct Sound {
     pushed: i64,
     /// 0..1 as f32 bits, changed while it plays; None = as it is in the file.
     volume: Option<Arc<AtomicU32>>,
+    /// Keeps what plays, for the visualizer.
+    heard: Option<Arc<Mutex<Heard>>>,
+}
+
+/// The sound pushed last, both sides as one, and the clock that says which of it is heard now.
+#[derive(Default)]
+struct Heard {
+    rate: u32,
+    samples: std::collections::VecDeque<f32>,
+    /// The time the samples end at.
+    end: i64,
+    clock: Option<(Instant, i64)>,
 }
 
 impl Sound {
@@ -233,7 +245,7 @@ impl Sound {
         unsafe {
             let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path), None).ok()?;
             read_floats(&reader, rate, 2).ok()?;
-            Some(Sound { audio, stream: None, reader, rate, from: 0, pushed: 0, volume: None })
+            Some(Sound { audio, stream: None, reader, rate, from: 0, pushed: 0, volume: None, heard: None })
         }
     }
 
@@ -250,6 +262,11 @@ impl Sound {
         let _ = seek_to(&self.reader, time);
         self.from = time;
         self.pushed = time;
+        if let Some(heard) = &self.heard {
+            let mut h = heard.lock().unwrap();
+            h.samples.clear();
+            (h.rate, h.end, h.clock) = (self.rate, time, None);
+        }
     }
 
     fn stop(&mut self) {
@@ -279,9 +296,18 @@ impl Sound {
                 let floats = std::slice::from_raw_parts(data as *const f32, len as usize / 4);
                 let frames = floats.len() as i64 / 2;
                 let skip = ((self.from - t) * self.rate as i64 / SECOND).clamp(0, frames);
-                stream.push_slice(&floats[(skip * 2) as usize..]);
-                let _ = buffer.Unlock();
+                let new = &floats[(skip * 2) as usize..];
+                stream.push_slice(new);
                 self.pushed = t + frames * SECOND / self.rate as i64;
+                if let Some(heard) = &self.heard {
+                    let mut h = heard.lock().unwrap();
+                    h.samples.extend(new.chunks_exact(2).map(|s| (s[0] + s[1]) / 2.0));
+                    // Two seconds hold any packet and the part of it still to be heard.
+                    let extra = h.samples.len().saturating_sub(2 * self.rate as usize);
+                    h.samples.drain(..extra);
+                    h.end = self.pushed;
+                }
+                let _ = buffer.Unlock();
             }
         }
     }
@@ -318,6 +344,7 @@ pub struct Player {
     frame: Arc<Mutex<Option<Frame>>>,
     shown: Arc<AtomicI64>,
     playing: Arc<AtomicBool>,
+    heard: Arc<Mutex<Heard>>,
 }
 
 impl Player {
@@ -340,6 +367,8 @@ impl Player {
         let frame = Arc::new(Mutex::new(None));
         let shown = Arc::new(AtomicI64::new(0));
         let playing = Arc::new(AtomicBool::new(false));
+        let heard = Arc::new(Mutex::new(Heard::default()));
+        let keep = heard.clone();
         let (f, s, p, path) = (frame.clone(), shown.clone(), playing.clone(), path.to_path_buf());
         std::thread::Builder::new()
             .name("player".into())
@@ -352,7 +381,7 @@ impl Player {
                     Err(e) if volume.is_some() => match sound_alone(&path) {
                         Some(info) => {
                             let _ = ready_tx.send(Ok(info));
-                            sound_loop(&path, info, volume, rx, s, p, on_frame);
+                            sound_loop(&path, info, volume, keep, rx, s, p, on_frame);
                         }
                         None => {
                             let _ = ready_tx.send(Err(text(e)));
@@ -365,7 +394,7 @@ impl Player {
             })
             .map_err(|e| e.to_string())?;
         let info = ready_rx.recv().map_err(|e| e.to_string())??;
-        Ok((Player { tx, frame, shown, playing }, info))
+        Ok((Player { tx, frame, shown, playing, heard }, info))
     }
 
     pub fn seek(&self, time: i64) {
@@ -399,6 +428,21 @@ impl Player {
         self.shown.load(Relaxed)
     }
 
+    /// The samples heard up to now into `out`, silence where there are none; their rate, 0 while
+    /// nothing plays or for a video.
+    pub fn heard(&self, out: &mut [f32]) -> u32 {
+        out.fill(0.0);
+        let h = self.heard.lock().unwrap();
+        let Some((start, from)) = h.clock.filter(|_| self.playing()) else { return 0 };
+        let now = from + start.elapsed().as_nanos() as i64 / 100;
+        let end = h.samples.len() as i64 - (h.end - now) * h.rate as i64 / SECOND;
+        let first = end - out.len() as i64;
+        for (i, v) in out.iter_mut().enumerate() {
+            *v = usize::try_from(first + i as i64).ok().and_then(|i| h.samples.get(i)).copied().unwrap_or(0.0);
+        }
+        h.rate
+    }
+
     /// Where the preview takes the newest picture from.
     pub fn slot(&self) -> Arc<Mutex<Option<Frame>>> {
         self.frame.clone()
@@ -423,11 +467,12 @@ fn sound_alone(path: &Path) -> Option<VideoInfo> {
 const SOUND_TICK: i64 = SECOND / 30;
 
 /// `play_loop` for a file with sound alone: the clock says where it is.
-fn sound_loop(path: &Path, info: VideoInfo, volume: Option<Arc<AtomicU32>>, rx: Receiver<Cmd>, shown: Arc<AtomicI64>, playing: Arc<AtomicBool>, on_frame: impl Fn()) {
+fn sound_loop(path: &Path, info: VideoInfo, volume: Option<Arc<AtomicU32>>, heard: Arc<Mutex<Heard>>, rx: Receiver<Cmd>, shown: Arc<AtomicI64>, playing: Arc<AtomicBool>, on_frame: impl Fn()) {
     // No output device: the clock runs all the same.
     let mut sound = Sound::open(path);
     if let Some(s) = &mut sound {
         s.volume = volume;
+        s.heard = Some(heard.clone());
     }
     let mut clock: Option<(Instant, i64)> = None;
     let mut end = info.duration;
@@ -436,7 +481,9 @@ fn sound_loop(path: &Path, info: VideoInfo, volume: Option<Arc<AtomicU32>>, rx: 
             s.start(at);
             s.fill(at + 2 * SOUND_AHEAD);
         }
-        Some((Instant::now(), at))
+        let clock = Some((Instant::now(), at));
+        heard.lock().unwrap().clock = clock;
+        clock
     };
     loop {
         let cmd = if clock.is_some() {
@@ -459,6 +506,7 @@ fn sound_loop(path: &Path, info: VideoInfo, volume: Option<Arc<AtomicU32>>, rx: 
                 shown.store(t, Relaxed);
                 clock = None;
                 if play {
+                    playing.store(true, Relaxed);
                     clock = begin(&mut sound, t);
                 } else if let Some(s) = &mut sound {
                     s.start(t);
@@ -468,9 +516,11 @@ fn sound_loop(path: &Path, info: VideoInfo, volume: Option<Arc<AtomicU32>>, rx: 
             }
             Ok(Cmd::Play(_, e, _)) => {
                 end = e;
+                playing.store(true, Relaxed);
                 clock = begin(&mut sound, shown.load(Relaxed));
             }
             Ok(Cmd::Pause) => {
+                playing.store(false, Relaxed);
                 clock = None;
                 if let Some(s) = &mut sound {
                     s.stop();
@@ -572,6 +622,10 @@ fn play_loop(
                         Cmd::Pause => play = None,
                     }
                 }
+                // Its end may have come just before the command.
+                if play.is_some() {
+                    playing.store(true, Relaxed);
+                }
                 clock = None;
                 if let Ok(Some(f)) = reader.frame_at(t) {
                     publish(f);
@@ -588,6 +642,7 @@ fn play_loop(
             }
             Some(Cmd::Play(s, e, again)) => {
                 range = (s, e, again);
+                playing.store(true, Relaxed);
                 let shown_now = shown.load(Relaxed);
                 let from = if shown_now >= s && shown_now + reader.info.frame / 2 < e { shown_now } else { s };
                 if reader.last != Some(from) {
@@ -605,6 +660,7 @@ fn play_loop(
                 clock = Some((Instant::now(), from));
             }
             Some(Cmd::Pause) => {
+                playing.store(false, Relaxed);
                 clock = None;
                 if let Some(s) = &mut sound {
                     s.stop();

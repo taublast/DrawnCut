@@ -119,6 +119,10 @@ pub fn show_window(rect: RectI, mode: WindowMode) {
     NO_ACTIVATE.store(mode == WindowMode::Bar, Relaxed);
     PANEL.store(panel, Relaxed);
     unsafe {
+        // Minimized it has no size to go by, and gets no frames.
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         let ex = if mode == WindowMode::Bar {
             ex | WS_EX_NOACTIVATE.0 as isize
@@ -132,9 +136,15 @@ pub fn show_window(rect: RectI, mode: WindowMode) {
         // Only the frame bits change: WS_VISIBLE stays, a hidden window would get no frames.
         let frame = (WS_CAPTION | WS_SYSMENU).0 as isize;
         let sizing = (WS_THICKFRAME | WS_MAXIMIZEBOX).0 as isize;
-        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) & !(frame | sizing);
-        let resizable = matches!(mode, WindowMode::Window(_));
-        SetWindowLongPtrW(hwnd, GWL_STYLE, style | if panel { frame } else { 0 } | if resizable { sizing } else { 0 });
+        let minimize = WS_MINIMIZEBOX.0 as isize;
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) & !(frame | sizing | minimize);
+        let minimizes = matches!(mode, WindowMode::Browser(_));
+        let resizable = minimizes || matches!(mode, WindowMode::Window(_));
+        SetWindowLongPtrW(
+            hwnd,
+            GWL_STYLE,
+            style | if panel { frame } else { 0 } | if resizable { sizing } else { 0 } | if minimizes { minimize } else { 0 },
+        );
         // Its smallest size: two thirds of the size it opens at.
         *MIN_SIZE.lock().unwrap() = if resizable { (rect.w * 2 / 3, rect.h * 2 / 3) } else { (0, 0) };
         let title = match mode.title() {
@@ -188,6 +198,9 @@ unsafe fn taskbar_button(hwnd: HWND, on: bool) {
 pub fn bring_to_front() {
     let Some(hwnd) = main_window() else { return };
     unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
         let _ = SetWindowPos(hwnd, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
         let _ = SetForegroundWindow(hwnd);
     }
@@ -218,7 +231,7 @@ pub fn park_window() {
     PANEL.store(false, Relaxed);
     *MIN_SIZE.lock().unwrap() = (0, 0);
     unsafe {
-        if IsZoomed(hwnd).as_bool() {
+        if IsZoomed(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
         taskbar_button(hwnd, false);

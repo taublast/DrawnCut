@@ -130,6 +130,9 @@ pub fn post(event: Event) {
 #[derive(Default)]
 pub struct App {
     pub mode: Mode,
+    /// The timer that stands in for frames while the window is minimized.
+    #[cfg(windows)]
+    minimized: Option<AnimationId>,
     /// A newer version on GitHub, None while there is none (or the checks are off).
     pub(crate) update: Option<crate::update::Update>,
     /// Help > Check for updates asked: the answer shows in the trim window.
@@ -652,7 +655,7 @@ pub(crate) fn show_browser(app: &mut App, cx: &mut Cx) -> bool {
     let (w, h) = (((size.0 * m.scale).round() as i32).min(m.work.w - 40), ((size.1 * m.scale).round() as i32).min(m.work.h - 80));
     app.monitor = Some(m);
     app.mode = Mode::Browser;
-    show(app, cx, RectI::new(m.work.x + (m.work.w - w) / 2, m.work.y + (m.work.h - h) / 2, w, h), WindowMode::Window(tr("DrawnCut Browser")));
+    show(app, cx, RectI::new(m.work.x + (m.work.w - w) / 2, m.work.y + (m.work.h - h) / 2, w, h), WindowMode::Browser(tr("DrawnCut Browser")));
     true
 }
 
@@ -1768,6 +1771,26 @@ fn show(app: &App, cx: &mut Cx, rect: RectI, mode: WindowMode) {
     }
 }
 
+/// The events posted since the last look.
+fn waiting() -> Vec<Event> {
+    // Tests run side by side: the workers' events go to the one that started them.
+    #[cfg(test)]
+    if !tests::REAL_EVENTS.get() {
+        return Vec::new();
+    }
+    std::mem::take(&mut *INBOX.lock().unwrap())
+}
+
+/// Minimized the window draws no frames, and the mailbox is read in one: a timer reads it, so the
+/// browser plays on from file to file and the tray and the hotkey answer.
+#[cfg(windows)]
+fn minimized(app: &mut App, cx: &mut Cx) {
+    for event in waiting() {
+        handle(app, cx, event);
+    }
+    app.minimized = Some(cx.after(app.mailbox, 100.0, minimized));
+}
+
 /// Where the tray, the hotkey and the recording thread reach the UI thread.
 struct Mailbox;
 
@@ -1777,13 +1800,7 @@ impl Control for Mailbox {
     }
 
     fn on_props_changed(&mut self, cx: &mut Cx) {
-        // Tests run side by side: the workers' events go to the one that started them.
-        #[cfg(test)]
-        let ours = tests::REAL_EVENTS.get();
-        #[cfg(not(test))]
-        let ours = true;
-        let events = if ours { std::mem::take(&mut *INBOX.lock().unwrap()) } else { Vec::new() };
-        for event in events {
+        for event in waiting() {
             cx.postpone_before_draw(move |app: &mut App, cx| handle(app, cx, event));
         }
         #[cfg(test)]
@@ -1906,6 +1923,15 @@ fn make_ui(app: App, font: Option<&[u8]>) -> Ui<App> {
             app.short = size.height < cutter::SHORT;
             crate::menu::set_narrow(app, cx, size.width < crate::menu::NARROW);
         });
+    #[cfg(windows)]
+    let ui = ui.on_visibility_changed(|app: &mut App, shown, cx| {
+        if let Some(timer) = app.minimized.take() {
+            cx.stop_animation(timer);
+        }
+        if !shown {
+            minimized(app, cx);
+        }
+    });
     #[cfg(windows)]
     let ui = ui.on_accessibility_focus_changed(|app: &mut App, to, cx| crate::browser::focus_moved(app, cx, to));
     // Arrows for the key hints: Open Sans has none, and the browser has no system fonts.
@@ -2507,6 +2533,110 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
     }
 
+    /// `seconds` of a quiet tone as a WAV file.
+    #[cfg(windows)]
+    fn tone(path: &std::path::Path, seconds: f32) {
+        let samples: Vec<u8> = (0..(8000.0 * seconds) as i32).flat_map(|i| (((i as f32 * 0.35).sin() * 9000.0) as i16).to_le_bytes()).collect();
+        let mut wav = Vec::new();
+        wav.extend(b"RIFF");
+        wav.extend((36 + samples.len() as u32).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        // PCM, one channel, 8000 samples a second of 16 bits.
+        wav.extend([1, 0, 1, 0]);
+        wav.extend(8000u32.to_le_bytes());
+        wav.extend(16000u32.to_le_bytes());
+        wav.extend([2, 0, 16, 0]);
+        wav.extend(b"data");
+        wav.extend((samples.len() as u32).to_le_bytes());
+        wav.extend(samples);
+        std::fs::write(path, wav).unwrap();
+    }
+
+    /// At its end a file plays again; with "play next" on the next one that can play does, broken
+    /// ones and folders passed over, and the last one stays.
+    #[test]
+    #[cfg(windows)]
+    fn the_preview_loops_or_goes_on() {
+        let _one = WORKERS.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set("en");
+        let folder = media_folder("next");
+        for file in ["song.mp3", "take 10.mp4", "Take 1.mov", "take 2.mp4"] {
+            std::fs::remove_file(folder.join(file)).unwrap();
+        }
+        for (file, broken) in [("a.wav", false), ("b.mp4", true), ("c.mp3", true), ("d.wav", false), ("e.mp4", true)] {
+            if broken { std::fs::write(folder.join(file), [0u8; 4096]).unwrap() } else { tone(&folder.join(file), 0.6) }
+        }
+        let mut h = browse(&folder, crate::browser::SIZE, 1.0);
+        h.press_key("ArrowDown");
+        h.press_key("ArrowDown");
+        for _ in 0..2 {
+            wait_until(&mut h, "near its end", |app| app.browser.position() > 4_000_000);
+            wait_until(&mut h, "from the start again", |app| app.browser.playing() && app.browser.position() < 2_000_000);
+        }
+        assert_eq!(h.ui.state.browser.chosen_name(), "a.wav", "loops the one chosen");
+        h.press_key("KeyN");
+        assert!(h.ui.state.settings.browsing.auto_next);
+        wait_until(&mut h, "the next one that plays", |app| app.browser.chosen_name() == "d.wav" && app.browser.playing());
+        wait_until(&mut h, "the end of the list", |app| app.browser.chosen_name() == "e.mp4" && !app.browser.playing());
+        // Minimized no frame is drawn, and it goes on all the same.
+        h.press_key("Home");
+        h.press_key("ArrowDown");
+        drawnui::App::visibility(&mut h.ui, false);
+        let mut now = h.time_ms();
+        for _ in 0..200 {
+            now += 20.0;
+            h.ui.run_due(now);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            if h.ui.state.browser.chosen_name() == "d.wav" && h.ui.state.browser.playing() {
+                break;
+            }
+        }
+        assert_eq!(h.ui.state.browser.chosen_name(), "d.wav", "minimized");
+        drawnui::App::visibility(&mut h.ui, true);
+        assert!(h.ui.state.minimized.is_none(), "back to frames");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// A new start opens the folder left last, the drives too; a click after the address selects
+    /// all of it, a click inside keeps its place.
+    #[test]
+    #[cfg(windows)]
+    fn the_browser_remembers_its_folder_and_selects_the_address() {
+        let _one = WORKERS.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set("en");
+        let folder = media_folder("last");
+        let h = browse(&folder, crate::browser::SIZE, 1.0);
+        let text = h.ui.state.settings.to_text();
+        drop(h);
+        let start = |settings: Settings| {
+            let mut h = host(Mode::Idle, crate::browser::SIZE, 1.0);
+            h.ui.state.settings = settings;
+            *WAKE.lock().unwrap() = Some((h.ui.waker(), ControlId::from(h.ui.state.mailbox)));
+            post(Event::OpenFolder);
+            h
+        };
+        let mut h = start(Settings::parse(&text));
+        wait_until(&mut h, "the folder left last", |app| app.browser.showing(&folder));
+        let address = h.ui.state.browser.address();
+        let selected = |h: &mut Headless<App>| {
+            h.key_down("KeyC", Modifiers { ctrl: true, ..Default::default() });
+            h.take_clipboard()
+        };
+        let r = h.rect(address);
+        h.tap(r.right - 12.0, r.center_y());
+        assert_eq!(selected(&mut h), Some(folder.display().to_string()), "all of it");
+        h.press_key("Escape");
+        h.frame_after(1000.0);
+        h.tap(r.left + 60.0, r.center_y());
+        assert_eq!(selected(&mut h), None, "a click inside only places the caret");
+        let mut drives = Settings::default();
+        drives.browsing.folder = Some(PathBuf::new());
+        let mut h = start(Settings::parse(&drives.to_text()));
+        wait_until(&mut h, "the drives", |app| app.browser.showing(std::path::Path::new("")));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
     /// The browser over an open video gives it back; opened from the bar, the bar; a take started
     /// from it closes everything for good.
     #[test]
@@ -2597,6 +2727,27 @@ mod tests {
             assert!(h.ui.state.browser.position() > 0, "{kind} plays");
             h.save_png(&format!("{dir}/{file}.png"));
         }
+        // The other two looks of a sound.
+        labels(&mut h);
+        let id = h.ui.accessibility_nodes().iter().find(|n| n.label == "Album cover").unwrap().control;
+        let r = h.rect(id);
+        h.tap(r.center_x(), r.center_y());
+        for (keys, file) in [(0, "browser-cover"), (2, "browser-bars")] {
+            // A tap waits for a still screen, which the bars never give.
+            for _ in 0..keys {
+                h.press_key("KeyV");
+            }
+            // At the pace of a screen, as the bars rise and fall by the clock.
+            for _ in 0..60 {
+                std::thread::sleep(std::time::Duration::from_millis(16));
+                h.frame_after(16.0);
+            }
+            h.save_png(&format!("{dir}/{file}.png"));
+        }
+        // Back to the shape: the bars never hold still while it plays.
+        h.press_key("KeyV");
+        h.press_key("KeyV");
+        assert_eq!(h.ui.state.settings.browsing.sound, crate::settings::SoundLook::Wave);
         // The seek line: a press in its middle goes there, and it plays on.
         labels(&mut h);
         let id = h.ui.accessibility_nodes().iter().find(|n| n.label == "Position").unwrap().control;

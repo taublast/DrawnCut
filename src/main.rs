@@ -14,6 +14,8 @@ mod picker;
 mod platform;
 mod selection;
 mod settings;
+#[cfg(windows)]
+mod spectrum;
 #[cfg_attr(target_os = "emscripten", path = "tray_web.rs")]
 mod tray;
 mod update;

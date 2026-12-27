@@ -56,6 +56,9 @@ pub enum WindowMode {
     Panel(&'static str),
     /// Like a panel, but an app window among the others, not kept on top (the cutter).
     Window(&'static str),
+    /// A window that also minimizes and plays on (the media browser).
+    #[cfg(windows)]
+    Browser(&'static str),
 }
 
 impl WindowMode {
@@ -63,6 +66,8 @@ impl WindowMode {
     pub fn title(self) -> Option<&'static str> {
         match self {
             WindowMode::Panel(t) | WindowMode::Window(t) => Some(t),
+            #[cfg(windows)]
+            WindowMode::Browser(t) => Some(t),
             _ => None,
         }
     }

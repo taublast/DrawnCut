@@ -17,6 +17,18 @@ pub enum View {
     Big,
 }
 
+/// What the media browser's preview shows while a sound plays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SoundLook {
+    /// The album's picture.
+    Cover,
+    /// The whole sound's shape, to see and press where it is.
+    #[default]
+    Wave,
+    /// Bars that move with the music.
+    Bars,
+}
+
 /// A column of the media browser's details.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Column {
@@ -60,7 +72,10 @@ pub struct Browsing {
     pub preview: f32,
     /// The preview's volume, 0..1.
     pub volume: f32,
-    /// The folder shown last; None = the recordings folder.
+    pub sound: SoundLook,
+    /// The preview goes on with the next file at the end of one; else it plays the same one again.
+    pub auto_next: bool,
+    /// The folder shown last, empty = the drives; None = the recordings folder.
     pub folder: Option<PathBuf>,
 }
 
@@ -73,6 +88,8 @@ impl Default for Browsing {
             descending: false,
             preview: 0.36,
             volume: 1.0,
+            sound: SoundLook::default(),
+            auto_next: false,
             folder: None,
         }
     }
@@ -106,7 +123,7 @@ impl Browsing {
     fn to_text(&self) -> String {
         let columns: Vec<String> = self.columns.iter().map(|(c, width, shown)| format!("{}:{}:{}", column_name(*c), width.round(), *shown as u8)).collect();
         format!(
-            "browser_view={}\nbrowser_columns={}\nbrowser_sort={}\nbrowser_descending={}\nbrowser_preview={}\nbrowser_volume={}\nbrowser_folder={}\n",
+            "browser_view={}\nbrowser_columns={}\nbrowser_sort={}\nbrowser_descending={}\nbrowser_preview={}\nbrowser_volume={}\nbrowser_sound={}\nbrowser_auto_next={}\nbrowser_folder={}\n",
             match self.view {
                 View::Details => "details",
                 View::Tiles => "tiles",
@@ -117,7 +134,14 @@ impl Browsing {
             self.descending,
             self.preview,
             self.volume,
-            self.folder.as_ref().map_or(String::new(), |f| f.display().to_string()),
+            match self.sound {
+                SoundLook::Cover => "cover",
+                SoundLook::Wave => "wave",
+                SoundLook::Bars => "bars",
+            },
+            self.auto_next,
+            // No file name has a star: the drives.
+            self.folder.as_ref().map_or(String::new(), |f| if f.as_os_str().is_empty() { "*".into() } else { f.display().to_string() }),
         )
     }
 }
@@ -222,7 +246,7 @@ impl Settings {
     }
 
     /// Unknown keys and bad values keep their defaults.
-    fn parse(text: &str) -> Self {
+    pub(crate) fn parse(text: &str) -> Self {
         let mut s = Self::default();
         let flag = |v: &str, old: bool| match v {
             "true" => true,
@@ -269,7 +293,15 @@ impl Settings {
                         s.browsing.volume = v.clamp(0.0, 1.0);
                     }
                 }
-                "browser_folder" => s.browsing.folder = (!value.is_empty()).then(|| value.into()),
+                "browser_sound" => {
+                    s.browsing.sound = match value {
+                        "cover" => SoundLook::Cover,
+                        "bars" => SoundLook::Bars,
+                        _ => SoundLook::Wave,
+                    }
+                }
+                "browser_auto_next" => s.browsing.auto_next = flag(value, s.browsing.auto_next),
+                "browser_folder" => s.browsing.folder = (!value.is_empty()).then(|| if value == "*" { PathBuf::new() } else { value.into() }),
                 "last_area" => {
                     let n: Vec<i32> = value.split(',').filter_map(|v| v.trim().parse().ok()).collect();
                     if let [x, y, w, h] = n[..] {
@@ -282,7 +314,7 @@ impl Settings {
         s
     }
 
-    fn to_text(&self) -> String {
+    pub(crate) fn to_text(&self) -> String {
         format!(
             "hotkey={}\ncountdown={}\nsound={}\ncursor={}\nfolder={}\nkeep_area={}\naspect={}\nlanguage={}\nlast_area={}\nupdates={}\nkey_play={}\nkey_previous={}\nkey_next={}\nwelcomed={}\n{}",
             self.hotkey,
@@ -362,6 +394,8 @@ mod tests {
                 descending: true,
                 preview: 0.5,
                 volume: 0.25,
+                sound: SoundLook::Bars,
+                auto_next: true,
                 folder: Some("D:\\Clips".into()),
             },
         };
@@ -373,5 +407,7 @@ mod tests {
         assert_eq!(b.columns.len(), COLUMNS.len());
         assert_eq!(b.columns[..2], [(Column::Size, 90.0, true), (Column::Name, COLUMN_MIN, true)]);
         assert_eq!(b.preview, 0.8);
+        let drives = Settings { browsing: Browsing { folder: Some(PathBuf::new()), ..Default::default() }, ..Default::default() };
+        assert_eq!(Settings::parse(&drives.to_text()), drives, "the drives are a place to come back to");
     }
 }
