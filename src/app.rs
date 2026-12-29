@@ -12,6 +12,7 @@ use crate::tray;
 use drawnui::prelude::*;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::Duration;
 
 pub const TITLE: &str = "DrawnCut";
 
@@ -24,8 +25,10 @@ const RED_HOVER: Color = Color::from_rgb(240, 102, 106);
 const ORANGE: Color = Color::from_rgb(242, 133, 40);
 const ORANGE_HOVER: Color = Color::from_rgb(250, 156, 74);
 /// drawncut.com's brand yellow (#f5b93a).
-const YELLOW: Color = Color::from_rgb(245, 185, 58);
-const YELLOW_HOVER: Color = Color::from_rgb(250, 202, 98);
+pub(crate) const YELLOW: Color = Color::from_rgb(245, 185, 58);
+pub(crate) const YELLOW_HOVER: Color = Color::from_rgb(250, 202, 98);
+/// Text on the yellow.
+pub(crate) const ON_YELLOW: Color = Color::from_rgb(26, 22, 12);
 const CHIP: Color = Color::from_argb(20, 255, 255, 255);
 const MUTED_DOTS: Color = Color::from_rgb(120, 126, 140);
 const CHIP_HOVER: Color = Color::from_argb(46, 255, 255, 255);
@@ -44,7 +47,8 @@ const FRAME_WAITING: (u8, u8, u8) = (140, 146, 158);
 /// Recording bar and About panel sizes, points.
 const BAR: (f32, f32) = (340.0, 44.0);
 const PANEL: (f32, f32) = (420.0, 420.0);
-const SETTINGS_PANEL: (f32, f32) = (540.0, 600.0);
+const WELCOME_PANEL: (f32, f32) = (520.0, 310.0);
+const SETTINGS_PANEL: (f32, f32) = (540.0, 640.0);
 /// The language menu's width, points.
 const LANGUAGE_MENU_WIDTH: f32 = 200.0;
 
@@ -61,6 +65,8 @@ pub enum Mode {
     Failed,
     Settings,
     About,
+    /// The first start ever: how to record.
+    Welcome,
     /// The cutter window: a video and its timeline.
     Cutter,
     /// The media browser window.
@@ -73,6 +79,9 @@ pub enum Event {
     Record,
     OpenFolder,
     Settings,
+    Welcome,
+    /// The bar says something else now: its window gets that width.
+    BarFits,
     /// The folder picker closed: the folder chosen, None when cancelled.
     Folder(Option<PathBuf>),
     /// Another app took the keyboard from Settings or About: they close.
@@ -92,7 +101,7 @@ pub enum Event {
     LastArea,
     /// The file picker closed: the video chosen, None when cancelled.
     VideoChosen(Option<PathBuf>),
-    /// Opens this video in the cutter (the bar's Cut).
+    /// Opens this video in the cutter (the bar's Trim).
     Cut(PathBuf),
     /// The cutter's player has a new picture or stopped.
     CutFrame,
@@ -153,6 +162,10 @@ pub struct App {
     /// Size of the area under the mouse while picking ("1280 × 720").
     pub size_info: String,
     elapsed: String,
+    /// How long the take under way is.
+    taken: Duration,
+    /// The bar asks whether to delete the take under way, which goes on meanwhile.
+    asks: bool,
     message: String,
     /// What the waiting bar says: "Saved", "Cancelled".
     note: &'static str,
@@ -189,6 +202,9 @@ pub struct App {
     pub cutter: cutter::Cutter,
     #[cfg(windows)]
     pub(crate) browser: crate::browser::Browser,
+    /// The picker was opened from the browser: Esc there goes back to it.
+    #[cfg(windows)]
+    browser_after_pick: bool,
     /// The window's content size, points.
     #[cfg(windows)]
     pub(crate) canvas: Size,
@@ -224,6 +240,7 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
             Mode::Browser => {
                 if begin_pick(app, cx) {
                     drop_windows(app, cx);
+                    app.browser_after_pick = true;
                 }
             }
             _ => {
@@ -240,6 +257,8 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
             platform::open_path(&app.settings.folder);
         }
         Event::Settings => show_panel(app, cx, Mode::Settings, SETTINGS_PANEL),
+        Event::Welcome => show_panel(app, cx, Mode::Welcome, WELCOME_PANEL),
+        Event::BarFits => fit_bar(app, cx),
         Event::Folder(Some(folder)) => {
             app.settings.folder = folder;
             app.settings.save();
@@ -249,7 +268,7 @@ fn handle(app: &mut App, cx: &mut Cx, event: Event) {
         // by their own buttons, Escape or the title bar.
         Event::PanelLost => {}
         Event::CloseAsked => match app.mode {
-            Mode::About | Mode::Settings => dismiss(app),
+            Mode::About | Mode::Settings | Mode::Welcome => dismiss(app),
             Mode::Cutter if app.overlay.is_some() => dismiss(app),
             Mode::Cutter => close_cutter(app, cx),
             #[cfg(windows)]
@@ -328,7 +347,7 @@ fn begin_pick(app: &mut App, cx: &mut Cx) -> bool {
     let Some(shot) = platform::screenshot(&monitor) else { return false };
     // A new area replaces the one the bar waited on: its frame goes.
     platform::hide_area_frame();
-    if !matches!(app.mode, Mode::About | Mode::Settings) {
+    if !matches!(app.mode, Mode::About | Mode::Settings | Mode::Welcome) {
         app.previous = platform::foreground();
     }
     // Nothing of a card or a key being set stays over the picker.
@@ -345,6 +364,10 @@ fn begin_pick(app: &mut App, cx: &mut Cx) -> bool {
         );
         picker.mark(Dirty::DRAW);
     }
+    #[cfg(windows)]
+    {
+        app.browser_after_pick = false;
+    }
     app.monitor = Some(monitor);
     app.size_info.clear();
     app.mode = Mode::Picking;
@@ -356,6 +379,10 @@ pub fn cancel_pick(app: &mut App, cx: &mut Cx) {
     end_pick(app, cx);
     app.mode = Mode::Idle;
     platform::park_window();
+    #[cfg(windows)]
+    if std::mem::take(&mut app.browser_after_pick) {
+        return crate::browser::handle(app, cx, crate::browser::Msg::Open(None));
+    }
     platform::set_foreground(app.previous);
 }
 
@@ -389,6 +416,9 @@ fn record_area(app: &mut App, cx: &mut Cx) {
         app.take_area = Some(RectI::new(m.rect.x + area.x, m.rect.y + area.y, area.w, area.h));
     }
     app.round += 1;
+    app.asks = false;
+    app.count = 3;
+    app.mode = if app.settings.countdown { Mode::Countdown } else { Mode::Recording };
     show_bar(app, cx, area);
     // With the countdown the encoder starts now and is ready when it ends.
     app.recorder = start_recorder(app, app.settings.countdown);
@@ -396,8 +426,6 @@ fn record_area(app: &mut App, cx: &mut Cx) {
         return;
     }
     if app.settings.countdown {
-        app.count = 3;
-        app.mode = Mode::Countdown;
         count_down(app, cx, app.round);
     } else {
         recording(app, cx);
@@ -443,6 +471,7 @@ fn start_recorder(app: &App, armed: bool) -> Option<Recorder> {
 /// The bar turns to the recording clock.
 fn recording(app: &mut App, cx: &mut Cx) {
     app.elapsed = "00:00".into();
+    app.taken = Duration::ZERO;
     app.mode = Mode::Recording;
     pulse(app, cx);
     tick(app, cx, app.round);
@@ -455,10 +484,30 @@ fn show_bar(app: &App, cx: &mut Cx, area: RectI) {
     let line = ((2.0 * m.scale).round() as i32).max(2);
     let outer = selection::frame_outer(area, local, line);
     platform::show_area_frame(RectI::new(m.rect.x + outer.x, m.rect.y + outer.y, outer.w, outer.h), line, FRAME_RECORDING);
-    let size = ((bar_width() * m.scale).round() as i32, (BAR.1 * m.scale).round() as i32);
+    let size = ((bar_width(app) * m.scale).round() as i32, (BAR.1 * m.scale).round() as i32);
     let work = RectI::new(m.work.x - m.rect.x, m.work.y - m.rect.y, m.work.w, m.work.h);
     let (x, y) = selection::bar_position(area, size, work, (8.0 * m.scale) as i32 + line);
     show(app, cx, RectI::new(m.rect.x + x, m.rect.y + y, size.0, size.1), WindowMode::Bar);
+}
+
+/// The bar as wide as what it says now: its left end stays where it is while the screen has room.
+fn fit_bar(app: &App, cx: &mut Cx) {
+    #[cfg(windows)]
+    if let (true, Some(m), Some(at)) = (on_bar(app.mode), app.monitor, platform::bar_rect()) {
+        let width = (bar_width(app) * m.scale).round() as i32;
+        if width != at.w {
+            let work = platform::monitor_at(at.x + at.w / 2, at.y + at.h / 2).work;
+            show(app, cx, RectI::new(at.x.min(work.right() - width).max(work.x), at.y, width, at.h), WindowMode::Bar);
+        }
+    }
+    // ponytail: other systems keep one width for all it can say; give them `bar_rect` to follow it too.
+    #[cfg(not(windows))]
+    let _ = (app, cx);
+}
+
+#[cfg(windows)]
+fn on_bar(mode: Mode) -> bool {
+    matches!(mode, Mode::Countdown | Mode::Recording | Mode::Saving | Mode::Saved | Mode::Failed)
 }
 
 /// The frame around the area in `rgb`: red while recording, gray while the bar waits.
@@ -492,7 +541,8 @@ fn tick(app: &mut App, cx: &mut Cx, round: u32) {
         return;
     }
     if let Some(recorder) = &app.recorder {
-        let s = recorder.elapsed().as_secs();
+        app.taken = recorder.elapsed();
+        let s = app.taken.as_secs();
         app.elapsed = if s >= 3600 {
             format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
         } else {
@@ -503,6 +553,7 @@ fn tick(app: &mut App, cx: &mut Cx, round: u32) {
 }
 
 fn stop(app: &mut App) {
+    app.asks = false;
     app.area_kept = app.settings.keep_area;
     if app.area_kept {
         frame_color(app, FRAME_WAITING);
@@ -515,17 +566,31 @@ fn stop(app: &mut App) {
     }
 }
 
+/// A take shorter than this is deleted without a question.
+const ASKS_AFTER: Duration = Duration::from_secs(5);
+
+/// The bar's bin: a take of more than a few seconds is worth a question, and goes on meanwhile.
+fn delete(app: &mut App) {
+    if app.taken > ASKS_AFTER {
+        app.asks = true;
+    } else {
+        cancel(app);
+    }
+}
+
 /// Drops the take: the bar waits for the next one when it stays after recordings, else all goes.
 fn cancel(app: &mut App) {
     if let Some(recorder) = &app.recorder {
         recorder.cancel();
     }
+    app.asks = false;
     if app.settings.keep_area {
         app.area_kept = true;
-        // The take is gone: the bar must not offer the previous recording's Folder, Cut, Share.
+        // The take is gone: the bar must not offer the previous recording's Trim, Share, Folder.
         app.saved = None;
-        app.note = tr("Cancelled");
+        app.note = if app.mode == Mode::Recording { tr("Deleted") } else { tr("Cancelled") };
         app.mode = Mode::Saved;
+        post(Event::BarFits);
         frame_color(app, FRAME_WAITING);
     } else {
         platform::hide_area_frame();
@@ -547,8 +612,9 @@ fn finished(app: &mut App, cx: &mut Cx, round: u32, result: Result<PathBuf, Stri
         // Cancelled from the bar: already handled.
         _ => return,
     }
+    app.asks = false;
     match result {
-        // The bar always stays after a take, with Cut, until it is closed or a new take starts.
+        // The bar always stays after a take, with Trim, until it is closed or a new take starts.
         Ok(path) => {
             if let Some(area) = app.take_area
                 && app.settings.last_area != Some(area)
@@ -560,12 +626,14 @@ fn finished(app: &mut App, cx: &mut Cx, round: u32, result: Result<PathBuf, Stri
             app.saved = Some(path);
             app.note = tr("Saved!");
             app.mode = Mode::Saved;
+            fit_bar(app, cx);
             return;
         }
         Err(e) => {
             platform::hide_area_frame();
             app.message = trf("Not recorded: {error}", &[("error", &e)]);
             app.mode = Mode::Failed;
+            fit_bar(app, cx);
         }
     }
     let round = app.round;
@@ -655,7 +723,7 @@ pub(crate) fn show_browser(app: &mut App, cx: &mut Cx) -> bool {
     let (w, h) = (((size.0 * m.scale).round() as i32).min(m.work.w - 40), ((size.1 * m.scale).round() as i32).min(m.work.h - 80));
     app.monitor = Some(m);
     app.mode = Mode::Browser;
-    show(app, cx, RectI::new(m.work.x + (m.work.w - w) / 2, m.work.y + (m.work.h - h) / 2, w, h), WindowMode::Browser(tr("DrawnCut Media Browser")));
+    show(app, cx, RectI::new(m.work.x + (m.work.w - w) / 2, m.work.y + (m.work.h - h) / 2, w, h), WindowMode::Window(tr("DrawnCut Media Browser")));
     true
 }
 
@@ -682,7 +750,7 @@ pub(crate) fn show_file(path: &std::path::Path) {
 /// The bar when the window closed was opened from it, else nothing stays on screen.
 fn back_to_bar(app: &mut App, cx: &mut Cx) {
     if std::mem::take(&mut app.bar_before_cutter) {
-        // The bar as it was: its recording's Folder, Cut and Share, and Keep last selection's way.
+        // The bar as it was: its recording's Trim, Share and Folder, and Keep last selection's way.
         let (saved, note) = (app.saved.take(), std::mem::take(&mut app.note));
         bar_again(app, cx);
         if app.mode == Mode::Saved {
@@ -692,6 +760,7 @@ fn back_to_bar(app: &mut App, cx: &mut Cx) {
             if !app.area_kept {
                 platform::hide_area_frame();
             }
+            fit_bar(app, cx);
         }
     } else {
         dismiss(app);
@@ -806,7 +875,11 @@ pub(crate) fn show_panel(app: &mut App, cx: &mut Cx, mode: Mode, size: (f32, f32
         app,
         cx,
         RectI::new(m.rect.x + (m.rect.w - w) / 2, m.rect.y + (m.rect.h - h) / 2, w, h),
-        WindowMode::Panel(if mode == Mode::Settings { tr("DrawnCut Settings") } else { tr("DrawnCut About") }),
+        WindowMode::Panel(match mode {
+            Mode::Settings => tr("DrawnCut Settings"),
+            Mode::About => tr("DrawnCut About"),
+            _ => TITLE,
+        }),
     );
 }
 
@@ -838,7 +911,7 @@ fn faces(app: &mut App) -> Build<SkiaLayout> {
     let browser: Option<Build<SkiaLayout>> = None;
     SkiaLayer::new()
         .fill()
-        .children((picker_face(app), bar_face(app), cutter::face(app), browser, settings_face(app), about_face(), crate::menu::drawer_layer(app)))
+        .children((picker_face(app), bar_face(app), cutter::face(app), browser, settings_face(app), about_face(), welcome_face(), crate::menu::drawer_layer(app)))
 }
 
 /// What a line of the trim window's menus does.
@@ -931,8 +1004,9 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
         .accessibility_label(tr("Recording"))
         .children((
             grip(),
-            // Recording: red dot, clock, stop, cancel.
-            bar_row(&[Mode::Recording]).children((
+            // Recording: the bin far from Stop, the red dot and the clock, Stop.
+            bar_row_while(|app| app.mode == Mode::Recording && !app.asks).children((
+                icon_button(bar_icon(BIN), tr("Delete this recording"), delete),
                 SkiaLayer::new()
                     .width_request(14)
                     .height_request(30)
@@ -976,7 +1050,18 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                     ORANGE,
                     ORANGE_HOVER,
                 ),
-                red_cross(tr("Cancel recording"), cancel),
+            )),
+            // The bin's question. Keep is where Stop was: a click meant for Stop loses nothing.
+            bar_row_while(|app| app.mode == Mode::Recording && app.asks).children((
+                SkiaLabel::new(tr("Delete this take?"))
+                    .font_size(15)
+                    .translation_y(-0.5)
+                    .text_color(TEXT)
+                    .fill_x()
+                    .vertical_options(LayoutOptions::Center)
+                    .accessibility_live(Aria::LIVE_POLITE),
+                tinted(text_button_in(tr("Delete"), Color::WHITE, tr("Delete this recording"), cancel), RED, RED_HOVER),
+                text_button(tr("Keep"), tr("Keep recording"), |app| app.asks = false),
             )),
             // Countdown: the seconds left, cancel.
             bar_row(&[Mode::Countdown]).children((
@@ -999,20 +1084,8 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                     .text_color(MUTED)
                     .vertical_options(LayoutOptions::Center),
             ),
-            // Saved: open it, show it, close.
-            // Waiting for the next take: record the same area again, open the last one, close.
+            // What to do with this take, the main thing first; after the line the next take; close.
             bar_row(&[Mode::Saved]).children((
-                icon_button(
-                    SkiaShape::new()
-                        .shape_type(ShapeType::Circle)
-                        .width_request(12)
-                        .height_request(12)
-                        .background_color(RED)
-                        .center(),
-                    tr("Record the same area again"),
-                    |_| post(Event::Record),
-                )
-                .observe(|me, app: &App| me.set_is_visible(app.area_kept)),
                 SkiaLabel::new("")
                     .font_size(15)
                     // Open Sans centers its line box 0.5 pt below the middle of digits and capitals.
@@ -1022,27 +1095,16 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                     .vertical_options(LayoutOptions::Center)
                     .observe(|me, app: &App| {
                         me.set_text_color(if app.note == tr("Saved!") { GREEN } else { TEXT });
-                        me.set_text(app.note)
+                        me.set_text(app.note);
+                        me.set_max_lines(1)
                     }),
-                text_button(tr("New"), tr("Pick another area for the next recording"), |_| post(Event::NewArea)).tooltip(tr("Pick another area for the next recording")),
-                // Folder, Cut and Share act on a recording: hidden while the bar waits on the last
+                // Trim, Share and Folder act on a recording: hidden while the bar waits on the last
                 // area with nothing recorded since.
-                text_button(show_in_folder(), tr("Show the recording in its folder"), |app| {
+                yellow_button(tr("Trim"), tr("Trim the recording"), |app, _cx| {
                     if let Some(p) = &app.saved {
-                        show_file(p);
+                        post(Event::Cut(p.clone()));
                     }
                 })
-                .observe(|me, app: &App| me.set_is_visible(app.saved.is_some())),
-                // Cut in the brand yellow of drawncut.com, dark text on it.
-                tinted(
-                    text_button_in(tr("Cut"), Color::from_rgb(26, 22, 12), tr("Cut the recording"), |app| {
-                        if let Some(p) = &app.saved {
-                            post(Event::Cut(p.clone()));
-                        }
-                    }),
-                    YELLOW,
-                    YELLOW_HOVER,
-                )
                 .observe(|me, app: &App| me.set_is_visible(app.saved.is_some())),
                 text_button(tr("Share"), tr("Share the recording"), |app| {
                     if let Some(p) = &app.saved {
@@ -1050,6 +1112,21 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                     }
                 })
                 .observe(|me, app: &App| me.set_is_visible(app.saved.is_some() && platform::can_share())),
+                text_button(show_in_folder(), tr("Show the recording in its folder"), |app| {
+                    if let Some(p) = &app.saved {
+                        show_file(p);
+                    }
+                })
+                .observe(|me, app: &App| me.set_is_visible(app.saved.is_some())),
+                SkiaLayer::new()
+                    .width_request(1)
+                    .height_request(20)
+                    .margin((4, 0))
+                    .vertical_options(LayoutOptions::Center)
+                    .background_color(CHIP_HOVER)
+                    .observe(|me, app: &App| me.set_is_visible(app.saved.is_some())),
+                record_button(tr("Record again"), tr("Record the same area again")).observe(|me, app: &App| me.set_is_visible(app.area_kept)),
+                text_button(tr("New"), tr("Pick another area for the next recording"), |_| post(Event::NewArea)).tooltip(tr("Pick another area for the next recording")),
                 red_cross(tr("Close"), dismiss),
             )),
             bar_row(&[Mode::Failed]).children((
@@ -1065,19 +1142,72 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
         ))
 }
 
-/// The bar's width, points: wide enough for the waiting bar's words in the current language.
+/// The bar's width, points, for what it says now in the current language. While a take is under way
+/// one width holds the clock, the countdown and the question.
 // ponytail: widths estimated from character counts (OpenSans averages about 0.55 em); measure the
 // texts with the font if a language ever overflows.
-fn bar_width() -> f32 {
+fn bar_width(app: &App) -> f32 {
     let chars = |t: &str| t.chars().count() as f32;
     let pill = |t: &str| chars(t) * 7.2 + 20.0;
-    let note = chars(tr("Saved!")).max(chars(tr("Cancelled"))) * 8.3;
-    // Padding, the two square buttons and the spacing between six items.
-    (134.0 + GRIP + note + pill(tr("New")) + pill(tr("Cut")) + pill(show_in_folder()) + pill(tr("Share"))).max(BAR.0)
+    let text = |t: &str| if t.is_empty() { 0.0 } else { chars(t) * 9.0 + 14.0 };
+    let icon = 32.0;
+    // The row's padding, and 8 between its items.
+    let row = |items: &[f32]| 20.0 + GRIP + items.iter().sum::<f32>() + 8.0 * (items.len() - 1) as f32;
+    // Only on Windows the bar changes its width (`fit_bar`).
+    let changes = cfg!(windows);
+    match app.mode {
+        Mode::Failed if changes => 480.0,
+        mode if mode == Mode::Saved || !changes => {
+            let mut items = vec![if changes { text(app.note) } else { text(tr("Saved!")).max(text(tr("Cancelled"))).max(text(tr("Deleted"))) }];
+            if app.saved.is_some() || !changes {
+                items.extend([pill(tr("Trim")), if platform::can_share() { pill(tr("Share")) } else { 0.0 }, pill(show_in_folder()), 9.0]);
+            }
+            if app.area_kept || !changes {
+                items.push(pill(tr("Record again")) + 18.0);
+            }
+            items.extend([pill(tr("New")), icon]);
+            row(&items).max(if changes { 0.0 } else { BAR.0 })
+        }
+        _ => row(&[text(tr("Delete this take?")), pill(tr("Delete")), pill(tr("Keep"))])
+            .max(row(&[text(tr("Recording in {count}…")) - 48.0, icon]))
+            .max(BAR.0),
+    }
 }
 
 fn bar_row(modes: &'static [Mode]) -> Build<SkiaLayout> {
-    SkiaRow::new().fill().spacing(8).padding((14 + GRIP as i32, 0, 6, 0)).observe(shown_in(modes))
+    bar_row_while(|app| modes.contains(&app.mode))
+}
+
+fn bar_row_while(shows: impl Fn(&App) -> bool + 'static) -> Build<SkiaLayout> {
+    SkiaRow::new()
+        .fill()
+        .spacing(8)
+        .padding((14 + GRIP as i32, 0, 6, 0))
+        .observe(move |me, app: &App| me.set_is_visible(shows(app)))
+}
+
+/// A bin.
+const BIN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M4 7h16M9.5 7V4.5h5V7M6 7l1 13h10l1-13M10 11v5.5M14 11v5.5" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
+
+fn bar_icon(svg: &str) -> Build<SkiaSvg> {
+    SkiaSvg::from_string(svg).width_request(18).height_request(18).center().tint_color(MUTED)
+}
+
+/// The red dot and what it records: picks an area, or takes the one the bar waits on again.
+pub(crate) fn record_button(text: &'static str, label: &'static str) -> Build<SkiaShape> {
+    SkiaShape::new()
+        .corner_radius(6)
+        .background_color(CHIP)
+        .padding((10, 6))
+        .vertical_options(LayoutOptions::Center)
+        .accessibility_role(Aria::BUTTON)
+        .accessibility_label(label)
+        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { CHIP_HOVER } else { CHIP }))
+        .on_tapped(|_me, _app: &mut App, _cx| post(Event::Record))
+        .children(SkiaRow::new().spacing(7).children((
+            SkiaShape::new().shape_type(ShapeType::Circle).width_request(11).height_request(11).background_color(RED).vertical_options(LayoutOptions::Center),
+            SkiaLabel::new(text).font_size(13).text_color(TEXT).vertical_options(LayoutOptions::Center),
+        )))
 }
 
 /// Width of the grip at the bar's left end.
@@ -1129,8 +1259,7 @@ pub(crate) fn icon_button<C: Control>(icon: Build<C>, label: &'static str, run: 
         .children(icon)
 }
 
-/// The main action's pill in the brand yellow.
-#[cfg(windows)]
+/// The main action's pill in the brand yellow, dark text on it.
 pub(crate) fn yellow_button(text: &'static str, label: &'static str, run: impl Fn(&mut App, &mut Cx) + 'static) -> Build<SkiaShape> {
     tinted(text_button_in(text, Color::from_rgb(26, 22, 12), label, |_| {}), YELLOW, YELLOW_HOVER).on_tapped(move |_me, app: &mut App, cx| run(app, cx))
 }
@@ -1172,7 +1301,7 @@ fn about_face() -> Build<SkiaLayout> {
                     )),
                 )),
                 SkiaLabel::new(if cfg!(target_os = "emscripten") {
-                    tr("Cuts a video to the exact frame. On the web, your video never leaves your computer.")
+                    tr("Trims a video to the exact frame. On the web, your video never leaves your computer.")
                 } else {
                     tr("Records part of the screen at 60 fps with sound, as an MP4 ready to share.")
                 })
@@ -1225,7 +1354,7 @@ fn about_face() -> Build<SkiaLayout> {
                                     me.set_text(trf("DrawnCut {version} is out", &[("version", &update.version)]))
                                 }
                             }),
-                        text_button(tr("Download"), tr("Download the new version"), |_app| post(Event::GetUpdate)),
+                        yellow_button(tr("Download"), tr("Download the new version"), |_app, _cx| post(Event::GetUpdate)),
                     )),
                 // The rest of the panel's height, the button in its bottom right corner.
                 SkiaLayer::new().fill_x().fill_y().children(
@@ -1237,12 +1366,55 @@ fn about_face() -> Build<SkiaLayout> {
     ))
 }
 
+/// The first start ever: the one thing to know, where the video goes, and a way to try it now.
+fn welcome_face() -> Build<SkiaLayout> {
+    let small = |t: &'static str| SkiaLabel::new(t).font_size(14).text_color(MUTED).fill_x();
+    panel_host(Mode::Welcome, WELCOME_PANEL, tr("Welcome to DrawnCut"), SkiaLayer::new().fill().children(
+        SkiaStack::new().fill().spacing(12).padding(28).children((
+            SkiaRow::new().fill_x().spacing(18).children((
+                SkiaSvg::from_string(include_str!("../brand/icon-desktop.svg")).width_request(64).height_request(64).accessibility_role(Aria::PRESENTATION),
+                SkiaLabel::new("")
+                    .font_size(22)
+                    .text_color(TEXT)
+                    .fill_x()
+                    .vertical_options(LayoutOptions::Center)
+                    .system_font_fallback(true)
+                    .accessibility_role(Aria::HEADING)
+                    .observe(|me, app: &App| me.set_text(trf("Press {key}, then click a window", &[("key", &settings::shown(&app.settings.hotkey))]))),
+            )),
+            SkiaLabel::new("")
+                .font_size(15)
+                .text_color(TEXT)
+                .fill_x()
+                .margin((0, 6, 0, 0))
+                .system_font_fallback(true)
+                .observe(|me, app: &App| me.set_text(trf("Or drag over any part of your screen. {key} again stops and saves.", &[("key", &settings::shown(&app.settings.hotkey))]))),
+            SkiaLabel::new("").font_size(14).text_color(MUTED).fill_x().observe(|me, app: &App| {
+                me.set_text(trf("Videos go to {folder}", &[("folder", &app.settings.folder.display().to_string())]))
+            }),
+            // The Mac has no tray: its icon sits in the menu bar.
+            small(if cfg!(target_os = "macos") { tr("DrawnCut waits in the menu bar.") } else { tr("DrawnCut waits in the tray, next to the clock.") }),
+            // The hotkey no app gave us.
+            SkiaLabel::new("").font_size(13).text_color(ERROR).fill_x().system_font_fallback(true).accessibility_live(Aria::LIVE_POLITE).observe(|me, app: &App| {
+                me.set_is_visible(!app.settings_error.is_empty());
+                me.set_text(app.settings_error.clone())
+            }),
+            SkiaLayer::new().fill_x().fill_y().children(
+                SkiaRow::new().spacing(8).horizontal_options(LayoutOptions::End).vertical_options(LayoutOptions::End).children((
+                    text_button(tr("Settings…"), tr("Settings…"), |_| post(Event::Settings)),
+                    yellow_button(tr("Try now"), tr("Try now"), |_app, _cx| post(Event::Record)),
+                )),
+            ),
+        )),
+    ))
+}
+
 /// Settings, in the order they come into play: how a recording starts, what goes into it, where
 /// it goes, then the app itself.
 fn settings_face(app: &mut App) -> Build<SkiaLayout> {
     panel_host(Mode::Settings, SETTINGS_PANEL, tr("Settings"), {
         let _ = app;
-        // Two pages: General, then Keys; the error line and Close below both.
+        // Two pages: General, then the trim window's keys; the error line below both.
         SkiaGrid::new()
             .row_definitions(vec![GridLength::Auto, GridLength::STAR, GridLength::Auto])
             .column_definitions(vec![GridLength::STAR])
@@ -1250,15 +1422,60 @@ fn settings_face(app: &mut App) -> Build<SkiaLayout> {
             .padding(24)
             .row_spacing(10)
             .children((
-                SkiaRow::new()
-                    .spacing(6)
-                    .is_visible(cfg!(not(target_os = "emscripten")))
-                    .accessibility_role(Aria::TAB_LIST)
-                    .children((settings_tab(tr("General"), 0), settings_tab(tr("Keys"), 1))),
+                // In line with the rows' texts.
+                SkiaRow::new().fill_x().margin((12, 0, 0, 0)).children((
+                    SkiaRow::new()
+                        .spacing(6)
+                        .is_visible(cfg!(not(target_os = "emscripten")))
+                        .accessibility_role(Aria::TAB_LIST)
+                        .children((settings_tab(tr("General"), 0), settings_tab(tr("Keys"), 1))),
+                    SkiaLayer::new().fill_x(),
+                    // A card over another window has no title bar to close it.
+                    icon_button(cross(), tr("Close"), dismiss).observe(|me, app: &App| me.set_is_visible(app.overlay.is_some())),
+                )),
                 SkiaScroll::new().row(1).fill().content(
                     SkiaLayer::new().fill_x().children((
                         SkiaStack::new().fill_x().spacing(4).observe(|me, app: &App| me.set_is_visible(app.settings_tab == 0)).children((
+                setting_row()
+                    .accessibility_role(Aria::BUTTON)
+                    .accessibility_label(tr("Record hotkey"))
+                    .on_tapped(|_me, app: &mut App, _cx| {
+                        app.capturing = !app.capturing;
+                        app.capturing_key = None;
+                        clear_error(app);
+                    })
+                    .observe(|me, app: &App| {
+                        let key = settings::shown(&app.settings.hotkey);
+                        me.set_accessibility_hint(if app.capturing {
+                            tr("Press the new key combination, Esc to keep the current one").into()
+                        } else {
+                            trf("{key}. Press to change it", &[("key", &key)])
+                        });
+                    })
+                    .children(
+                        setting_text(tr("Record hotkey"), tr("Press once to start, again to stop")).children(
+                            SkiaShape::new()
+                                .corner_radius(6)
+                                .background_color(CHIP)
+                                .padding((10, 6))
+                                .vertical_options(LayoutOptions::Center)
+                                .accessibility_role(Aria::PRESENTATION)
+                                .children(SkiaLabel::new("").font_size(13).text_color(TEXT).system_font_fallback(true).observe(|me, app: &App| {
+                                    me.set_text(if app.capturing {
+                                        tr("Press keys…").to_string()
+                                    } else {
+                                        settings::shown(&app.settings.hotkey)
+                                    })
+                                })),
+                        ),
+                    ),
                 shape_row(),
+                check_row(
+                    tr("Keep last selection"),
+                    tr("Record the same area again right away"),
+                    |a| a.settings.keep_area,
+                    |a| a.settings.keep_area = !a.settings.keep_area,
+                ),
                 check_row(
                     tr("3-2-1 countdown"),
                     "",
@@ -1300,12 +1517,7 @@ fn settings_face(app: &mut App) -> Build<SkiaLayout> {
                                 .children(SkiaLabel::new(tr("Change…")).font_size(13).text_color(TEXT)),
                         )),
                     ),
-                check_row(
-                    tr("Keep last selection"),
-                    tr("Record the same area again right away"),
-                    |a| a.settings.keep_area,
-                    |a| a.settings.keep_area = !a.settings.keep_area,
-                ),
+                SkiaLayer::new().fill_x().height_request(1).margin((12, 8)).background_color(CHIP),
                 language_row(app),
                 check_row(
                     if cfg!(target_os = "macos") { tr("Open at login") } else { tr("Start with Windows") },
@@ -1328,40 +1540,6 @@ fn settings_face(app: &mut App) -> Build<SkiaLayout> {
                 }),
                         )),
                         SkiaStack::new().fill_x().spacing(4).observe(|me, app: &App| me.set_is_visible(app.settings_tab == 1)).children((
-                setting_row()
-                    .accessibility_role(Aria::BUTTON)
-                    .accessibility_label(tr("Record hotkey"))
-                    .on_tapped(|_me, app: &mut App, _cx| {
-                        app.capturing = !app.capturing;
-                        app.capturing_key = None;
-                        clear_error(app);
-                    })
-                    .is_visible(cfg!(not(target_os = "emscripten")))
-                    .observe(|me, app: &App| {
-                        let key = settings::shown(&app.settings.hotkey);
-                        me.set_accessibility_hint(if app.capturing {
-                            tr("Press the new key combination, Esc to keep the current one").into()
-                        } else {
-                            trf("{key}. Press to change it", &[("key", &key)])
-                        });
-                    })
-                    .children(
-                        setting_text(tr("Record hotkey"), tr("Press once to start, again to stop")).children(
-                            SkiaShape::new()
-                                .corner_radius(6)
-                                .background_color(CHIP)
-                                .padding((10, 6))
-                                .vertical_options(LayoutOptions::Center)
-                                .accessibility_role(Aria::PRESENTATION)
-                                .children(SkiaLabel::new("").font_size(13).text_color(TEXT).system_font_fallback(true).observe(|me, app: &App| {
-                                    me.set_text(if app.capturing {
-                                        tr("Press keys…").to_string()
-                                    } else {
-                                        settings::shown(&app.settings.hotkey)
-                                    })
-                                })),
-                        ),
-                    ),
                             cut_key_row(tr("Play / Pause"), CutKey::Play),
                             cut_key_row(tr("Previous frame"), CutKey::Previous),
                             cut_key_row(tr("Next frame"), CutKey::Next),
@@ -1372,17 +1550,18 @@ fn settings_face(app: &mut App) -> Build<SkiaLayout> {
                         )),
                     )),
                 ),
-                SkiaRow::new().row(2).fill_x().spacing(12).children((
-                    SkiaLabel::new("")
-                        .font_size(13)
-                        .text_color(RED)
-                        .fill_x()
-                        .system_font_fallback(true)
-                        .vertical_options(LayoutOptions::Center)
-                        .accessibility_live(Aria::LIVE_POLITE)
-                        .observe(|me, app: &App| me.set_text(app.settings_error.clone())),
-                    text_button(tr("Close"), tr("Close"), dismiss),
-                )),
+                SkiaLabel::new("")
+                    .row(2)
+                    .font_size(13)
+                    .text_color(ERROR)
+                    .fill_x()
+                    .margin((12, 0))
+                    .system_font_fallback(true)
+                    .accessibility_live(Aria::LIVE_POLITE)
+                    .observe(|me, app: &App| {
+                        me.set_is_visible(!app.settings_error.is_empty());
+                        me.set_text(app.settings_error.clone())
+                    }),
             ))
     })
 }
@@ -1892,7 +2071,7 @@ fn make_ui(app: App, font: Option<&[u8]>) -> Ui<App> {
         }
         match app.mode {
             Mode::Picking => cancel_pick(app, cx),
-            Mode::About | Mode::Settings => dismiss(app),
+            Mode::About | Mode::Settings | Mode::Welcome => dismiss(app),
             _ => return false,
         }
         true
@@ -1971,14 +2150,15 @@ pub fn run() {
         if std::env::args().any(|a| a == "--browse") {
             post(Event::OpenFolder);
         }
-        // The first start of a new install or update opens Settings: the app lives in the tray
-        // (the menu bar), and an installer that closes leaves nothing on screen otherwise.
+        // The first start ever says how to record: the app lives in the tray (the menu bar), and an
+        // installer that closes leaves nothing on screen otherwise. An update opens nothing.
+        // `DrawnCut --welcome` shows it again.
         #[cfg(not(target_os = "emscripten"))]
-        if settings.welcomed != env!("CARGO_PKG_VERSION") {
+        if settings.welcomed.is_empty() || std::env::args().any(|a| a == "--welcome") {
             let mut s = settings.clone();
             s.welcomed = env!("CARGO_PKG_VERSION").into();
             s.save();
-            post(Event::Settings);
+            post(Event::Welcome);
         }
         let mut settings = settings;
         settings.welcomed = env!("CARGO_PKG_VERSION").into();
@@ -2100,8 +2280,9 @@ mod tests {
     #[test]
     fn a_take_ends_only_by_its_own_worker() {
         i18n::set("en");
-        let size = (bar_width(), BAR.1);
-        let mut h = host_with(App { mode: Mode::Recording, round: 2, ..App::default() }, size, 1.0);
+        let app = App { mode: Mode::Recording, round: 2, ..App::default() };
+        let size = (bar_width(&app), BAR.1);
+        let mut h = host_with(app, size, 1.0);
         send(&mut h, Event::Finished(1, Err("cancelled".into())));
         assert_eq!(h.ui.state.mode, Mode::Recording, "an old take's end stops nothing");
         send(&mut h, Event::Finished(2, Err("disk full".into())));
@@ -2164,16 +2345,47 @@ mod tests {
     #[test]
     fn the_bar_offers_recording_actions_only_with_a_recording() {
         i18n::set("en");
-        let size = (bar_width(), BAR.1);
         let recorded = App { mode: Mode::Saved, note: tr("Saved!"), saved: Some("C:/v/a.mp4".into()), ..App::default() };
+        let size = (bar_width(&recorded), BAR.1);
         let l = labels(&mut host_with(recorded, size, 1.0));
-        for want in ["Cut the recording", "Show the recording in its folder"] {
+        for want in ["Trim the recording", "Show the recording in its folder"] {
             assert!(l.iter().any(|x| x == want), "missing {want}: {l:?}");
         }
         let waiting = App { mode: Mode::Saved, area_kept: true, ..App::default() };
+        let size = (bar_width(&waiting), BAR.1);
         let l = labels(&mut host_with(waiting, size, 1.0));
-        for gone in ["Cut the recording", "Show the recording in its folder", "Share the recording"] {
+        for gone in ["Trim the recording", "Show the recording in its folder", "Share the recording"] {
             assert!(!l.iter().any(|x| x == gone), "{gone} shown with nothing recorded: {l:?}");
+        }
+    }
+
+    /// Taps the control a screen reader calls `label` (a window at 100 %).
+    fn tap_label(h: &mut Headless<App>, label: &str) {
+        let all = labels(h);
+        let r = h.ui.accessibility_nodes().iter().find(|n| n.label == label).unwrap_or_else(|| panic!("no {label}: {all:?}")).rect;
+        h.tap(r.center_x(), r.center_y());
+        h.settle();
+    }
+
+    /// The bin drops a take of a few seconds at once; a longer one it asks about, the bar keeping
+    /// its width, and Keep goes on recording.
+    #[test]
+    fn a_long_take_is_deleted_only_after_a_question() {
+        i18n::set("en");
+        for (seconds, asks) in [(3, false), (6, true)] {
+            let app = App { mode: Mode::Recording, taken: Duration::from_secs(seconds), ..App::default() };
+            let width = bar_width(&app);
+            let mut h = host_with(app, (width, BAR.1), 1.0);
+            tap_label(&mut h, "Delete this recording");
+            assert_eq!((h.ui.state.asks, h.ui.state.mode == Mode::Recording), (asks, asks), "{seconds} s");
+            if asks {
+                assert_eq!(bar_width(&h.ui.state), width);
+                tap_label(&mut h, "Keep recording");
+                assert_eq!((h.ui.state.asks, h.ui.state.mode), (false, Mode::Recording), "Keep goes on");
+                tap_label(&mut h, "Delete this recording");
+                tap_label(&mut h, "Delete this recording");
+                assert_ne!(h.ui.state.mode, Mode::Recording, "deleted");
+            }
         }
     }
 
@@ -2234,15 +2446,20 @@ mod tests {
         assert_eq!(h.ui.state.menu.open, Some(crate::menu::HAMBURGER), "narrow: F10 opens the drawer");
     }
 
-    /// Close sits whole in the bottom right corner of each panel, and it and Esc close the panel.
+    /// Esc closes each panel, About's button too; Settings has one only as a card over a window,
+    /// where no title bar closes it.
     #[test]
     fn panels_close_by_button_and_escape() {
-        for (mode, size) in [(Mode::About, PANEL), (Mode::Settings, SETTINGS_PANEL)] {
-            let mut h = host(mode, size, 1.0);
-            // 24-28 pt padding, a ~30 pt button: its middle is about 45 pt from the corner.
-            h.tap(size.0 - 55.0, size.1 - 45.0);
-            h.settle();
-            assert_eq!(h.ui.state.mode, Mode::Idle, "{mode:?}: Close");
+        i18n::set("en");
+        let mut h = host(Mode::About, PANEL, 1.0);
+        tap_label(&mut h, "Close");
+        assert_eq!(h.ui.state.mode, Mode::Idle);
+        assert!(!labels(&mut host(Mode::Settings, SETTINGS_PANEL, 1.0)).iter().any(|l| l == "Close"));
+        let mut h = host(Mode::Cutter, cutter::SIZE, 1.0);
+        send(&mut h, Event::Settings);
+        tap_label(&mut h, "Close");
+        assert_eq!((h.ui.state.mode, h.ui.state.overlay), (Mode::Cutter, None));
+        for (mode, size) in [(Mode::About, PANEL), (Mode::Settings, SETTINGS_PANEL), (Mode::Welcome, WELCOME_PANEL)] {
             let mut h = host(mode, size, 1.0);
             h.press_key("Escape");
             h.settle();
@@ -2257,11 +2474,13 @@ mod tests {
         unsafe { std::env::set_var("APPDATA", std::env::temp_dir().join("drawncut-tests")) };
         let mut h = host(Mode::Settings, SETTINGS_PANEL, 1.25);
         assert!(h.ui.state.settings.sound);
-        // "Record sound": its box at the right, its title at the left (pixels at 125 %).
-        h.tap(617.0, 242.0);
+        labels(&mut h);
+        let r = h.ui.accessibility_nodes().iter().find(|n| n.label == "Record sound").unwrap().rect;
+        // Its box at the right, its title at the left.
+        h.tap((r.right - 24.0) * 1.25, r.center_y() * 1.25);
         h.settle();
         assert!(!h.ui.state.settings.sound, "box");
-        h.tap(375.0, 242.0);
+        h.tap((r.left + 40.0) * 1.25, r.center_y() * 1.25);
         h.settle();
         assert!(h.ui.state.settings.sound, "row");
     }
@@ -2307,13 +2526,25 @@ mod tests {
         let dir = std::env::var("DRAWNCUT_TEST_PNG").unwrap_or_else(|_| ".".into());
         for (lang, _) in i18n::LANGUAGES {
             i18n::set(lang);
-            for (mode, size, name) in [
-                (Mode::Settings, SETTINGS_PANEL, "settings"),
-                (Mode::About, PANEL, "about"),
-                (Mode::Saved, (bar_width(), BAR.1), "bar"),
-                (Mode::Countdown, (bar_width(), BAR.1), "countdown"),
+            let saved = Some(PathBuf::from("C:/v/a.mp4"));
+            for (name, app) in [
+                ("settings", App { mode: Mode::Settings, ..App::default() }),
+                ("about", App { mode: Mode::About, ..App::default() }),
+                ("welcome", App { mode: Mode::Welcome, ..App::default() }),
+                ("countdown", App { mode: Mode::Countdown, count: 3, ..App::default() }),
+                ("recording", App { mode: Mode::Recording, elapsed: "01:05".into(), ..App::default() }),
+                ("delete", App { mode: Mode::Recording, asks: true, ..App::default() }),
+                ("saved", App { mode: Mode::Saved, note: tr("Saved!"), saved: saved.clone(), area_kept: true, ..App::default() }),
+                ("saved-new", App { mode: Mode::Saved, note: tr("Saved!"), saved, ..App::default() }),
+                ("waiting", App { mode: Mode::Saved, area_kept: true, ..App::default() }),
+                ("cancelled", App { mode: Mode::Saved, note: tr("Cancelled"), area_kept: true, ..App::default() }),
             ] {
-                let app = App { mode, note: tr("Cancelled"), count: 3, ..App::default() };
+                let size = match app.mode {
+                    Mode::Settings => SETTINGS_PANEL,
+                    Mode::About => PANEL,
+                    Mode::Welcome => WELCOME_PANEL,
+                    _ => (bar_width(&app), BAR.1),
+                };
                 let mut h = host_with(app, size, 1.25);
                 h.hover(200.0, 150.0);
                 h.settle();
@@ -2908,6 +3139,10 @@ mod tests {
         assert_eq!(h.ui.state.browser.chosen_name(), "Voice over.wav");
         let at = h.ui.state.browser.position();
         assert!(at > 0 && at < 30_000_000, "plays from its start: {at}");
+        // Paused: a tap waits for a still screen, and on a busy computer the playing sound asks for
+        // the next frame before this one is drawn.
+        h.press_key("Space");
+        assert!(!h.ui.state.browser.playing());
         for (view, file) in [("Thumbnails with details", "browser-tiles"), ("Big thumbnails", "browser-big")] {
             labels(&mut h);
             let id = h.ui.accessibility_nodes().iter().find(|n| n.label == view).unwrap().control;

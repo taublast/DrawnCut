@@ -5,6 +5,8 @@ Prototype first: test recording quality. Items found on the way, one line each, 
 ## Recording
 - Microphone as a second sound source (mix or separate track).
 - Area across two monitors (two capture sessions combined); today the area stays on the monitor under the mouse.
+- Click highlight: a ring where the mouse clicks.
+- "Smaller file" switch for a cut.
 - Default sound device switched while recording: follow it.
 - Monitors above 60 Hz: option for 120 fps output.
 - Encoder settings from measurements: rate control mode, GOP length, bitrate per resolution.

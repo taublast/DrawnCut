@@ -172,8 +172,8 @@ pub struct Settings {
     pub key_play: String,
     pub key_previous: String,
     pub key_next: String,
-    /// The version that last opened Settings at its first start: a new install or update opens
-    /// them once, so the user sees the app is running (it lives in the tray / menu bar).
+    /// The version at the last change of these settings; empty = never started, which shows the
+    /// welcome card.
     pub welcomed: String,
     pub browsing: Browsing,
 }
@@ -206,7 +206,7 @@ impl Default for Settings {
             hotkey: if cfg!(target_os = "macos") { "Super+4" } else { "Alt+4" }.into(),
             countdown: false,
             sound: true,
-            cursor: false,
+            cursor: true,
             folder: platform::videos_folder(),
             keep_area: false,
             updates: true,

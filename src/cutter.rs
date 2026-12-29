@@ -74,7 +74,7 @@ impl Cut {
 
 /// "01:05.32", with hours past an hour.
 pub fn time_text(t: i64) -> String {
-    let cs = t.max(0) / 100_000;
+    let cs = (t.max(0) + 50_000) / 100_000;
     let s = cs / 100;
     if s >= 3600 {
         format!("{}:{:02}:{:02}.{:02}", s / 3600, s / 60 % 60, s % 60, cs % 100)
@@ -103,7 +103,7 @@ impl Cutter {
 
 /// The file picker for a video to cut, at the recordings folder.
 pub fn choose(app: &App) {
-    platform::pick_file(&app.settings.folder, tr("Choose a video to cut"), tr("Videos"), |p| post(Event::VideoChosen(p)));
+    platform::pick_file(&app.settings.folder, tr("Choose a video to trim"), tr("Videos"), |p| post(Event::VideoChosen(p)));
 }
 
 /// Opens `path` in the cutter window, in place of the video open there.
@@ -450,7 +450,7 @@ pub fn save(app: &mut App) {
 
 /// Another video asked for while a cut is being written.
 pub fn busy(app: &mut App) {
-    app.cutter.note = tr("Wait until the cut is saved").to_string();
+    app.cutter.note = tr("Wait until the video is saved").to_string();
     app.cutter.note_tone = Tone::Bad;
 }
 
@@ -649,19 +649,19 @@ fn empty_state() -> Build<SkiaShape> {
                     .observe(|me, app: &App| me.set_is_visible(cfg!(target_os = "emscripten") && !app.short)),
                 SkiaShape::new()
                     .corner_radius(8)
-                    .background_color(app::CHOSEN)
+                    .background_color(app::YELLOW)
                     .padding((22, 11))
                     .horizontal_options(LayoutOptions::Center)
                     .accessibility_role(Aria::BUTTON)
                     .accessibility_label(tr("Choose a video"))
-                    .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { app::CHOSEN_HOVER } else { app::CHOSEN }))
+                    .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { app::YELLOW_HOVER } else { app::YELLOW }))
                     .on_tapped(|_me, app: &mut App, _cx| choose(app))
-                    .children(SkiaLabel::new(tr("Choose a video")).font_size(15).text_color(Color::WHITE)),
+                    .children(SkiaLabel::new(tr("Choose a video")).font_size(15).text_color(app::ON_YELLOW)),
                 // The desktop players read no WebM.
                 SkiaLabel::new(if cfg!(target_os = "emscripten") {
-                    tr("MP4, MOV or WebM. Cut it frame exact, save it as MP4.")
+                    tr("MP4, MOV or WebM. Trim it frame exact, save it as MP4.")
                 } else {
-                    tr("MP4 or MOV. Cut it frame exact, save it as MP4.")
+                    tr("MP4 or MOV. Trim it frame exact, save it as MP4.")
                 })
                     .font_size(13)
                     .text_color(app::MUTED)
@@ -740,24 +740,23 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                         me.set_text(position_text(app));
                     }),
                 SkiaRow::new().spacing(6).center().children((
-                    // Undo, redo; then the kept part's start and end here; then playback.
+                    // Undo, redo; then, as along the timeline, the kept part's start here, playback, its end here.
                     // A narrow window (a phone) keeps the marks and the player; Undo and Redo stay in its menu.
                     app::icon_button(icon(UNDO), undo_hint(), |_| post(Event::CutKey("Undo")))
                         .observe(|me, app: &App| {
                             me.set_is_visible(!narrow(app));
-                            me.set_opacity(if app.cutter.undo.is_empty() { 0.5 } else { 1.0 })
+                            usable(me, !app.cutter.undo.is_empty())
                         }),
                     app::icon_button(icon(REDO), redo_hint(), |_| post(Event::CutKey("Redo")))
                         .observe(|me, app: &App| {
                             me.set_is_visible(!narrow(app));
-                            me.set_opacity(if app.cutter.redo.is_empty() { 0.5 } else { 1.0 })
+                            usable(me, !app.cutter.redo.is_empty())
                         }),
-                    app::icon_button(icon(MARK_START), tr("Start the cut at this frame (I)"), |_| post(Event::CutKey("KeyI")))
+                    app::icon_button(icon(MARK_START), tr("Set start at this frame (I)"), |_| post(Event::CutKey("KeyI")))
                         .observe(|me, app: &App| me.set_margin(if narrow(app) { (0.0, 0.0, 0.0, 0.0) } else { (16.0, 0.0, 0.0, 0.0) })),
-                    app::icon_button(icon(MARK_END), tr("End the cut at this frame (O)"), |_| post(Event::CutKey("KeyO"))),
                     app::icon_button(
                         SkiaSvg::from_string(STEP_BACK).width_request(16).height_request(16).center().tint_color(app::TEXT),
-                        tr("Go to the start of the cut (Home)"),
+                        tr("Go to start (Home)"),
                         |_| post(Event::CutKey("Home")),
                     )
                     .observe(|me, app: &App| me.set_margin(if narrow(app) { (0.0, 0.0, 0.0, 0.0) } else { (10.0, 0.0, 0.0, 0.0) })),
@@ -782,10 +781,11 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                     ),
                     app::icon_button(
                         SkiaSvg::from_string(STEP_ON).width_request(16).height_request(16).center().tint_color(app::TEXT),
-                        tr("Go to the end of the cut (End)"),
+                        tr("Go to end (End)"),
                         |_| post(Event::CutKey("End")),
                     ),
-               
+                    app::icon_button(icon(MARK_END), tr("Set end at this frame (O)"), |_| post(Event::CutKey("KeyO")))
+                        .observe(|me, app: &App| me.set_margin(if narrow(app) { (0.0, 0.0, 0.0, 0.0) } else { (10.0, 0.0, 0.0, 0.0) })),
                 )),
                 SkiaRow::new()
                     .spacing(8)
@@ -843,7 +843,7 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
                             app.cutter.note.clone()
                         })
                     }),
-                app::text_button(app::show_in_folder(), tr("Show the cut in its folder"), |app| {
+                app::text_button(app::show_in_folder(), tr("Show the trimmed video in its folder"), |app| {
                     if let Some(p) = &app.cutter.saved {
                         app::show_file(p);
                     }
@@ -855,8 +855,14 @@ fn editor(app: &mut App) -> Build<SkiaLayout> {
         ))
 }
 
+/// A button with nothing to do now is dimmed, to a screen reader too.
+fn usable(me: &mut Mut<SkiaShape>, on: bool) {
+    me.set_opacity(if on { 1.0 } else { 0.5 });
+    me.set_accessibility_can_interact(Some(on));
+}
+
 fn share_button() -> Build<SkiaShape> {
-    app::text_button(tr("Share"), tr("Share the cut"), |app| {
+    app::text_button(tr("Share"), tr("Share the trimmed video"), |app| {
         if let Some(p) = &app.cutter.saved {
             platform::share(p);
         }
@@ -865,21 +871,9 @@ fn share_button() -> Build<SkiaShape> {
 }
 
 fn save_button() -> Build<SkiaShape> {
-    SkiaShape::new()
-        .corner_radius(6)
-        .background_color(app::CHOSEN)
-        .padding((14, 6))
-        .vertical_options(LayoutOptions::Center)
-        .accessibility_role(Aria::BUTTON)
-        .accessibility_label(tr("Save cut"))
+    app::yellow_button(tr("Save"), tr("Save"), |app, _cx| save(app))
         .accessibility_hint(tr("Saves the kept part as a new video next to the original"))
-        .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { app::CHOSEN_HOVER } else { app::CHOSEN }))
-        .on_tapped(|_me, app: &mut App, _cx| save(app))
-        .observe(|me, app: &App| {
-            let ready = app.cutter.cut.is_some() && !app.cutter.saving;
-            me.set_opacity(if ready { 1.0 } else { 0.5 });
-        })
-        .children(SkiaLabel::new(tr("Save cut")).font_size(13).text_color(Color::WHITE))
+        .observe(|me, app: &App| usable(me, app.cutter.cut.is_some() && !app.cutter.saving))
 }
 
 // ---------------------------------------------------------------- the preview
@@ -1031,6 +1025,10 @@ impl Control for Timeline {
 
     fn accessibility_role(&self) -> Option<&'static str> {
         Some(Aria::SLIDER)
+    }
+
+    fn accessibility_can_interact(&self) -> Option<bool> {
+        Some(self.duration > 0)
     }
 
     fn accessibility_label(&self) -> Option<std::borrow::Cow<'_, str>> {

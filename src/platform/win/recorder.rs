@@ -159,7 +159,7 @@ impl Recorder {
         let _ = std::thread::Builder::new().name("encoder warm-up".into()).spawn(|| unsafe {
             let path = std::env::temp_dir().join(format!("DrawnCut warm-up {}.mp4", std::process::id()));
             if let Ok((device, _context)) = shared_device() {
-                drop(Encoder::new(&device, &path, 640, 360, (FPS as u32, 1), Some((audio::RATE, audio::CHANNELS))));
+                drop(Encoder::new(&device, &path, 640, 360, (FPS as u32, 1), Some((audio::RATE, audio::CHANNELS)), u32::MAX));
             }
             let _ = std::fs::remove_file(&path);
         });
@@ -206,7 +206,7 @@ unsafe fn record(monitor: isize, area: RectI, options: RecordOptions, clock: &Cl
         // An armed recording gets its encoder ready and waits here (the countdown).
         let mut encoder = None;
         if !clock.go.load(Relaxed) {
-            encoder = Some(Encoder::new(&device, path, w, h, (FPS as u32, 1), options.sound.then_some((audio::RATE, audio::CHANNELS)))?);
+            encoder = Some(Encoder::new(&device, path, w, h, (FPS as u32, 1), options.sound.then_some((audio::RATE, audio::CHANNELS)), u32::MAX)?);
             pipe.lock().unwrap().encoding = true;
             while !clock.go.load(Relaxed) {
                 if stop.load(Relaxed) {
@@ -232,7 +232,7 @@ unsafe fn record(monitor: isize, area: RectI, options: RecordOptions, clock: &Cl
         // Otherwise the encoder starts now, while the first frames wait for it.
         let mut encoder = match encoder {
             Some(e) => e,
-            None => Encoder::new(&device, path, w, h, (FPS as u32, 1), options.sound.then_some((audio::RATE, audio::CHANNELS)))?,
+            None => Encoder::new(&device, path, w, h, (FPS as u32, 1), options.sound.then_some((audio::RATE, audio::CHANNELS)), u32::MAX)?,
         };
         {
             let mut pipe = pipe.lock().unwrap();
@@ -605,8 +605,9 @@ pub(super) struct Encoder {
 
 impl Encoder {
     /// An MP4 writer: H.264 at `fps` (numerator, denominator) from NV12 textures of `device`, and
-    /// AAC from 16-bit PCM at `sound` (rate, channels) when there is sound.
-    pub(super) unsafe fn new(device: &ID3D11Device, path: &std::path::Path, w: u32, h: u32, fps: (u32, u32), sound: Option<(u32, u32)>) -> Result<Self> {
+    /// AAC from 16-bit PCM at `sound` (rate, channels) when there is sound. The picture gets no more
+    /// than `most` bits a second.
+    pub(super) unsafe fn new(device: &ID3D11Device, path: &std::path::Path, w: u32, h: u32, fps: (u32, u32), sound: Option<(u32, u32)>, most: u32) -> Result<Self> {
         unsafe {
             let (mut token, mut manager) = (0u32, None);
             MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
@@ -623,7 +624,7 @@ impl Encoder {
             let writer = MFCreateSinkWriterFromURL(&HSTRING::from(path), None, &attributes)?;
 
             // About 0.2 bits per pixel per frame: 25 Mbps at 1080p60, sharp enough for UI and games.
-            let bitrate = ((w as f64 * h as f64 * fps.0 as f64 / fps.1.max(1) as f64 * 0.2) as u32).clamp(4_000_000, 120_000_000);
+            let bitrate = ((w as f64 * h as f64 * fps.0 as f64 / fps.1.max(1) as f64 * 0.2) as u32).clamp(4_000_000, 120_000_000).min(most);
             let video_type = |subtype: &windows::core::GUID| -> Result<IMFMediaType> {
                 let t = MFCreateMediaType()?;
                 t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;

@@ -264,6 +264,8 @@ pub struct Browser {
     drag_from: f32,
     moving: Option<(Column, f32, f32)>,
     popup: Option<PopupId>,
+    /// A column was picked to sort by: it goes for the recordings too.
+    sort_picked: bool,
     /// The address just lost the keyboard: the Escape that did it does no more.
     address_left: bool,
     /// A video is open in the trim window under the browser: closing goes back to it.
@@ -691,7 +693,7 @@ fn learned(app: &mut App, cx: &mut Cx, id: usize, meta: Option<Meta>, picture: O
         // Sorted by what the files say of themselves: in order once all have said it.
         if b.missing == 0 {
             let late = std::mem::take(&mut b.late);
-            if matches!(app.settings.browsing.sort, Column::Length | Column::Dimensions | Column::FrameRate | Column::BitRate) {
+            if matches!(sorted(app).0, Column::Length | Column::Dimensions | Column::FrameRate | Column::BitRate) {
                 if late.is_empty() {
                     return sort_again(app, cx);
                 }
@@ -878,9 +880,17 @@ fn forget_pictures(b: &mut Browser, near: usize) {
     }
 }
 
+/// The column the files go by, and whether from the greatest: the recordings from the newest until
+/// another order is picked, other folders as picked last.
+fn sorted(app: &App) -> (Column, bool) {
+    let s = &app.settings.browsing;
+    let recordings = app.browser.folder.as_ref() == Some(&app.settings.folder);
+    if recordings && !app.browser.sort_picked { (Column::Modified, true) } else { (s.sort, s.descending) }
+}
+
 /// Folders first, then by the column chosen; equal ones by name.
 fn arrange(app: &mut App) {
-    let (sort, descending) = (app.settings.browsing.sort, app.settings.browsing.descending);
+    let (sort, descending) = sorted(app);
     let b = &mut app.browser;
     let files = &b.files;
     b.order = (0..files.len()).filter(|i| !files[*i].gone).collect();
@@ -921,8 +931,10 @@ fn sort_again(app: &mut App, cx: &mut Cx) {
 /// A click on a column's name: by it, or the other way round when it is by it already. Names go
 /// from A on, sizes, times and dates from the greatest.
 fn sort_by(app: &mut App, cx: &mut Cx, column: Column) {
+    let (sort, descending) = sorted(app);
+    app.browser.sort_picked = true;
     let s = &mut app.settings.browsing;
-    s.descending = if s.sort == column { !s.descending } else { !matches!(column, Column::Name | Column::Type) };
+    s.descending = if sort == column { !descending } else { !matches!(column, Column::Name | Column::Type) };
     s.sort = column;
     app.settings.save();
     sort_again(app, cx);
@@ -1764,25 +1776,34 @@ fn tool_button(label: &'static str, on: impl Fn(&App) -> bool + 'static, run: im
         .accessibility_role(Aria::BUTTON)
         .accessibility_label(label)
         .tooltip(label)
-        .observe(move |me, app: &App| me.set_opacity(if on(app) { 1.0 } else { 0.4 }))
+        .observe(move |me, app: &App| {
+            let on = on(app);
+            me.set_opacity(if on { 1.0 } else { 0.4 });
+            me.set_accessibility_can_interact(Some(on));
+        })
         .on_hovered(|me, _app: &mut App, _cx, on| me.set_background_color(if on { CHIP_HOVER } else { CHIP }))
         .on_tapped(move |_me, app: &mut App, cx| run(app, cx))
 }
 
-/// Where you are at the left, as every file window: back, forward, up, refresh, your folder; the
-/// address; another folder; then how the files show.
+/// Record; then where you are, as every file window: back, forward, up, refresh; your folder,
+/// another folder; the address; how the files show; settings at the end.
 fn toolbar(app: &mut App) -> Build<SkiaLayout> {
     SkiaRow::new().fill().spacing(6).accessibility_role(Aria::GROUP).accessibility_label(tr("Folder")).children((
-        tool(Shape::Back, tr("Back (Alt+Left)"), |app| !app.browser.back.is_empty(), |app, _| go_back(app)),
-        tool(Shape::Forward, tr("Forward (Alt+Right)"), |app| !app.browser.forward.is_empty(), |app, _| go_forward(app)),
-        tool(Shape::Up, tr("Up one folder (Backspace)"), |app| above(app).is_some(), |app, _| go_up(app)),
-        tool(Shape::Refresh, tr("Refresh (F5)"), |_| true, |app, _| refresh(app)),
+        app::record_button(tr("Record"), tr("Record the screen")).height_request(32),
+        gap(),
+        SkiaRow::new().spacing(6).vertical_options(LayoutOptions::Center).children((
+            tool(Shape::Back, tr("Back (Alt+Left)"), |app| !app.browser.back.is_empty(), |app, _| go_back(app)),
+            tool(Shape::Forward, tr("Forward (Alt+Right)"), |app| !app.browser.forward.is_empty(), |app, _| go_forward(app)),
+            tool(Shape::Up, tr("Up one folder (Backspace)"), |app| above(app).is_some(), |app, _| go_up(app)),
+            tool(Shape::Refresh, tr("Refresh (F5)"), |_| true, |app, _| refresh(app)),
+        )),
         // Videos, Music, Pictures and the rest.
         tool(Shape::Home, tr("User folder"), |_| true, |app, _| {
             if let Some(home) = std::env::home_dir() {
                 read(app, home, None, Step::New)
             }
         }),
+        app::text_button(tr("Select folder…"), tr("Select folder…"), |app| pick_folder(app)),
         SkiaEditor::new()
             .fill_x()
             .vertical_options(LayoutOptions::Center)
@@ -1815,8 +1836,7 @@ fn toolbar(app: &mut App) -> Build<SkiaLayout> {
                 let text = text.to_string();
                 go_to(app, cx, &text)
             }),
-        app::text_button(tr("Select folder…"), tr("Select folder…"), |app| pick_folder(app)),
-        SkiaLayer::new().width_request(1).height_request(20).margin((4, 0)).vertical_options(LayoutOptions::Center).background_color(LINE),
+        gap(),
         tool(Shape::Sort, tr("Sort"), |_| true, |app, cx| {
             let at = app.browser.sort_button;
             menu(app, cx, at.into(), sort_menu)
@@ -1836,7 +1856,14 @@ fn toolbar(app: &mut App) -> Build<SkiaLayout> {
                 view_button(Shape::Grid, tr("Big thumbnails"), View::Big),
             )),
         ),
+        gap(),
+        tool(Shape::Gear, tr("Settings…"), |_| true, |_, _| post(Event::Settings)),
     ))
+}
+
+/// A line between two groups of the toolbar.
+fn gap() -> Build<SkiaLayout> {
+    SkiaLayer::new().width_request(1).height_request(20).margin((4, 0)).vertical_options(LayoutOptions::Center).background_color(LINE)
 }
 
 fn view_button(shape: Shape, label: &'static str, view: View) -> Build<SkiaShape> {
@@ -1924,7 +1951,8 @@ fn status() -> Build<SkiaLayout> {
                     trf("Videos: {videos}  ·  Audio: {audio}  ·  Images: {images}  ·  Folders: {folders}", &counts)
                 });
             }),
-        SkiaLabel::new(tr("↑ ↓ next file  ·  Space play / pause  ·  Shift ← → 5 seconds  ·  Enter trim"))
+        SkiaLabel::new("")
+            .observe(|me, app: &App| me.set_text(key_hints(app)))
             .font_size(12)
             .text_color(MUTED)
             .max_lines(1)
@@ -1932,6 +1960,24 @@ fn status() -> Build<SkiaLayout> {
             .system_font_fallback(true)
             .vertical_options(LayoutOptions::Center),
     ))
+}
+
+/// The keys that do something now.
+fn key_hints(app: &App) -> String {
+    let b = &app.browser;
+    let mut hints = Vec::new();
+    if !b.order.is_empty() {
+        hints.push(tr("↑ ↓ next file"));
+    }
+    if b.previewed().is_some_and(|f| f.found.kind.plays()) {
+        hints.extend([tr("Space play / pause"), tr("Shift ← → 5 seconds")]);
+    }
+    match b.chosen().map(|f| f.found.kind) {
+        Some(Kind::Video) => hints.push(tr("Enter trim")),
+        Some(Kind::Folder | Kind::Drive) => hints.push(tr("Enter open")),
+        _ => {}
+    }
+    hints.join("  ·  ")
 }
 
 // ---------------------------------------------------------------- the files' views
@@ -2282,10 +2328,10 @@ fn header_cell(column: Column) -> Build<SkiaShape> {
             if moved.is_some() {
                 me.set_background_color(LINE);
             }
-            let s = &app.settings.browsing;
-            me.set_accessibility_label(if s.sort != column {
+            let (sort, descending) = sorted(app);
+            me.set_accessibility_label(if sort != column {
                 title.to_string()
-            } else if s.descending {
+            } else if descending {
                 format!("{title}, {}", tr("Descending"))
             } else {
                 format!("{title}, {}", tr("Ascending"))
@@ -2322,12 +2368,12 @@ fn header_cell(column: Column) -> Build<SkiaShape> {
                     .horizontal_text_alignment(if at_right(column) { TextAlignment::End } else { TextAlignment::Start })
                     .observe(move |me, app: &App| {
                         me.set_text(title);
-                        me.set_text_color(if app.settings.browsing.sort == column { TEXT } else { MUTED });
+                        me.set_text_color(if sorted(app).0 == column { TEXT } else { MUTED });
                     }),
                 glyph(Shape::Less, 10.0, ACCENT).vertical_options(LayoutOptions::Center).observe(move |me, app: &App| {
-                    let s = &app.settings.browsing;
-                    me.set_is_visible(s.sort == column);
-                    let shape = if s.descending { Shape::More } else { Shape::Less };
+                    let (sort, descending) = sorted(app);
+                    me.set_is_visible(sort == column);
+                    let shape = if descending { Shape::More } else { Shape::Less };
                     if me.shape != shape {
                         me.control_mut().shape = shape;
                         me.mark(Dirty::DRAW);
@@ -2427,18 +2473,20 @@ fn menu_gap() -> Detached {
 }
 
 fn sort_menu(app: &App) -> Vec<Detached> {
-    let s = &app.settings.browsing;
+    let (sort, now) = sorted(app);
     let mut lines: Vec<Detached> = COLUMNS
         .iter()
-        .map(|&(column, ..)| menu_line(column_title(column), Aria::MENU_ITEM_RADIO, Some(s.sort == column), move |app, cx| {
-            if app.settings.browsing.sort != column {
+        .map(|&(column, ..)| menu_line(column_title(column), Aria::MENU_ITEM_RADIO, Some(sort == column), move |app, cx| {
+            if sorted(app).0 != column {
                 sort_by(app, cx, column)
             }
         }))
         .collect();
     lines.push(menu_gap());
     for (title, descending) in [(tr("Ascending"), false), (tr("Descending"), true)] {
-        lines.push(menu_line(title, Aria::MENU_ITEM_RADIO, Some(s.descending == descending), move |app, cx| {
+        lines.push(menu_line(title, Aria::MENU_ITEM_RADIO, Some(now == descending), move |app, cx| {
+            app.settings.browsing.sort = sorted(app).0;
+            app.browser.sort_picked = true;
             app.settings.browsing.descending = descending;
             app.settings.save();
             sort_again(app, cx);
@@ -2599,8 +2647,10 @@ fn preview(app: &mut App) -> Build<SkiaLayout> {
                         .margin(24)
                         .observe(move |me, app: &App| me.set_is_visible(!media(app) || !app.browser.preview.error.is_empty()))
                         .children((
-                            glyph(Shape::Play, 72.0, MUTED).horizontal_options(LayoutOptions::Center).observe(|me, app: &App| {
-                                let (shape, color) = app.browser.previewed().map_or((Shape::Play, MUTED), |f| (f.found.kind.glyph(), f.found.kind.color()));
+                            glyph(Shape::Folder, 72.0, FOLDER).horizontal_options(LayoutOptions::Center).observe(|me, app: &App| {
+                                let file = app.browser.previewed();
+                                me.set_is_visible(file.is_some());
+                                let (shape, color) = file.map_or((Shape::Folder, FOLDER), |f| (f.found.kind.glyph(), f.found.kind.color()));
                                 if me.shape != shape {
                                     (me.control_mut().shape, me.control_mut().color) = (shape, color);
                                     me.mark(Dirty::DRAW);
@@ -2616,7 +2666,7 @@ fn preview(app: &mut App) -> Build<SkiaLayout> {
                                     me.set_text(match b.previewed() {
                                         _ if !b.preview.error.is_empty() => b.preview.error.clone(),
                                         Some(f) => trf("Press Enter to open {name}", &[("name", &f.found.name)]),
-                                        None => tr("Choose a file to preview it here").to_string(),
+                                        None => tr("Choose a file").to_string(),
                                     });
                                 }),
                         )),
@@ -2701,7 +2751,13 @@ fn controls(app: &mut App) -> Build<SkiaLayout> {
             glyph(Shape::Loud, 18.0, TEXT).center().observe(|me, app: &App| me.set_is_visible(volume(app) > 0.0)),
             glyph(Shape::Mute, 18.0, TEXT).center().observe(|me, app: &App| me.set_is_visible(volume(app) <= 0.0)),
         )),
-        Build::new(Track::new(Role::Volume)).width_request(84).height_request(20).vertical_options(LayoutOptions::Center).assign(&mut app.browser.level).observe(for_sound),
+        Build::new(Track::new(Role::Volume)).width_request(84).height_request(20).vertical_options(LayoutOptions::Center).assign(&mut app.browser.level).observe(|me, app: &App| {
+            for_sound(me, app);
+            // A narrow preview keeps its room for the time; the sound button stays.
+            if (app.canvas.width - 2.0 * PADDING - SPLITTER) * app.settings.browsing.preview < 360.0 {
+                me.set_is_visible(false);
+            }
+        }),
         tool(Shape::Reveal, tr("Show in Explorer"), |_| true, |app, _| {
             if let Some(f) = app.browser.previewed() {
                 platform::reveal(&f.found.path);
@@ -2750,6 +2806,7 @@ pub enum Shape {
     Pause,
     Next,
     Loud,
+    Gear,
     Mute,
     Cover,
     Wave,
@@ -2787,6 +2844,7 @@ impl Shape {
             Shape::Cover => ("M5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13A1.5 1.5 0 0 1 5.5 4zM16.5 12a4.5 4.5 0 1 1-9 0a4.5 4.5 0 0 1 9 0zM12.4 12a.4.4 0 1 1-.8 0a.4.4 0 0 1 .8 0z", false),
             Shape::Wave => ("M4 10.5v3M8 7v10M12 4v16M16 8.5v7M20 10.5v3", false),
             Shape::Bars => ("M4 20v-6M8 20V8M12 20v-9M16 20V4M20 20v-8", false),
+            Shape::Gear => ("M10.3 3h3.4l.5 2.6 1.6.9 2.5-.9 1.7 2.9-2 1.8v1.9l2 1.8-1.7 2.9-2.5-.9-1.6.9-.5 2.6h-3.4l-.5-2.6-1.6-.9-2.5.9L4 14l2-1.8v-1.9L4 8.5l1.7-2.9 2.5.9 1.6-.9zM15 11.2a3 3 0 1 1-6 0a3 3 0 0 1 6 0z", false),
             Shape::Mute => ("M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5", false),
         }
     }
@@ -3132,6 +3190,10 @@ impl Control for Track {
     fn accessibility_role(&self) -> Option<&'static str> {
         // The wave is the seek line once more: a reader needs one of them.
         (self.role != Role::Wave).then_some(Aria::SLIDER)
+    }
+
+    fn accessibility_can_interact(&self) -> Option<bool> {
+        Some(self.on && self.role != Role::Wave)
     }
 
     fn accessibility_label(&self) -> Option<std::borrow::Cow<'_, str>> {

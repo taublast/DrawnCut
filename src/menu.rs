@@ -180,7 +180,7 @@ fn entries(app: &App, index: usize) -> Vec<Entry> {
             let mut file = vec![line(tr("Open video…"), OPEN_KEYS, Action::OpenVideo)];
             #[cfg(windows)]
             file.push(line(tr("Browse media…"), "Ctrl+B", Action::Browse));
-            file.push(when(video && !c.saving, tr("Save cut"), SAVE_KEYS, Action::Save));
+            file.push(when(video && !c.saving, tr("Save"), SAVE_KEYS, Action::Save));
             #[cfg(not(target_os = "emscripten"))]
             {
                 file.push(when(c.saved.is_some(), crate::app::show_in_folder(), "", Action::ShowInFolder));

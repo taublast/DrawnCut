@@ -28,10 +28,10 @@ Safe: video never leaves your device, no account needed, open-source!
 2. Click a window, or drag over the part of the screen you want.
 3. Press the hotkey again to stop. Done: the video is in your Videos folder.
 
-**Cut**
-1. Press **Cut** right after recording, or open any video you have.
+**Trim**
+1. Press **Trim** right after recording, or open any video you have.
 2. Drag the two yellow handles to keep the part you want.
-3. Press **Save cut**. Your original stays untouched.
+3. Press **Save**. Your original stays untouched.
 
 **Options**
 
@@ -39,16 +39,17 @@ Open **Settings** from the tray icon (Windows) or the menu bar icon (Mac).
 
 <img src="brand/settings.png" width="420" alt="DrawnCut Settings">
 
+- **Record hotkey**: the keys that start and stop a recording.
 - **Aspect ratio**: Free lets you drag any shape. 16:9, 9:16, 1:1, 4:5 or 4:3 keep the area in that shape, ready for YouTube, Shorts, Reels or a post.
+- **Keep last selection**: the area stays marked after you stop, so one press records it again. Handy for retakes.
 - **3-2-1 countdown**: a short countdown before recording starts, so you can get ready.
 - **Record sound**: includes what your speakers play.
-- **Record mouse cursor**: draws the mouse pointer into the video. Off by default.
+- **Record mouse cursor**: draws the mouse pointer into the video.
 - **Save recordings to**: the folder for your videos (your Videos folder at first).
-- **Keep last selection**: the area stays marked after you stop, so one press records it again. Handy for retakes.
 - **Language**: follows your system until you pick one.
 - **Start with Windows** / **Open at login**: DrawnCut waits in the tray or menu bar from the moment you sign in.
 - **Check for updates**: once a day, tells you when a new version is out.
-- **Keys** tab: change the record hotkey and the cutter's keys.
+- **Keys** tab: the trim window's keys.
 
 If DrawnCut saves you time, a ⭐ helps other people find it.
 
@@ -60,7 +61,7 @@ If DrawnCut saves you time, a ⭐ helps other people find it.
 
 For the curious.
 
-- **One codebase, drawn UI.** Written in Rust with [DrawnUI for Rust](https://crates.io/crates/drawnui): the same code draws the app on Windows, Mac and in the browser, with pixel-pefect UI.
+- **One codebase, drawn UI.** Written in Rust with [DrawnUI for Rust](https://crates.io/crates/drawnui): the same code draws the app on Windows, Mac and in the browser, with pixel-perfect UI.
 - **Capture without slowing you down.** Frames come straight from the system as GPU textures: Windows.Graphics.Capture on Windows, ScreenCaptureKit on Mac. Cropping, color conversion and H.264 encoding run on the GPU and its media engine (NVENC, Quick Sync, AMF, VideoToolbox), so no frame passes through the CPU and the app you record keeps its frame rate.
 - **True 60 fps.** Video sits on an exact 1/60 s grid, and sound (what your speakers play) is stamped on the same clock.
 - **Invisible controls.** The recorder's own bar never shows in the video.

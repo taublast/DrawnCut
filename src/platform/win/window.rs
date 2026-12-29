@@ -1,8 +1,9 @@
 //! The app's one window, switched between the picker, the recording bar and the Settings and
-//! About panels (these get a native title bar to move them by).
+//! About panels, the trimmer and the browser (these get a native title bar to move them by).
 //!
 //! DrawnUI's desktop host opens a normal window; this module makes it a borderless, topmost tool
-//! window (no taskbar button, never in Alt+Tab), keeps it out of screen captures, and parks it
+//! window (no taskbar button, never in Alt+Tab), keeps the picker and the bar out of screen
+//! captures (the windows with a title bar show in them, as any window), and parks it
 //! off screen while idle so it keeps drawing frames. A move to its place on screen waits for the
 //! frame drawn at its new size, so the picker never flashes the previous content.
 
@@ -11,7 +12,7 @@ use crate::selection::RectI;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWINDOWATTRIBUTE, DwmGetWindowAttribute, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWINDOWATTRIBUTE, DwmFlush, DwmGetWindowAttribute, DwmSetWindowAttribute};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -115,6 +116,7 @@ pub fn set_title(title: &str) {
 pub fn show_window(rect: RectI, mode: WindowMode) {
     let Some(hwnd) = main_window() else { return };
     let panel = mode.title().is_some();
+    in_captures(panel);
     CROSSHAIR.store(mode == WindowMode::Picker, Relaxed);
     NO_ACTIVATE.store(mode == WindowMode::Bar, Relaxed);
     PANEL.store(panel, Relaxed);
@@ -132,18 +134,16 @@ pub fn show_window(rect: RectI, mode: WindowMode) {
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
         taskbar_button(hwnd, panel);
         // A panel: title bar with only the close button, no resizing border. A window (the
-        // cutter) also resizes and maximizes.
+        // cutter, the browser) also resizes, minimizes and maximizes.
         // Only the frame bits change: WS_VISIBLE stays, a hidden window would get no frames.
         let frame = (WS_CAPTION | WS_SYSMENU).0 as isize;
-        let sizing = (WS_THICKFRAME | WS_MAXIMIZEBOX).0 as isize;
-        let minimize = WS_MINIMIZEBOX.0 as isize;
-        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) & !(frame | sizing | minimize);
-        let minimizes = matches!(mode, WindowMode::Browser(_));
-        let resizable = minimizes || matches!(mode, WindowMode::Window(_));
+        let sizing = (WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX).0 as isize;
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) & !(frame | sizing);
+        let resizable = matches!(mode, WindowMode::Window(_));
         SetWindowLongPtrW(
             hwnd,
             GWL_STYLE,
-            style | if panel { frame } else { 0 } | if resizable { sizing } else { 0 } | if minimizes { minimize } else { 0 },
+            style | if panel { frame } else { 0 } | if resizable { sizing } else { 0 },
         );
         // Its smallest size: two thirds of the size it opens at.
         *MIN_SIZE.lock().unwrap() = if resizable { (rect.w * 2 / 3, rect.h * 2 / 3) } else { (0, 0) };
@@ -194,6 +194,33 @@ unsafe fn taskbar_button(hwnd: HWND, on: bool) {
     }
 }
 
+/// Where the bar is, or is about to show; None while something else is up.
+pub fn bar_rect() -> Option<RectI> {
+    if let Some((rect, mode, _)) = *PENDING.lock().unwrap() {
+        return (mode == WindowMode::Bar).then_some(rect);
+    }
+    *PLACED.lock().unwrap()
+}
+
+/// Whether the window shows in screenshots and recordings.
+fn in_captures(on: bool) {
+    if let Some(hwnd) = main_window() {
+        unsafe {
+            let _ = SetWindowDisplayAffinity(hwnd, if on { WDA_NONE } else { WDA_EXCLUDEFROMCAPTURE });
+        }
+    }
+}
+
+/// Out of the picture about to be taken of the screen; `show_window` lets it back in.
+pub(super) fn leave_captures() {
+    in_captures(false);
+    // The desktop is composed without it from the next frame on.
+    unsafe {
+        let _ = DwmFlush();
+        let _ = DwmFlush();
+    }
+}
+
 /// The window up now (a card over the cutter) comes in front of the others with the keyboard.
 pub fn bring_to_front() {
     let Some(hwnd) = main_window() else { return };
@@ -229,6 +256,7 @@ pub fn park_window() {
     CROSSHAIR.store(false, Relaxed);
     NO_ACTIVATE.store(true, Relaxed);
     PANEL.store(false, Relaxed);
+    in_captures(false);
     *MIN_SIZE.lock().unwrap() = (0, 0);
     unsafe {
         if IsZoomed(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
@@ -312,8 +340,8 @@ unsafe fn client_size(hwnd: HWND) -> (i32, i32) {
     (r.right - r.left, r.bottom - r.top)
 }
 
-/// Borderless, topmost, no taskbar button, left out of every screen capture (our own recording
-/// included), parked off screen.
+/// Borderless, topmost, no taskbar button, left out of every screen capture until a window with a
+/// title bar shows, parked off screen.
 fn style(hwnd: HWND) {
     unsafe {
         // Hidden while the styles change: the taskbar drops the button only on the next show.
@@ -378,6 +406,58 @@ pub fn drag_window() {
             if placed.is_some() {
                 *placed = Some(RectI::new(r.left, r.top, r.right - r.left, r.bottom - r.top));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A small magenta window for a moment in the corner of the screen: it shows in screenshots as
+    /// any window, and never in the picture the picker is made of.
+    #[test]
+    #[ignore]
+    fn the_picker_never_shows_our_own_window() {
+        use windows::Win32::Graphics::Gdi::*;
+        use windows::core::w;
+
+        unsafe extern "system" fn magenta(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            unsafe { DefWindowProcW(hwnd, msg, w, l) }
+        }
+
+        let monitor = crate::platform::monitor_at(0, 0);
+        let (x, y) = (monitor.work.x + 4, monitor.work.y + 4);
+        unsafe {
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(magenta),
+                lpszClassName: w!("DrawnCutMagenta"),
+                hbrBackground: CreateSolidBrush(windows::Win32::Foundation::COLORREF(0x00FF_00FF)),
+                ..Default::default()
+            };
+            RegisterClassW(&class);
+            let style = WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+            let hwnd = CreateWindowExW(style, class.lpszClassName, w!(""), WS_POPUP, x, y, 24, 24, None, None, None, None).unwrap();
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = UpdateWindow(hwnd);
+            MAIN.store(hwnd.0 as isize, Relaxed);
+            let shows = || {
+                let screen = GetDC(None);
+                let color = GetPixel(screen, x + 12, y + 12);
+                ReleaseDC(None, screen);
+                color.0 == 0x00FF_00FF
+            };
+            for round in 0..5 {
+                in_captures(true);
+                let _ = DwmFlush();
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                assert!(shows(), "round {round}: other apps capture it");
+                let shot = crate::platform::screenshot(&monitor).unwrap();
+                let at = (((y + 12 - monitor.rect.y) * shot.width + x + 12 - monitor.rect.x) * 4) as usize;
+                assert_ne!(shot.bgra[at..at + 3], [255, 0, 255], "round {round}: in the picker's picture");
+            }
+            MAIN.store(0, Relaxed);
+            let _ = DestroyWindow(hwnd);
         }
     }
 }

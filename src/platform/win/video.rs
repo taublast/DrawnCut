@@ -844,6 +844,42 @@ pub fn cut_video(src: &Path, dst: &Path, start: i64, end: i64, progress: impl Fn
     }
 }
 
+/// The bits a second the picture takes in the file from `start` to `end`, read without decoding: the
+/// cut takes no more.
+unsafe fn bitrate(src: &Path, start: i64, end: i64, cancel: &AtomicBool) -> Result<u32> {
+    unsafe {
+        let reader = MFCreateSourceReaderFromURL(&HSTRING::from(src), None)?;
+        reader.SetStreamSelection(ANY, false)?;
+        reader.SetStreamSelection(VIDEO, true)?;
+        seek_to(&reader, start)?;
+        let mut bytes = 0u64;
+        while !cancel.load(Relaxed) {
+            let (mut flags, mut sample) = (0u32, None);
+            reader.ReadSample(VIDEO, 0, None, Some(&mut flags), None, Some(&mut sample))?;
+            if let Some(sample) = sample {
+                let t = sample.GetSampleTime()?;
+                if (start..end).contains(&t) {
+                    bytes += sample.GetTotalLength()? as u64;
+                }
+                // Frames come in decoding order: a few after the last one may belong before it.
+                if t > end + SECOND / 2 {
+                    break;
+                }
+            }
+            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                break;
+            }
+        }
+        Ok(per_second(bytes, end - start))
+    }
+}
+
+/// Bits a second of `bytes` over `time` (100 ns units); a picture that hardly moves still gets
+/// enough for clean text.
+fn per_second(bytes: u64, time: i64) -> u32 {
+    (bytes as f64 * 8.0 * SECOND as f64 / time.max(1) as f64).clamp(500_000.0, u32::MAX as f64) as u32
+}
+
 unsafe fn cut(src: &Path, dst: &Path, start: i64, end: i64, progress: &dyn Fn(f32), cancel: &AtomicBool) -> Result<bool> {
     unsafe {
         let (device, _) = shared_device()?;
@@ -869,8 +905,10 @@ unsafe fn cut(src: &Path, dst: &Path, start: i64, end: i64, progress: &dyn Fn(f3
             let _ = reader.SetStreamSelection(AUDIO, false);
         }
         let rate = (SECOND as f64 / info.frame as f64 * 1000.0).round() as u32;
-        let encoder = Encoder::new(&device, dst, size.0, size.1, (rate, 1000), sound)?;
         let begin = begins(src);
+        // The encoder overshoots what it is asked for, by its first frames most.
+        let most = bitrate(src, start + begin.0, end + begin.0, cancel).map_or(u32::MAX, |b| (b as f64 * 0.9) as u32);
+        let encoder = Encoder::new(&device, dst, size.0, size.1, (rate, 1000), sound, most)?;
         seek_to(&reader, start + begin.0.min(begin.1))?;
         // Every frame's time in the cut is after the one before it.
         let mut free = 0;
@@ -1003,6 +1041,29 @@ mod tests {
     }
 
     /// An MP4's edit lists say where its picture and its sound begin.
+    /// A long cut of DRAWNCUT_TEST_IN is no heavier a second than the part it came from.
+    #[test]
+    #[ignore]
+    fn a_long_cut_is_no_heavier_than_its_source() {
+        let src = PathBuf::from(std::env::var_os("DRAWNCUT_TEST_IN").expect("DRAWNCUT_TEST_IN"));
+        let dst = std::env::temp_dir().join("drawncut-long.mp4");
+        let (player, info) = Player::open(&src, (640, 360), || {}).expect("open");
+        drop(player);
+        let (start, end, no) = (SECOND, info.duration - SECOND, AtomicBool::new(false));
+        cut_video(&src, &dst, start, end, |_| {}, &no).expect("cut");
+        let rate = |path: &Path, from, to| with_com(|| unsafe { bitrate(path, from, to, &no) }).unwrap();
+        let (was, is) = (rate(&src, start, end), rate(&dst, 0, end - start));
+        println!("{was} bits a second, cut {is}");
+        assert!(is <= was);
+    }
+
+    #[test]
+    fn a_cut_takes_no_more_bits_than_its_source() {
+        assert_eq!(per_second(812_500, SECOND), 6_500_000);
+        assert_eq!(per_second(812_500, 2 * SECOND), 3_250_000);
+        assert_eq!(per_second(0, 0), 500_000);
+    }
+
     #[test]
     fn tracks_begin_where_the_file_says() {
         let part = |name: &str, body: Vec<u8>| [&(body.len() as u32 + 8).to_be_bytes()[..], name.as_bytes(), &body].concat();
