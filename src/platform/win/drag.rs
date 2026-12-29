@@ -2,18 +2,24 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use windows::Win32::Foundation::{DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, LPARAM, S_OK, WPARAM};
-use windows::Win32::System::Com::IDataObject;
-use windows::Win32::System::Ole::{DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, IDropSource, IDropSource_Impl, OleInitialize, OleUninitialize};
+use windows::Win32::Foundation::{DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, HWND, LPARAM, POINT, POINTL, S_OK, WPARAM};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IDataObject};
+use windows::Win32::System::Ole::{
+    DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_NONE, IDropSource, IDropSource_Impl, IDropTarget, IDropTarget_Impl, OleInitialize,
+    OleUninitialize, RegisterDragDrop, RevokeDragDrop,
+};
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, VK_ESCAPE};
-use windows::Win32::UI::Shell::{BHID_DataObject, IShellItem, SHCreateItemFromParsingName, SHDoDragDrop};
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SendMessageW, WM_KEYDOWN, WM_LBUTTONUP};
-use windows::core::{BOOL, HRESULT, HSTRING, Result, implement};
+use windows::Win32::UI::Shell::{BHID_DataObject, CLSID_DragDropHelper, IDropTargetHelper, IShellItem, SHCreateItemFromParsingName, SHDoDragDrop};
+use windows::Win32::UI::WindowsAndMessaging::{IDC_ARROW, LoadCursorW, PostMessageW, SendMessageW, SetCursor, WM_KEYDOWN, WM_LBUTTONUP};
+use windows::core::{BOOL, HRESULT, HSTRING, Ref, Result, implement};
 
 /// A file is on its way.
 static DRAGGING: AtomicBool = AtomicBool::new(false);
+
+/// A file is over the app's own window.
+static OVER_US: AtomicBool = AtomicBool::new(false);
 
 /// Drags the file with the mouse, whose button is down over the app's window, until it is dropped
 /// or Esc is pressed. Returns at once: the drag runs on a thread of its own, so what plays goes on.
@@ -89,7 +95,58 @@ impl IDropSource_Impl for Source_Impl {
     }
 
     fn GiveFeedback(&self, _effect: DROPEFFECT) -> HRESULT {
+        // Over the app's own window a drag is only on its way out: no "can't drop here" sign.
+        if OVER_US.load(Relaxed) {
+            unsafe { SetCursor(LoadCursorW(None, IDC_ARROW).ok()) };
+            return S_OK;
+        }
         DRAGDROP_S_USEDEFAULTCURSORS
+    }
+}
+
+/// A dragged file shows its picture under the mouse over the app's window too: the system draws it
+/// only where a window takes part in the drag. Nothing is taken here. It replaces the event loop's
+/// own target, which takes any file and does nothing with it.
+pub(super) fn show_drags_over(hwnd: HWND) -> Result<()> {
+    unsafe {
+        let _ = RevokeDragDrop(hwnd);
+        let picture: IDropTargetHelper = CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER)?;
+        let target: IDropTarget = Ours(hwnd, picture).into();
+        RegisterDragDrop(hwnd, &target)
+    }
+}
+
+/// The app's own window, for a file over it.
+#[implement(IDropTarget)]
+struct Ours(HWND, IDropTargetHelper);
+
+impl IDropTarget_Impl for Ours_Impl {
+    fn DragEnter(&self, data: Ref<IDataObject>, _keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        OVER_US.store(true, Relaxed);
+        unsafe {
+            *effect = DROPEFFECT_NONE;
+            self.1.DragEnter(self.0, data.ok()?, &POINT { x: at.x, y: at.y }, DROPEFFECT_NONE)
+        }
+    }
+
+    fn DragOver(&self, _keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        unsafe {
+            *effect = DROPEFFECT_NONE;
+            self.1.DragOver(&POINT { x: at.x, y: at.y }, DROPEFFECT_NONE)
+        }
+    }
+
+    fn DragLeave(&self) -> Result<()> {
+        OVER_US.store(false, Relaxed);
+        unsafe { self.1.DragLeave() }
+    }
+
+    fn Drop(&self, data: Ref<IDataObject>, _keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        OVER_US.store(false, Relaxed);
+        unsafe {
+            *effect = DROPEFFECT_NONE;
+            self.1.Drop(data.ok()?, &POINT { x: at.x, y: at.y }, DROPEFFECT_NONE)
+        }
     }
 }
 
@@ -98,7 +155,7 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::time::{Duration, Instant};
-    use windows::Win32::Foundation::{HWND, LRESULT, POINT, POINTL};
+    use windows::Win32::Foundation::LRESULT;
     use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
     use windows::Win32::System::Ole::*;
     use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
@@ -148,28 +205,42 @@ mod tests {
         unsafe { DefWindowProcW(hwnd, msg, w, l) }
     }
 
-    /// A real drag from another thread onto a small window put under the mouse for a moment: it gets
-    /// the file, as a copy, and this thread goes on meanwhile; Esc drops nothing. The mouse is not
-    /// touched.
+    /// Real drags from another thread onto a small window put under the mouse for a moment: another
+    /// app's window gets the file, as a copy; Esc drops nothing; the app's own window shows the
+    /// file's picture and takes nothing. This thread goes on meanwhile. The mouse is not touched.
     #[test]
     #[ignore]
     fn a_file_is_dropped_in_another_window() {
         let file = std::env::temp_dir().join("DrawnCut drag \u{e9}.txt");
         std::fs::write(&file, "x").unwrap();
-        for escape in [false, true] {
-            let (result, dropped) = drag_onto_a_window(&file, escape);
-            if escape {
-                assert_eq!((result, dropped), (DROPEFFECT_NONE, None));
-            } else {
-                let (got, allowed) = dropped.expect("nothing dropped");
-                assert_eq!((result, &got), (DROPEFFECT_COPY, &file));
-                assert_eq!(allowed & DROPEFFECT_MOVE, DROPEFFECT_NONE, "never moved");
-            }
-        }
+
+        let (result, dropped, _) = drag_onto_a_window(&file, false, false);
+        let (got, allowed) = dropped.expect("nothing dropped");
+        assert_eq!((result, &got), (DROPEFFECT_COPY, &file));
+        assert_eq!(allowed & DROPEFFECT_MOVE, DROPEFFECT_NONE, "never moved");
+
+        let (result, dropped, _) = drag_onto_a_window(&file, true, false);
+        assert_eq!((result, dropped), (DROPEFFECT_NONE, None));
+
+        let (result, dropped, picture) = drag_onto_a_window(&file, false, true);
+        assert_eq!((result, dropped), (DROPEFFECT_NONE, None));
+        assert!(picture, "no picture over the app's own window");
+        assert!(!OVER_US.load(Relaxed));
         let _ = std::fs::remove_file(file);
     }
 
-    fn drag_onto_a_window(file: &Path, escape: bool) -> (DROPEFFECT, Option<(PathBuf, DROPEFFECT)>) {
+    /// The system's window with the dragged file's picture is up, at the mouse.
+    fn picture_shows(at: POINT) -> bool {
+        unsafe {
+            let Ok(hwnd) = FindWindowW(w!("SysDragImage"), None) else { return false };
+            let mut r = windows::Win32::Foundation::RECT::default();
+            let _ = GetWindowRect(hwnd, &mut r);
+            println!("picture {r:?} at {at:?}, visible {}", IsWindowVisible(hwnd).as_bool());
+            IsWindowVisible(hwnd).as_bool() && r.left <= at.x && at.x <= r.right && r.top <= at.y && at.y <= r.bottom
+        }
+    }
+
+    fn drag_onto_a_window(file: &Path, escape: bool, ours: bool) -> (DROPEFFECT, Option<(PathBuf, DROPEFFECT)>, bool) {
         unsafe {
             OleInitialize(None).unwrap();
             LET_GO.store(false, Relaxed);
@@ -180,11 +251,15 @@ mod tests {
             let style = WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
             let hwnd = CreateWindowExW(style, class.lpszClassName, w!(""), WS_POPUP, at.x - 30, at.y - 30, 60, 60, None, None, None, None).unwrap();
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            let target: IDropTarget = Target.into();
-            RegisterDragDrop(hwnd, &target).unwrap();
+            if ours {
+                show_drags_over(hwnd).unwrap();
+            } else {
+                let target: IDropTarget = Target.into();
+                RegisterDragDrop(hwnd, &target).unwrap();
+            }
             let (thread, path) = (GetCurrentThreadId(), file.to_owned());
             let dragging = std::thread::spawn(move || drag(&path, thread, || !LET_GO.load(Relaxed)).unwrap());
-            let (start, mut turns) = (Instant::now(), 0);
+            let (start, mut turns, mut picture) = (Instant::now(), 0, false);
             while !dragging.is_finished() && start.elapsed() < Duration::from_secs(8) {
                 let mut msg = MSG::default();
                 while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
@@ -192,6 +267,9 @@ mod tests {
                 }
                 // The drag looks at the mouse when a message says it moved.
                 let mover = GetCapture();
+                if turns == 38 {
+                    picture = picture_shows(at);
+                }
                 if turns == 40 && escape {
                     cancel_drag();
                 } else if !mover.is_invalid() {
@@ -213,7 +291,7 @@ mod tests {
             let _ = GetCursorPos(&mut now);
             assert!((now.x - at.x).abs() < 30 && (now.y - at.y).abs() < 30, "the mouse was moved away: run it again");
             println!("{turns} turns of this thread in {} ms", start.elapsed().as_millis());
-            (dragging.join().unwrap(), DROPPED.take())
+            (dragging.join().unwrap(), DROPPED.take(), picture)
         }
     }
 }
