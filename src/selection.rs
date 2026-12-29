@@ -132,11 +132,10 @@ pub fn ratio_drag(monitor: RectI, start: (i32, i32), now: (i32, i32), (rw, rh): 
     RectI::new(x, y, w, h)
 }
 
-/// The area to record, or None when it is too small. Cut to the monitor, sides made even (video
-/// encoders work on pairs of pixels).
+/// The area to record, or None when it is too small. Cut to the monitor, sides made even; one from
+/// the picker is both already and stays as it was shown.
 pub fn finish(area: RectI, monitor: RectI) -> Option<RectI> {
-    let r = area.intersect(&monitor);
-    let r = RectI::new(r.x, r.y, r.w & !1, r.h & !1);
+    let r = even(area.intersect(&monitor), false, false);
     (r.w >= MIN_SIDE && r.h >= MIN_SIDE).then_some(r)
 }
 
@@ -159,10 +158,19 @@ pub fn bar_position(area: RectI, bar: (i32, i32), work: RectI, gap: i32) -> (i32
     .unwrap_or((x, area.y.max(work.y) + gap))
 }
 
-/// The outer edge of a frame `thickness` wide around the area: just outside it, and inside it
-/// where the monitor ends (an area touching the screen's edge keeps a visible line there).
-pub fn frame_outer(area: RectI, monitor: RectI, thickness: i32) -> RectI {
-    RectI::new(area.x - thickness, area.y - thickness, area.w + 2 * thickness, area.h + 2 * thickness).intersect(&monitor)
+/// The red line around the area on a monitor of `scale`: its outer edge and its width. Just
+/// outside the area, and inside it where the monitor ends (an area touching the screen's edge
+/// keeps a visible line there). The picker and the recording draw the same one.
+pub fn frame(area: RectI, monitor: RectI, scale: f32) -> (RectI, i32) {
+    let line = ((2.0 * scale).round() as i32).max(2);
+    (RectI::new(area.x - line, area.y - line, area.w + 2 * line, area.h + 2 * line).intersect(&monitor), line)
+}
+
+/// The area with even sides, as it is recorded (video encoders work on pairs of pixels): an odd
+/// pixel goes on the side the mouse is at, `left` / `up` when it drags that way.
+pub fn even(r: RectI, left: bool, up: bool) -> RectI {
+    let (dx, dy) = (r.w & 1, r.h & 1);
+    RectI::new(if left { r.x + dx } else { r.x }, if up { r.y + dy } else { r.y }, r.w - dx, r.h - dy)
 }
 
 #[cfg(test)]
@@ -218,6 +226,13 @@ mod tests {
     }
 
     #[test]
+    fn an_odd_pixel_goes_on_the_mouses_side() {
+        assert_eq!(even(RectI::new(10, 10, 641, 361), false, false), RectI::new(10, 10, 640, 360));
+        // Dragged left and up: the corner the drag started from stays.
+        assert_eq!(even(RectI::new(10, 10, 641, 361), true, true), RectI::new(11, 11, 640, 360));
+    }
+
+    #[test]
     fn finish_makes_sides_even_and_refuses_tiny_areas() {
         assert_eq!(finish(RectI::new(10, 10, 641, 361), MON), Some(RectI::new(10, 10, 640, 360)));
         assert_eq!(finish(RectI::new(10, 10, 20, 400), MON), None);
@@ -226,8 +241,9 @@ mod tests {
 
     #[test]
     fn frame_goes_outside_except_at_the_screen_edge() {
-        assert_eq!(frame_outer(RectI::new(100, 100, 400, 300), MON, 2), RectI::new(98, 98, 404, 304));
-        assert_eq!(frame_outer(MON, MON, 2), MON);
+        assert_eq!(frame(RectI::new(100, 100, 400, 300), MON, 1.0), (RectI::new(98, 98, 404, 304), 2));
+        assert_eq!(frame(RectI::new(100, 100, 400, 300), MON, 1.25), (RectI::new(97, 97, 406, 306), 3));
+        assert_eq!(frame(MON, MON, 1.0), (MON, 2));
     }
 
     #[test]

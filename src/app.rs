@@ -358,6 +358,7 @@ fn begin_pick(app: &mut App, cx: &mut Cx) -> bool {
         let (x, y) = platform::cursor_position();
         picker.control_mut().start(
             shot,
+            monitor.scale,
             platform::window_rects(&monitor),
             (x - monitor.rect.x, y - monitor.rect.y),
             app.settings.aspect,
@@ -481,9 +482,8 @@ fn recording(app: &mut App, cx: &mut Cx) {
 fn show_bar(app: &App, cx: &mut Cx, area: RectI) {
     let Some(m) = app.monitor else { return };
     let local = RectI::new(0, 0, m.rect.w, m.rect.h);
-    let line = ((2.0 * m.scale).round() as i32).max(2);
-    let outer = selection::frame_outer(area, local, line);
-    platform::show_area_frame(RectI::new(m.rect.x + outer.x, m.rect.y + outer.y, outer.w, outer.h), line, FRAME_RECORDING);
+    let (_, line) = selection::frame(area, local, m.scale);
+    frame_color(app, FRAME_RECORDING);
     let size = ((bar_width(app) * m.scale).round() as i32, (BAR.1 * m.scale).round() as i32);
     let work = RectI::new(m.work.x - m.rect.x, m.work.y - m.rect.y, m.work.w, m.work.h);
     let (x, y) = selection::bar_position(area, size, work, (8.0 * m.scale) as i32 + line);
@@ -513,8 +513,7 @@ fn on_bar(mode: Mode) -> bool {
 /// The frame around the area in `rgb`: red while recording, gray while the bar waits.
 fn frame_color(app: &App, rgb: (u8, u8, u8)) {
     let (Some(m), Some(area)) = (app.monitor, app.area) else { return };
-    let line = ((2.0 * m.scale).round() as i32).max(2);
-    let outer = selection::frame_outer(area, RectI::new(0, 0, m.rect.w, m.rect.h), line);
+    let (outer, line) = selection::frame(area, RectI::new(0, 0, m.rect.w, m.rect.h), m.scale);
     platform::show_area_frame(RectI::new(m.rect.x + outer.x, m.rect.y + outer.y, outer.w, outer.h), line, rgb);
 }
 
@@ -566,11 +565,11 @@ fn stop(app: &mut App) {
     }
 }
 
-/// A take shorter than this is deleted without a question.
+/// A take shorter than this is cancelled without a question.
 const ASKS_AFTER: Duration = Duration::from_secs(5);
 
-/// The bar's bin: a take of more than a few seconds is worth a question, and goes on meanwhile.
-fn delete(app: &mut App) {
+/// The bar's cross: a take of more than a few seconds is worth a question, and goes on meanwhile.
+fn ask_cancel(app: &mut App) {
     if app.taken > ASKS_AFTER {
         app.asks = true;
     } else {
@@ -588,7 +587,7 @@ fn cancel(app: &mut App) {
         app.area_kept = true;
         // The take is gone: the bar must not offer the previous recording's Trim, Share, Folder.
         app.saved = None;
-        app.note = if app.mode == Mode::Recording { tr("Deleted") } else { tr("Cancelled") };
+        app.note = tr("Cancelled");
         app.mode = Mode::Saved;
         post(Event::BarFits);
         frame_color(app, FRAME_WAITING);
@@ -1004,9 +1003,8 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
         .accessibility_label(tr("Recording"))
         .children((
             grip(),
-            // Recording: the bin far from Stop, the red dot and the clock, Stop.
+            // Recording: the red dot and the clock, Stop, Cancel.
             bar_row_while(|app| app.mode == Mode::Recording && !app.asks).children((
-                icon_button(bar_icon(BIN), tr("Delete this recording"), delete),
                 SkiaLayer::new()
                     .width_request(14)
                     .height_request(30)
@@ -1050,18 +1048,19 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                     ORANGE,
                     ORANGE_HOVER,
                 ),
+                red_cross(tr("Cancel recording"), ask_cancel),
             )),
-            // The bin's question. Keep is where Stop was: a click meant for Stop loses nothing.
+            // The cross's question. No is where the cross was: a double click loses nothing.
             bar_row_while(|app| app.mode == Mode::Recording && app.asks).children((
-                SkiaLabel::new(tr("Delete this take?"))
+                SkiaLabel::new(tr("Cancel recording?"))
                     .font_size(15)
                     .translation_y(-0.5)
                     .text_color(TEXT)
                     .fill_x()
                     .vertical_options(LayoutOptions::Center)
                     .accessibility_live(Aria::LIVE_POLITE),
-                tinted(text_button_in(tr("Delete"), Color::WHITE, tr("Delete this recording"), cancel), RED, RED_HOVER),
-                text_button(tr("Keep"), tr("Keep recording"), |app| app.asks = false),
+                tinted(text_button_in(tr("Yes"), Color::WHITE, tr("Cancel recording"), cancel), RED, RED_HOVER),
+                text_button(tr("No"), tr("Keep recording"), |app| app.asks = false),
             )),
             // Countdown: the seconds left, cancel.
             bar_row(&[Mode::Countdown]).children((
@@ -1158,7 +1157,7 @@ fn bar_width(app: &App) -> f32 {
     match app.mode {
         Mode::Failed if changes => 480.0,
         mode if mode == Mode::Saved || !changes => {
-            let mut items = vec![if changes { text(app.note) } else { text(tr("Saved!")).max(text(tr("Cancelled"))).max(text(tr("Deleted"))) }];
+            let mut items = vec![if changes { text(app.note) } else { text(tr("Saved!")).max(text(tr("Cancelled"))) }];
             if app.saved.is_some() || !changes {
                 items.extend([pill(tr("Trim")), if platform::can_share() { pill(tr("Share")) } else { 0.0 }, pill(show_in_folder()), 9.0]);
             }
@@ -1168,7 +1167,7 @@ fn bar_width(app: &App) -> f32 {
             items.extend([pill(tr("New")), icon]);
             row(&items).max(if changes { 0.0 } else { BAR.0 })
         }
-        _ => row(&[text(tr("Delete this take?")), pill(tr("Delete")), pill(tr("Keep"))])
+        _ => row(&[text(tr("Cancel recording?")), pill(tr("Yes")), pill(tr("No"))])
             .max(row(&[text(tr("Recording in {count}…")) - 48.0, icon]))
             .max(BAR.0),
     }
@@ -1184,13 +1183,6 @@ fn bar_row_while(shows: impl Fn(&App) -> bool + 'static) -> Build<SkiaLayout> {
         .spacing(8)
         .padding((14 + GRIP as i32, 0, 6, 0))
         .observe(move |me, app: &App| me.set_is_visible(shows(app)))
-}
-
-/// A bin.
-const BIN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M4 7h16M9.5 7V4.5h5V7M6 7l1 13h10l1-13M10 11v5.5M14 11v5.5" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
-
-fn bar_icon(svg: &str) -> Build<SkiaSvg> {
-    SkiaSvg::from_string(svg).width_request(18).height_request(18).center().tint_color(MUTED)
 }
 
 /// The red dot and what it records: picks an area, or takes the one the bar waits on again.
@@ -2367,24 +2359,55 @@ mod tests {
         h.settle();
     }
 
-    /// The bin drops a take of a few seconds at once; a longer one it asks about, the bar keeping
-    /// its width, and Keep goes on recording.
+    /// The red line of the picker is the recording's, to the pixel, at every scale and whichever way
+    /// the area is drawn; the area starts at the mouse's press and is recorded as shown.
     #[test]
-    fn a_long_take_is_deleted_only_after_a_question() {
+    fn the_picker_shows_what_is_recorded() {
+        use drawnui::PointerKind;
+        const RED_LINE: Color = Color::from_rgb(229, 72, 77);
+        let monitor = RectI::new(0, 0, 1000, 700);
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for (from, to) in [((201, 151), (602, 454)), ((602, 454), (201, 151)), ((602, 151), (201, 454)), ((201, 454), (602, 151))] {
+                let mut h = host_with(App { mode: Mode::Picking, ..App::default() }, (1000.0 / scale, 700.0 / scale), scale);
+                let shot = platform::Shot { width: 1000, height: 700, bgra: vec![255; 1000 * 700 * 4] };
+                let picker = h.ui.state.picker;
+                h.ui.tree.get_mut(picker).unwrap().control_mut().start(shot, scale, Vec::new(), from, None);
+                h.ui.pointer(PointerKind::Down, from.0 as f32, from.1 as f32, 1000.0);
+                h.ui.pointer(PointerKind::Move, (from.0 + to.0) as f32 / 2.0, (from.1 + to.1) as f32 / 2.0, 1016.0);
+                h.ui.pointer(PointerKind::Move, to.0 as f32, to.1 as f32, 1032.0);
+                h.settle();
+                let area = h.ui.tree.get_mut(picker).unwrap().control_mut().area().unwrap();
+                assert_eq!(selection::finish(area, monitor), Some(area), "recorded as shown");
+                let corner = (if to.0 > from.0 { area.x } else { area.right() }, if to.1 > from.1 { area.y } else { area.bottom() });
+                assert_eq!(corner, from, "the corner pressed stays");
+                let (outer, line) = selection::frame(area, monitor, scale);
+                let red: Vec<i32> = (0..1000).filter(|&x| h.pixel(x, 300) == RED_LINE).collect();
+                let ring: Vec<i32> = (outer.x..area.x).chain(area.right()..outer.right()).collect();
+                assert_eq!((red, line * 2), (ring.clone(), ring.len() as i32), "across, {scale}");
+                let red: Vec<i32> = (0..700).filter(|&y| h.pixel(400, y) == RED_LINE).collect();
+                assert_eq!(red, (outer.y..area.y).chain(area.bottom()..outer.bottom()).collect::<Vec<_>>(), "down, {scale}");
+            }
+        }
+    }
+
+    /// Cancel drops a take of a few seconds at once; a longer one it asks about, the bar keeping
+    /// its width, and No goes on recording.
+    #[test]
+    fn a_long_take_is_cancelled_only_after_a_question() {
         i18n::set("en");
         for (seconds, asks) in [(3, false), (6, true)] {
             let app = App { mode: Mode::Recording, taken: Duration::from_secs(seconds), ..App::default() };
             let width = bar_width(&app);
             let mut h = host_with(app, (width, BAR.1), 1.0);
-            tap_label(&mut h, "Delete this recording");
+            tap_label(&mut h, "Cancel recording");
             assert_eq!((h.ui.state.asks, h.ui.state.mode == Mode::Recording), (asks, asks), "{seconds} s");
             if asks {
                 assert_eq!(bar_width(&h.ui.state), width);
                 tap_label(&mut h, "Keep recording");
-                assert_eq!((h.ui.state.asks, h.ui.state.mode), (false, Mode::Recording), "Keep goes on");
-                tap_label(&mut h, "Delete this recording");
-                tap_label(&mut h, "Delete this recording");
-                assert_ne!(h.ui.state.mode, Mode::Recording, "deleted");
+                assert_eq!((h.ui.state.asks, h.ui.state.mode), (false, Mode::Recording), "No goes on");
+                tap_label(&mut h, "Cancel recording");
+                tap_label(&mut h, "Cancel recording");
+                assert_ne!(h.ui.state.mode, Mode::Recording, "cancelled");
             }
         }
     }
@@ -2533,7 +2556,7 @@ mod tests {
                 ("welcome", App { mode: Mode::Welcome, ..App::default() }),
                 ("countdown", App { mode: Mode::Countdown, count: 3, ..App::default() }),
                 ("recording", App { mode: Mode::Recording, elapsed: "01:05".into(), ..App::default() }),
-                ("delete", App { mode: Mode::Recording, asks: true, ..App::default() }),
+                ("cancel", App { mode: Mode::Recording, asks: true, ..App::default() }),
                 ("saved", App { mode: Mode::Saved, note: tr("Saved!"), saved: saved.clone(), area_kept: true, ..App::default() }),
                 ("saved-new", App { mode: Mode::Saved, note: tr("Saved!"), saved, ..App::default() }),
                 ("waiting", App { mode: Mode::Saved, area_kept: true, ..App::default() }),

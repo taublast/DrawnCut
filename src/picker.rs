@@ -16,6 +16,8 @@ pub struct Picker {
     /// Windows to snap to, topmost first, monitor pixels.
     windows: Vec<RectI>,
     monitor: RectI,
+    /// The monitor's scale: the line around the area is as wide as the recording's.
+    scale: f32,
     pointer: Option<(i32, i32)>,
     /// The shape the area is held to; None = free.
     ratio: Option<selection::Ratio>,
@@ -30,8 +32,9 @@ impl Picker {
 
     /// A new picking round over `shot` with `windows` to snap to; `pointer` = where the mouse is
     /// now (monitor pixels), so the window under it lights up before the first move.
-    pub fn start(&mut self, shot: Shot, windows: Vec<RectI>, pointer: (i32, i32), ratio: Option<selection::Ratio>) {
+    pub fn start(&mut self, shot: Shot, scale: f32, windows: Vec<RectI>, pointer: (i32, i32), ratio: Option<selection::Ratio>) {
         self.ratio = ratio;
+        self.scale = scale;
         let info = skia::ImageInfo::new((shot.width, shot.height), skia::ColorType::BGRA8888, skia::AlphaType::Opaque, None);
         let row = shot.width as usize * 4;
         self.image = skia::images::raster_from_data(&info, skia::Data::new_copy(&shot.bgra), row);
@@ -54,20 +57,20 @@ impl Picker {
         ((x.unwrap_or(p.0), x.is_some()), (y.unwrap_or(p.1), y.is_some()))
     }
 
-    /// What a release now would record: the drawn area, else the window under the mouse.
-    fn area(&self) -> Option<RectI> {
+    /// What a release now would record, to the pixel: the drawn area, else the window under the mouse.
+    pub(crate) fn area(&self) -> Option<RectI> {
         self.drag.or_else(|| {
             self.pointer.map(|(x, y)| {
                 let window = selection::window_at(&self.windows, self.monitor, x, y);
-                self.ratio.map_or(window, |r| selection::fit_ratio(window, r))
+                selection::even(self.ratio.map_or(window, |r| selection::fit_ratio(window, r)), false, false)
             })
         })
     }
 
     fn report(&self, cx: &mut GestureCx) {
         let info = match self.area() {
-            Some(a) if self.ratio.is_some() => format!("{} × {}  {}", a.w & !1, a.h & !1, selection::ratio_name(self.ratio)),
-            Some(a) => format!("{} × {}", a.w & !1, a.h & !1),
+            Some(a) if self.ratio.is_some() => format!("{} × {}  {}", a.w, a.h, selection::ratio_name(self.ratio)),
+            Some(a) => format!("{} × {}", a.w, a.h),
             None => String::new(),
         };
         cx.cx().postpone_before_draw(move |app: &mut App, _cx| app.size_info = info);
@@ -95,17 +98,22 @@ impl Control for Picker {
             canvas.draw_rect(full, &dim);
             return;
         };
-        let area = skia::Rect::from_xywh(full.left + a.x as f32, full.top + a.y as f32, a.w as f32, a.h as f32);
+        let on_screen = |r: RectI| skia::Rect::from_xywh(full.left + r.x as f32, full.top + r.y as f32, r.w as f32, r.h as f32);
+        let area = on_screen(a);
         canvas.save();
         canvas.clip_rect(area, skia::ClipOp::Difference, false);
         canvas.draw_rect(full, &dim);
         canvas.restore();
-        let mut line = skia::Paint::default();
-        line.set_anti_alias(true);
-        line.set_style(skia::PaintStyle::Stroke);
-        line.set_stroke_width(2.0 * cx.scale);
-        line.set_color(ACCENT);
-        canvas.draw_rect(area, &line);
+        // The same ring the recording shows: nothing moves when it starts.
+        let (outer, line) = selection::frame(a, self.monitor, self.scale);
+        let mut red = skia::Paint::default();
+        red.set_anti_alias(false);
+        red.set_color(ACCENT);
+        let hole = RectI::new(outer.x + line, outer.y + line, outer.w - 2 * line, outer.h - 2 * line);
+        canvas.save();
+        canvas.clip_rect(on_screen(hole), skia::ClipOp::Difference, false);
+        canvas.draw_rect(on_screen(outer), &red);
+        canvas.restore();
         // Guides through the mouse while nothing is pressed; one that sits on a window edge (where
         // a press would start, snapped) turns red.
         if let (Some(p), None) = (self.pointer, self.press) {
@@ -141,14 +149,15 @@ impl Control for Picker {
                 if let Some(start) = self.press
                     && (self.drag.is_some() || (p.0 - start.0).abs().max((p.1 - start.1).abs()) > selection::CLICK_PX)
                 {
-                    self.drag = Some(match self.ratio {
+                    let drag = match self.ratio {
                         // Held to the shape: the mouse still sticks to edges near it.
                         Some(r) => {
                             let ((x, _), (y, _)) = self.snapped(p);
                             selection::ratio_drag(self.monitor, start, (x, y), r)
                         }
                         None => selection::snapped_drag(&self.windows, self.monitor, start, p),
-                    });
+                    };
+                    self.drag = Some(selection::even(drag, p.0 < start.0, p.1 < start.1));
                 }
             }
             GestureKind::Up => {
