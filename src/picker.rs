@@ -57,6 +57,33 @@ impl Picker {
         ((x.unwrap_or(p.0), x.is_some()), (y.unwrap_or(p.1), y.is_some()))
     }
 
+    /// The mouse at `p` with the button held: the area reaches to it.
+    pub(crate) fn drag_to(&mut self, p: (i32, i32)) {
+        self.pointer = Some(p);
+        if let Some(start) = self.press
+            && (self.drag.is_some() || (p.0 - start.0).abs().max((p.1 - start.1).abs()) > selection::CLICK_PX)
+        {
+            let drag = match self.ratio {
+                // Held to the shape: the mouse still sticks to edges near it.
+                Some(r) => {
+                    let ((x, _), (y, _)) = self.snapped(p);
+                    selection::ratio_drag(self.monitor, start, (x, y), r)
+                }
+                None => selection::snapped_drag(&self.windows, self.monitor, start, p),
+            };
+            self.drag = Some(selection::even(drag, p.0 < start.0, p.1 < start.1));
+        }
+    }
+
+    /// The button let go: the area to record, and its monitor.
+    pub(crate) fn release(&mut self) -> Option<(RectI, RectI)> {
+        self.press?;
+        let area = self.area();
+        self.press = None;
+        self.drag = None;
+        area.map(|area| (area, self.monitor))
+    }
+
     /// What a release now would record, to the pixel: the drawn area, else the window under the mouse.
     pub(crate) fn area(&self) -> Option<RectI> {
         self.drag.or_else(|| {
@@ -144,28 +171,15 @@ impl Control for Picker {
                 self.press = Some((x, y));
                 self.drag = None;
             }
-            GestureKind::Panning => {
-                self.pointer = Some(p);
-                if let Some(start) = self.press
-                    && (self.drag.is_some() || (p.0 - start.0).abs().max((p.1 - start.1).abs()) > selection::CLICK_PX)
-                {
-                    let drag = match self.ratio {
-                        // Held to the shape: the mouse still sticks to edges near it.
-                        Some(r) => {
-                            let ((x, _), (y, _)) = self.snapped(p);
-                            selection::ratio_drag(self.monitor, start, (x, y), r)
-                        }
-                        None => selection::snapped_drag(&self.windows, self.monitor, start, p),
-                    };
-                    self.drag = Some(selection::even(drag, p.0 < start.0, p.1 < start.1));
-                }
+            GestureKind::Panning => self.drag_to(p),
+            // Another window took the keyboard while the button is held: the drag goes on.
+            #[cfg(windows)]
+            GestureKind::Up if g.cancelled && self.press.is_some() => {
+                cx.cx().postpone_before_draw(|app: &mut App, cx| app::follow_drag(app, cx));
             }
             GestureKind::Up => {
-                let area = if g.cancelled { None } else { self.area() };
-                self.press = None;
-                self.drag = None;
-                if let Some(area) = area {
-                    let monitor = self.monitor;
+                let done = self.release().filter(|_| !g.cancelled);
+                if let Some((area, monitor)) = done {
                     cx.cx().postpone_before_draw(move |app: &mut App, cx| app::picked(app, cx, area, monitor));
                 }
             }

@@ -66,6 +66,13 @@ pub fn cursor_position() -> (i32, i32) {
     (p.x, p.y)
 }
 
+/// Whether a mouse button is down now, whichever window it was pressed in.
+pub fn mouse_held() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+    // Both: with swapped buttons the main one is the right.
+    unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 || GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0 }
+}
+
 /// A picture of the monitor as it is now (GDI; one frame, for the picker's frozen background).
 pub fn screenshot(monitor: &Monitor) -> Option<Shot> {
     window::leave_captures();

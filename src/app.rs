@@ -12,7 +12,6 @@ use crate::tray;
 use drawnui::prelude::*;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::Duration;
 
 pub const TITLE: &str = "DrawnCut";
 
@@ -163,9 +162,6 @@ pub struct App {
     pub size_info: String,
     elapsed: String,
     /// How long the take under way is.
-    taken: Duration,
-    /// The bar asks whether to delete the take under way, which goes on meanwhile.
-    asks: bool,
     message: String,
     /// What the waiting bar says: "Saved", "Cancelled".
     note: &'static str,
@@ -394,9 +390,28 @@ fn end_pick(app: &mut App, cx: &mut Cx) {
     }
 }
 
+/// A drag in the picker whose mouse events stopped, as another window took the keyboard: the mouse
+/// itself is read until the button is let go, so the area drawn is always recorded.
+#[cfg(windows)]
+pub fn follow_drag(app: &mut App, cx: &mut Cx) {
+    let (Mode::Picking, Some(m)) = (app.mode, app.monitor) else { return };
+    let (x, y) = platform::cursor_position();
+    let held = platform::mouse_held();
+    let Some(mut picker) = cx.get_mut(app.picker) else { return };
+    picker.control_mut().drag_to((x - m.rect.x, y - m.rect.y));
+    let done = if held { None } else { picker.control_mut().release() };
+    picker.mark(Dirty::DRAW);
+    drop(picker);
+    if let Some((area, monitor)) = done {
+        picked(app, cx, area, monitor);
+    } else if held {
+        cx.after(app.mailbox, 16.0, follow_drag);
+    }
+}
+
 /// The picker let go over `area` (monitor pixels): record it, or say why not.
 pub fn picked(app: &mut App, cx: &mut Cx, area: RectI, monitor_area: RectI) {
-    if app.monitor.is_none() {
+    if app.monitor.is_none() || app.mode != Mode::Picking {
         return;
     }
     let Some(area) = selection::finish(area, monitor_area) else {
@@ -417,7 +432,6 @@ fn record_area(app: &mut App, cx: &mut Cx) {
         app.take_area = Some(RectI::new(m.rect.x + area.x, m.rect.y + area.y, area.w, area.h));
     }
     app.round += 1;
-    app.asks = false;
     app.count = 3;
     app.mode = if app.settings.countdown { Mode::Countdown } else { Mode::Recording };
     show_bar(app, cx, area);
@@ -472,7 +486,6 @@ fn start_recorder(app: &App, armed: bool) -> Option<Recorder> {
 /// The bar turns to the recording clock.
 fn recording(app: &mut App, cx: &mut Cx) {
     app.elapsed = "00:00".into();
-    app.taken = Duration::ZERO;
     app.mode = Mode::Recording;
     pulse(app, cx);
     tick(app, cx, app.round);
@@ -540,8 +553,7 @@ fn tick(app: &mut App, cx: &mut Cx, round: u32) {
         return;
     }
     if let Some(recorder) = &app.recorder {
-        app.taken = recorder.elapsed();
-        let s = app.taken.as_secs();
+        let s = recorder.elapsed().as_secs();
         app.elapsed = if s >= 3600 {
             format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
         } else {
@@ -552,7 +564,6 @@ fn tick(app: &mut App, cx: &mut Cx, round: u32) {
 }
 
 fn stop(app: &mut App) {
-    app.asks = false;
     app.area_kept = app.settings.keep_area;
     if app.area_kept {
         frame_color(app, FRAME_WAITING);
@@ -565,24 +576,11 @@ fn stop(app: &mut App) {
     }
 }
 
-/// A take shorter than this is cancelled without a question.
-const ASKS_AFTER: Duration = Duration::from_secs(5);
-
-/// The bar's cross: a take of more than a few seconds is worth a question, and goes on meanwhile.
-fn ask_cancel(app: &mut App) {
-    if app.taken > ASKS_AFTER {
-        app.asks = true;
-    } else {
-        cancel(app);
-    }
-}
-
 /// Drops the take: the bar waits for the next one when it stays after recordings, else all goes.
 fn cancel(app: &mut App) {
     if let Some(recorder) = &app.recorder {
         recorder.cancel();
     }
-    app.asks = false;
     if app.settings.keep_area {
         app.area_kept = true;
         // The take is gone: the bar must not offer the previous recording's Trim, Share, Folder.
@@ -611,7 +609,6 @@ fn finished(app: &mut App, cx: &mut Cx, round: u32, result: Result<PathBuf, Stri
         // Cancelled from the bar: already handled.
         _ => return,
     }
-    app.asks = false;
     match result {
         // The bar always stays after a take, with Trim, until it is closed or a new take starts.
         Ok(path) => {
@@ -1004,7 +1001,7 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
         .children((
             grip(),
             // Recording: the red dot and the clock, Stop, Cancel.
-            bar_row_while(|app| app.mode == Mode::Recording && !app.asks).children((
+            bar_row(&[Mode::Recording]).children((
                 SkiaLayer::new()
                     .width_request(14)
                     .height_request(30)
@@ -1048,19 +1045,7 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
                     ORANGE,
                     ORANGE_HOVER,
                 ),
-                red_cross(tr("Cancel recording"), ask_cancel),
-            )),
-            // The cross's question. No is where the cross was: a double click loses nothing.
-            bar_row_while(|app| app.mode == Mode::Recording && app.asks).children((
-                SkiaLabel::new(tr("Cancel recording?"))
-                    .font_size(15)
-                    .translation_y(-0.5)
-                    .text_color(TEXT)
-                    .fill_x()
-                    .vertical_options(LayoutOptions::Center)
-                    .accessibility_live(Aria::LIVE_POLITE),
-                tinted(text_button_in(tr("Yes"), Color::WHITE, tr("Cancel recording"), cancel), RED, RED_HOVER),
-                text_button(tr("No"), tr("Keep recording"), |app| app.asks = false),
+                red_cross(tr("Cancel recording"), cancel),
             )),
             // Countdown: the seconds left, cancel.
             bar_row(&[Mode::Countdown]).children((
@@ -1142,7 +1127,7 @@ fn bar_face(app: &mut App) -> Build<SkiaLayout> {
 }
 
 /// The bar's width, points, for what it says now in the current language. While a take is under way
-/// one width holds the clock, the countdown and the question.
+/// one width holds the clock and the countdown.
 // ponytail: widths estimated from character counts (OpenSans averages about 0.55 em); measure the
 // texts with the font if a language ever overflows.
 fn bar_width(app: &App) -> f32 {
@@ -1167,22 +1152,12 @@ fn bar_width(app: &App) -> f32 {
             items.extend([pill(tr("New")), icon]);
             row(&items).max(if changes { 0.0 } else { BAR.0 })
         }
-        _ => row(&[text(tr("Cancel recording?")), pill(tr("Yes")), pill(tr("No"))])
-            .max(row(&[text(tr("Recording in {count}…")) - 48.0, icon]))
-            .max(BAR.0),
+        _ => row(&[text(tr("Recording in {count}…")) - 48.0, icon]).max(BAR.0),
     }
 }
 
 fn bar_row(modes: &'static [Mode]) -> Build<SkiaLayout> {
-    bar_row_while(|app| modes.contains(&app.mode))
-}
-
-fn bar_row_while(shows: impl Fn(&App) -> bool + 'static) -> Build<SkiaLayout> {
-    SkiaRow::new()
-        .fill()
-        .spacing(8)
-        .padding((14 + GRIP as i32, 0, 6, 0))
-        .observe(move |me, app: &App| me.set_is_visible(shows(app)))
+    SkiaRow::new().fill().spacing(8).padding((14 + GRIP as i32, 0, 6, 0)).observe(shown_in(modes))
 }
 
 /// The red dot and what it records: picks an area, or takes the one the bar waits on again.
@@ -2359,6 +2334,32 @@ mod tests {
         h.settle();
     }
 
+    /// Another window takes the keyboard in the middle of a drag: the area drawn so far stays, for
+    /// `follow_drag` to go on with, and a release gives it to the recording once.
+    #[test]
+    #[cfg(windows)]
+    fn a_drag_survives_losing_the_keyboard() {
+        use drawnui::PointerKind;
+        let mut h = host_with(App { mode: Mode::Picking, ..App::default() }, (1000.0, 700.0), 1.0);
+        let shot = platform::Shot { width: 1000, height: 700, bgra: vec![255; 1000 * 700 * 4] };
+        let picker = h.ui.state.picker;
+        h.ui.tree.get_mut(picker).unwrap().control_mut().start(shot, 1.0, Vec::new(), (200, 150), None);
+        for (kind, x, y, at) in [
+            (PointerKind::Down, 200.0, 150.0, 1000.0),
+            (PointerKind::Move, 400.0, 300.0, 1016.0),
+            (PointerKind::Cancel, 400.0, 300.0, 1032.0),
+            (PointerKind::Hover, 500.0, 400.0, 1048.0),
+        ] {
+            h.ui.pointer(kind, x, y, at);
+            h.frame_after(16.0);
+        }
+        let mut control = h.ui.tree.get_mut(picker).unwrap();
+        assert_eq!(control.control_mut().area(), Some(RectI::new(200, 150, 200, 150)));
+        control.control_mut().drag_to((600, 450));
+        assert_eq!(control.control_mut().release().map(|r| r.0), Some(RectI::new(200, 150, 400, 300)));
+        assert_eq!(control.control_mut().release(), None);
+    }
+
     /// The red line of the picker is the recording's, to the pixel, at every scale and whichever way
     /// the area is drawn; the area starts at the mouse's press and is recorded as shown.
     #[test]
@@ -2386,28 +2387,6 @@ mod tests {
                 assert_eq!((red, line * 2), (ring.clone(), ring.len() as i32), "across, {scale}");
                 let red: Vec<i32> = (0..700).filter(|&y| h.pixel(400, y) == RED_LINE).collect();
                 assert_eq!(red, (outer.y..area.y).chain(area.bottom()..outer.bottom()).collect::<Vec<_>>(), "down, {scale}");
-            }
-        }
-    }
-
-    /// Cancel drops a take of a few seconds at once; a longer one it asks about, the bar keeping
-    /// its width, and No goes on recording.
-    #[test]
-    fn a_long_take_is_cancelled_only_after_a_question() {
-        i18n::set("en");
-        for (seconds, asks) in [(3, false), (6, true)] {
-            let app = App { mode: Mode::Recording, taken: Duration::from_secs(seconds), ..App::default() };
-            let width = bar_width(&app);
-            let mut h = host_with(app, (width, BAR.1), 1.0);
-            tap_label(&mut h, "Cancel recording");
-            assert_eq!((h.ui.state.asks, h.ui.state.mode == Mode::Recording), (asks, asks), "{seconds} s");
-            if asks {
-                assert_eq!(bar_width(&h.ui.state), width);
-                tap_label(&mut h, "Keep recording");
-                assert_eq!((h.ui.state.asks, h.ui.state.mode), (false, Mode::Recording), "No goes on");
-                tap_label(&mut h, "Cancel recording");
-                tap_label(&mut h, "Cancel recording");
-                assert_ne!(h.ui.state.mode, Mode::Recording, "cancelled");
             }
         }
     }
@@ -2556,7 +2535,6 @@ mod tests {
                 ("welcome", App { mode: Mode::Welcome, ..App::default() }),
                 ("countdown", App { mode: Mode::Countdown, count: 3, ..App::default() }),
                 ("recording", App { mode: Mode::Recording, elapsed: "01:05".into(), ..App::default() }),
-                ("cancel", App { mode: Mode::Recording, asks: true, ..App::default() }),
                 ("saved", App { mode: Mode::Saved, note: tr("Saved!"), saved: saved.clone(), area_kept: true, ..App::default() }),
                 ("saved-new", App { mode: Mode::Saved, note: tr("Saved!"), saved, ..App::default() }),
                 ("waiting", App { mode: Mode::Saved, area_kept: true, ..App::default() }),
