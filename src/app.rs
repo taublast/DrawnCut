@@ -2731,6 +2731,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
     }
 
+    /// A file dragged goes out once, with what is chosen left as it was; a short pull is a click, a
+    /// finger scrolls.
+    #[test]
+    #[cfg(windows)]
+    fn a_file_is_dragged_out_of_the_browser() {
+        let _one = WORKERS.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set("en");
+        let folder = media_folder("dragged");
+        let mut h = browse(&folder, crate::browser::SIZE, 1.0);
+        labels(&mut h);
+        let row = |h: &Headless<App>, label: &str| {
+            let id = h.ui.accessibility_nodes().iter().find(|n| n.label.starts_with(label)).unwrap().control;
+            h.rect(id)
+        };
+        let r = row(&h, "song.mp3");
+        h.tap(r.left + 60.0, r.center_y());
+        assert_eq!(h.ui.state.browser.chosen_name(), "song.mp3");
+        let r = row(&h, "take 2.mp4");
+        let from = (r.left + 60.0, r.center_y());
+        h.pan(from, (from.0 + 3.0, from.1), 60.0, 3);
+        assert!(h.ui.state.browser.dragged.is_empty(), "too short");
+        h.tap(row(&h, "song.mp3").left + 60.0, row(&h, "song.mp3").center_y());
+        h.pan(from, (from.0 + 40.0, from.1 + 90.0), 200.0, 12);
+        assert_eq!(h.ui.state.browser.dragged, [folder.join("take 2.mp4")]);
+        assert_eq!(h.ui.state.browser.chosen_name(), "song.mp3");
+    }
+
     /// A click chooses, a click on a column's name sorts by it, its edge makes it wider, dragging
     /// the name moves the column.
     #[test]

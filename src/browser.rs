@@ -264,6 +264,9 @@ pub struct Browser {
     drag_from: f32,
     moving: Option<(Column, f32, f32)>,
     popup: Option<PopupId>,
+    /// What was dragged out.
+    #[cfg(test)]
+    pub dragged: Vec<PathBuf>,
     /// A column was picked to sort by: it goes for the recordings too.
     sort_picked: bool,
     /// The address just lost the keyboard: the Escape that did it does no more.
@@ -1486,6 +1489,13 @@ fn mute(app: &mut App, cx: &mut Cx) {
 
 /// The browser's keys; true when one was used.
 pub fn key(app: &mut App, cx: &mut Cx, e: &KeyEvent) -> bool {
+    // A file is being dragged out: Esc is for that one.
+    if platform::dragging() {
+        if e.key == "Escape" {
+            platform::cancel_drag();
+        }
+        return true;
+    }
     let m = e.keyboard.modifiers;
     let typing = cx.find::<SkiaEditor>(app.browser.address).is_some_and(|a| a.is_focused());
     if typing {
@@ -2134,8 +2144,26 @@ fn bind(cell: &FileCell, app: &App, row: usize, cx: &mut Cx) {
     }
 }
 
+/// The mouse moved this far with the button down: a drag, points.
+const DRAG_AFTER: f32 = 6.0;
+
+/// The file (or folder) in `row` goes with the mouse, to be dropped in another app. What is chosen
+/// and what plays stay as they are.
+fn drag_out(app: &mut App, cx: &mut Cx, row: usize) {
+    let Some(found) = app.browser.at(row).map(|f| &f.found).filter(|f| f.kind != Kind::Drive) else { return };
+    let path = found.path.clone();
+    // Not a double click's first half any more.
+    app.browser.last_tap = None;
+    #[cfg(test)]
+    app.browser.dragged.push(path.clone());
+    // After this gesture: the system takes the mouse over.
+    if !cfg!(test) {
+        cx.postpone_before_draw(move |_app: &mut App, _cx| platform::drag_file(path));
+    }
+}
+
 /// What every file's cell does: lit under the mouse, blue while chosen; a click plays, a double
-/// click opens, the right button has the rest.
+/// click opens, a drag takes it to another app, the right button has the rest.
 fn file_shape(row: &Rc<Cell<usize>>) -> Build<SkiaShape> {
     let look = |me: &mut Mut<'_, SkiaShape>, app: &App, row: usize, hover: bool| {
         let on = app.browser.selected.is_some() && app.browser.order.get(row).copied() == app.browser.selected;
@@ -2148,7 +2176,8 @@ fn file_shape(row: &Rc<Cell<usize>>) -> Build<SkiaShape> {
         me.set_accessibility_is_pressed(Some(on));
     };
     let hovered = Rc::new(Cell::new(false));
-    let (over, r1, r2, r3, r4, r5) = (hovered.clone(), row.clone(), row.clone(), row.clone(), row.clone(), row.clone());
+    let (over, r1, r2, r3, r4, r5, r6) = (hovered.clone(), row.clone(), row.clone(), row.clone(), row.clone(), row.clone(), row.clone());
+    let dragging = Cell::new(false);
     SkiaShape::new()
         .fill_x()
         .corner_radius(5)
@@ -2160,6 +2189,22 @@ fn file_shape(row: &Rc<Cell<usize>>) -> Build<SkiaShape> {
             look(me, app, r2.get(), on)
         })
         .on_tapped(move |_me, app: &mut App, cx| tapped(app, cx, r3.get()))
+        // The mouse drags the file out, into any other app; a finger scrolls.
+        .consume_gestures(move |me, app: &mut App, cx, g| match g.kind {
+            GestureKind::Down => {
+                dragging.set(false);
+                false
+            }
+            GestureKind::Panning if g.button == MouseButton::Left && !g.touch => {
+                let far = DRAG_AFTER * me.base().scale.max(0.1);
+                if !dragging.get() && g.total.x.abs().max(g.total.y.abs()) > far {
+                    dragging.set(true);
+                    drag_out(app, cx, r6.get());
+                }
+                true
+            }
+            _ => false,
+        })
         .on_context_menu(move |_me, app: &mut App, cx, at| {
             let row = r4.get();
             if app.browser.selected_row() != Some(row) {

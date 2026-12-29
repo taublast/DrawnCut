@@ -1,6 +1,7 @@
 //! Windows: monitors, the frozen screen, windows to snap to, the app window, folders.
 
 mod audio;
+mod drag;
 mod files;
 mod frame;
 mod recorder;
@@ -8,6 +9,7 @@ mod system;
 mod video;
 mod window;
 
+pub use drag::{cancel_drag, drag_file, dragging};
 pub use files::{Meta, Watch, compare_names, date_text, drives, hidden, meta, thumbnail, watch, with_shell};
 pub use frame::{hide_area_frame, show_area_frame};
 pub use recorder::Recorder;

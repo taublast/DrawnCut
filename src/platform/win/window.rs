@@ -352,6 +352,9 @@ fn style(hwnd: HWND) {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
         let _ = SetWindowSubclass(hwnd, Some(subclass), 0x5245, 0);
+        // The event loop takes any file dropped here and nothing comes of it: a file dragged out of
+        // the media browser shows it can't be dropped on its own window.
+        let _ = windows::Win32::System::Ole::RevokeDragDrop(hwnd);
     }
 }
 
